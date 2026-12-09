@@ -166,6 +166,10 @@ class InboxWatchService : Service() {
         class Error(val why: String) : Result()
     }
 
+    private class CookieUnknown : Exception("cookie store not ready")
+
+    /** The pairing cookie, null when the store has none, CookieUnknown when the main thread did not answer in time
+     *  (busy, or WebView still starting after a reboot): that is a retry, never an unpairing. */
     private fun cookie(base: String): String? {
         val latch = CountDownLatch(1)
         var value: String? = null
@@ -173,12 +177,19 @@ class InboxWatchService : Service() {
             value = try { CookieManager.getInstance().getCookie("$base/") } catch (e: Exception) { null }
             latch.countDown()
         }
-        latch.await(5, TimeUnit.SECONDS)
+        if (!latch.await(10, TimeUnit.SECONDS)) throw CookieUnknown()
         return value
     }
 
+    private var noCookie = 0
+
     private fun poll(base: String): Result {
-        val cookie = cookie(base) ?: return Result.Unpaired
+        val cookie = cookie(base)
+        if (cookie == null) {
+            // Only a 401 from the laptop, or a store that stays empty, means the pairing is gone.
+            return if (++noCookie >= 10) Result.Unpaired else Result.Error("no pairing cookie yet")
+        }
+        noCookie = 0
         val after = prefs.lastEventId
         val wait = if (after < 0) 0 else WAIT_S
         val conn = URL("$base/api/events?after=$after&wait=$wait").openConnection() as HttpsURLConnection
@@ -192,6 +203,7 @@ class InboxWatchService : Service() {
             val code = conn.responseCode
             if (code == 401) return Result.Unpaired
             if (code != HttpURLConnection.HTTP_OK) return Result.Error("HTTP $code")
+            if (prefs.base != base) return Result.Error("laptop changed")   // never record another laptop's id
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val events = json.optJSONArray("events")
@@ -236,7 +248,7 @@ class InboxWatchService : Service() {
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .build()
-        post((id % 1_000_000L).toInt() + 100, n)
+        post(100 + (id % 2_000_000_000L).toInt(), n)   // ids are milliseconds: distinct for weeks
     }
 
     private fun notifyPlain(channel: String, id: Int, title: String, body: String) {

@@ -62,3 +62,14 @@ data class PairLink(val host: String, val port: Int, val code: String) {
         }.toMap()
     }
 }
+
+/** True when every address the host resolves to is a Tailscale address (100.64.0.0/10 or fd7a:115c:a1e0::/48).
+ *  A Funnel name in someone else's tailnet resolves to public relay addresses, so it fails this check. */
+fun tailnetOnly(addresses: List<ByteArray>): Boolean = addresses.isNotEmpty() && addresses.all { a ->
+    when (a.size) {
+        4 -> (a[0].toInt() and 0xff) == 100 && (a[1].toInt() and 0xc0) == 64
+        16 -> (a[0].toInt() and 0xff) == 0xfd && (a[1].toInt() and 0xff) == 0x7a && (a[2].toInt() and 0xff) == 0x11 &&
+            (a[3].toInt() and 0xff) == 0x5c && (a[4].toInt() and 0xff) == 0xa1 && (a[5].toInt() and 0xff) == 0xe0
+        else -> false
+    }
+}

@@ -114,11 +114,13 @@ class MainActivity : Activity() {
         popup.menu.add(0, 1, 0, "Pair again (scan QR)")
         popup.menu.add(0, 2, 1, "Battery: keep running")
         popup.menu.add(0, 3, 2, "Notification settings")
+        if (prefs.host != null) popup.menu.add(0, 4, 3, "Forget this laptop")
         popup.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> scan()
                 2 -> askBatteryExemption(force = true)
                 3 -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                4 -> forget()
             }
             true
         }
@@ -205,36 +207,85 @@ class MainActivity : Activity() {
         return accept(link)
     }
 
-    /** Confirm the laptop and code, then open the pre-filled pair form; the user taps Pair on that page. */
+    /**
+     * Check the link, confirm the laptop and code, then open the pre-filled pair form; the user taps Pair there.
+     * Once paired, a link to any other laptop is refused until "Forget this laptop" (a hostile link or QR code can
+     * never repoint the app), and the host must resolve only to Tailscale addresses (a Funnel name in someone
+     * else's tailnet resolves to public relays). Nothing changes, and the watch keeps running, until the new
+     * pairing succeeds.
+     */
     private fun accept(link: PairLink?): Boolean {
         if (link == null) return false
-        val changing = prefs.host != null && prefs.host != link.host
-        AlertDialog.Builder(this)
-            .setTitle("Pair with this laptop?")
-            .setMessage("${link.host}\n\nCode ${link.shownCode}. Check it matches the code on the laptop." +
-                if (changing) "\n\nThis replaces the laptop the app was paired with." else "")
-            .setPositiveButton("Continue") { _, _ ->
-                prefs.host = link.host
-                prefs.port = link.port
-                prefs.paired = false
-                prefs.lastEventId = -1
-                prefs.lastOkAt = 0
-                InboxWatchService.stop(this)
-                showWeb(link.pairUrl)
-                refreshStatus()
+        val current = prefs.host
+        if (prefs.paired && current != null && (current != link.host || prefs.port != link.port)) {
+            showHome()
+            AlertDialog.Builder(this)
+                .setTitle("Already paired")
+                .setMessage("This app is paired with ${current}. To pair with ${link.host} instead, open the menu and " +
+                    "pick Forget this laptop first.")
+                .setPositiveButton("OK", null)
+                .show()
+            return true
+        }
+        status.text = "Checking ${link.host}…"
+        Thread {
+            val ok = try {
+                tailnetOnly(java.net.InetAddress.getAllByName(link.host).map { it.address })
+            } catch (e: Exception) {
+                false
             }
-            .setNegativeButton("Cancel") { _, _ -> showHome() }
-            .show()
+            runOnUiThread {
+                if (!ok) {
+                    showSetup("${link.host} is not reachable as a Tailscale address. Is Tailscale on, on this phone?")
+                    refreshStatus()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Pair with this laptop?")
+                    .setMessage("${link.host}\n\nCode ${link.shownCode}. Check it matches the code on the laptop.")
+                    .setPositiveButton("Continue") { _, _ ->
+                        if (!prefs.paired) {
+                            prefs.host = link.host
+                            prefs.port = link.port
+                            prefs.lastEventId = -1
+                            prefs.lastOkAt = 0
+                        }
+                        showWeb(link.pairUrl)
+                        refreshStatus()
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> showHome() }
+                    .show()
+            }
+        }.start()
         return true
     }
 
     private fun pairedNow() {
+        CookieManager.getInstance().flush()
         if (prefs.paired) return
         prefs.paired = true
-        CookieManager.getInstance().flush()
         InboxWatchService.start(this)
         askBatteryExemption(force = false)
         refreshStatus()
+    }
+
+    private fun forget() {
+        AlertDialog.Builder(this)
+            .setTitle("Forget this laptop?")
+            .setMessage("The app stops watching the inbox and drops its pairing. To pair again, scan a new QR code " +
+                "from the laptop. On the laptop, also run: inbox_server.py revoke Pixel")
+            .setPositiveButton("Forget") { _, _ ->
+                InboxWatchService.stop(this)
+                prefs.paired = false
+                prefs.host = null
+                prefs.lastEventId = -1
+                prefs.lastOkAt = 0
+                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+                showSetup()
+                refreshStatus()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // --- the inbox page ------------------------------------------------------------------------------------------

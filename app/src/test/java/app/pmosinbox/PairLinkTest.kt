@@ -43,4 +43,15 @@ class PairLinkTest {
         assertNull(PairLink.parse(null))
         assertNull(PairLink.parse("hello"))
     }
+
+    @Test fun tailnetAddressesOnly() {
+        fun v4(vararg b: Int) = ByteArray(4) { b[it].toByte() }
+        fun v6(vararg b: Int) = ByteArray(16) { if (it < b.size) b[it].toByte() else 0 }
+        org.junit.Assert.assertTrue(tailnetOnly(listOf(v4(100, 66, 191, 18))))
+        org.junit.Assert.assertTrue(tailnetOnly(listOf(v4(100, 127, 0, 1), v6(0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, 0, 1))))
+        org.junit.Assert.assertFalse(tailnetOnly(listOf(v4(100, 128, 0, 1))))        // outside 100.64.0.0/10
+        org.junit.Assert.assertFalse(tailnetOnly(listOf(v4(100, 66, 191, 18), v4(8, 8, 8, 8))))
+        org.junit.Assert.assertFalse(tailnetOnly(listOf(v6(0x20, 0x01, 0xd, 0xb8))))
+        org.junit.Assert.assertFalse(tailnetOnly(emptyList()))
+    }
 }
