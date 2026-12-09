@@ -1,0 +1,287 @@
+package app.pmosinbox
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.webkit.CookieManager
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
+
+/**
+ * Watches the inbox for new push events over Tailscale and shows each as an Android notification.
+ *
+ * One held request at a time: GET /api/events?after=<last id>&wait=50. The laptop answers as soon as an event
+ * arrives, or after 50 seconds with nothing, and the app asks again. No third-party push service is involved; the
+ * request only reaches the laptop through the tailnet, and the laptop answers only this paired phone's cookie.
+ * Runs as a foreground service (type remoteMessaging) so Android keeps it alive with the screen off.
+ */
+class InboxWatchService : Service() {
+
+    companion object {
+        const val CH_WATCH = "watch"
+        const val CH_ASKS = "asks"
+        const val CH_DONE = "done"
+        private const val ONGOING_ID = 1
+        private const val WAIT_S = 50
+
+        fun start(context: Context) {
+            val intent = Intent(context, InboxWatchService::class.java)
+            try {
+                context.startForegroundService(intent)
+            } catch (e: Exception) {
+                // Android refused a background start; the next app open or reboot starts it.
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, InboxWatchService::class.java))
+        }
+
+        fun ensureChannels(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH_ASKS, "Asks waiting on you", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "A worker or CoS needs your answer."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            })
+            nm.createNotificationChannel(NotificationChannel(CH_DONE, "Finished tasks", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "A task finished."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            })
+            nm.createNotificationChannel(NotificationChannel(CH_WATCH, "Connection", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Shows that the app is watching the inbox."
+                setShowBadge(false)
+            })
+        }
+    }
+
+    @Volatile private var running = false
+    private var worker: Thread? = null
+    private val lock = Object()
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var prefs: Prefs
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        ensureChannels(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val ongoing = ongoing("Connecting to the inbox…")
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(ONGOING_ID, ongoing, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        } else {
+            startForeground(ONGOING_ID, ongoing)
+        }
+        if (!prefs.paired || prefs.base == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!running) {
+            running = true
+            watchNetwork()
+            worker = Thread({ loop() }, "inbox-watch").also { it.start() }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        synchronized(lock) { lock.notifyAll() }
+        worker?.interrupt()
+        netCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        super.onDestroy()
+    }
+
+    private fun watchNetwork() {
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                synchronized(lock) { lock.notifyAll() }   // cut a backoff short when a network comes back
+            }
+        }
+        try {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        } catch (e: Exception) {
+            netCallback = null
+        }
+    }
+
+    private fun loop() {
+        var backoff = 5_000L
+        while (running) {
+            val base = prefs.base ?: break
+            val result = try {
+                poll(base)
+            } catch (e: InterruptedException) {
+                break
+            } catch (e: Exception) {
+                Result.Error(e.javaClass.simpleName)
+            }
+            when (result) {
+                is Result.Ok -> {
+                    backoff = 5_000L
+                    prefs.lastOkAt = System.currentTimeMillis()
+                    updateOngoing(result.asks)
+                }
+                Result.Unpaired -> {
+                    prefs.paired = false
+                    notifyPlain(CH_ASKS, 2, "PM OS Inbox needs pairing", "Open the app and scan the QR code from the laptop again.")
+                    running = false
+                    main.post { stopSelf() }
+                    break
+                }
+                is Result.Error -> {
+                    setOngoing("Waiting for the laptop over Tailscale (${result.why})")
+                    synchronized(lock) {
+                        try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
+                    }
+                    backoff = (backoff * 2).coerceAtMost(300_000L)
+                }
+            }
+        }
+    }
+
+    private sealed class Result {
+        class Ok(val asks: Int) : Result()
+        object Unpaired : Result()
+        class Error(val why: String) : Result()
+    }
+
+    private fun cookie(base: String): String? {
+        val latch = CountDownLatch(1)
+        var value: String? = null
+        main.post {
+            value = try { CookieManager.getInstance().getCookie("$base/") } catch (e: Exception) { null }
+            latch.countDown()
+        }
+        latch.await(5, TimeUnit.SECONDS)
+        return value
+    }
+
+    private fun poll(base: String): Result {
+        val cookie = cookie(base) ?: return Result.Unpaired
+        val after = prefs.lastEventId
+        val wait = if (after < 0) 0 else WAIT_S
+        val conn = URL("$base/api/events?after=$after&wait=$wait").openConnection() as HttpsURLConnection
+        try {
+            conn.connectTimeout = 20_000
+            conn.readTimeout = (WAIT_S + 25) * 1000
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.setRequestProperty("Cookie", cookie)
+            conn.setRequestProperty("Accept", "application/json")
+            val code = conn.responseCode
+            if (code == 401) return Result.Unpaired
+            if (code != HttpURLConnection.HTTP_OK) return Result.Error("HTTP $code")
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val events = json.optJSONArray("events")
+            if (events != null && after >= 0) {
+                for (i in 0 until events.length()) {
+                    val e = events.getJSONObject(i)
+                    show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"))
+                }
+            }
+            prefs.lastEventId = json.optLong("latest", after)
+            val asks = json.optInt("asks", -1)
+            prefs.asks = asks
+            return Result.Ok(asks)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun show(id: Long, kind: String, title: String, body: String, priority: String) {
+        val channel = if (priority == "high") CH_ASKS else CH_DONE
+        val safeTitle = title.take(80).ifBlank { "PM OS" }
+        val safeBody = body.take(400)
+        val public = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_inbox)
+            .setContentTitle(if (priority == "high") "PM OS: something needs you" else "PM OS: an update")
+            .build()
+        val n = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_inbox)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody.lineSequence().firstOrNull() ?: "")
+            .setStyle(Notification.BigTextStyle().bigText(safeBody))
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .setCategory(if (priority == "high") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(public)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .build()
+        post((id % 1_000_000L).toInt() + 100, n)
+    }
+
+    private fun notifyPlain(channel: String, id: Int, title: String, body: String) {
+        val n = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_inbox)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .build()
+        post(id, n)
+    }
+
+    private fun post(id: Int, n: Notification) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(id, n)
+        } catch (e: SecurityException) {
+            // Notifications not allowed; the app asks for the permission when opened.
+        }
+    }
+
+    private fun ongoing(text: String): Notification = Notification.Builder(this, CH_WATCH)
+        .setSmallIcon(R.drawable.ic_inbox)
+        .setContentTitle("Watching the inbox")
+        .setContentText(text)
+        .setContentIntent(openApp())
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setShowWhen(false)
+        .build()
+
+    private var lastOngoing = ""
+
+    private fun setOngoing(text: String) {
+        if (text == lastOngoing) return
+        lastOngoing = text
+        post(ONGOING_ID, ongoing(text))
+    }
+
+    private fun updateOngoing(asks: Int) {
+        setOngoing(when {
+            asks < 0 -> "Connected over Tailscale"
+            asks == 0 -> "Connected over Tailscale · nothing waiting"
+            asks == 1 -> "Connected over Tailscale · 1 ask waiting"
+            else -> "Connected over Tailscale · $asks asks waiting"
+        })
+    }
+}
