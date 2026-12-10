@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -62,7 +63,7 @@ object Opener {
 }
 
 /**
- * The file viewer (Abhi, Dec 9 2026: "letting me read the artifacts, view images, etc."). Notes render as readable
+ * The file viewer (the owner, Dec 9 2026: "letting me read the artifacts, view images, etc."). Notes render as readable
  * text with images inline, compare pages as swipeable labelled images, single images full width: all as pages the
  * laptop renders, shown in a WebView with no script that loads only the paired origin. PDFs are downloaded into
  * the app's private cache and drawn page by page with Android's PdfRenderer; the copy is deleted as soon as it is open.
@@ -94,19 +95,20 @@ class ViewerActivity : LockedActivity() {
         api = Api(prefs)
         val pal = Palette(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Back"; setOnClickListener { finish() } })
+        val bar = Ui.hbox(this).apply { setPadding(dp(4), dp(4), dp(12), dp(4)) }
+        bar.addView(Ui.iconButton(this, R.drawable.ic_back, "Back") { finish() })
         bar.addView(TextView(this).apply {
             text = intent.getStringExtra(EXTRA_NAME) ?: ""
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(pal.ink)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(bar)
         body = FrameLayout(this)
-        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // On the tablet the page keeps a readable width instead of stretching edge to edge.
+        root.addView(Ui.column(body, 900), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = Ui.barInsets(insets, withIme = false)
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -155,6 +157,27 @@ class ViewerActivity : LockedActivity() {
             textZoom = prefs.textPercent
         }
         w.webViewClient = object : WebViewClient() {
+            /**
+             * Every request the page makes is fetched natively with the inbox cookie from the app's own storage (no
+             * WebView holds it since 1.2), and only from the paired origin. Anything else gets a 403.
+             */
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val u = request.url
+                if (u.scheme == "data") return null
+                if (request.method != "GET" || !LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port)) return refused()
+                val path = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
+                return try {
+                    val (type, bytes) = api.getBytes(path, 16 * 1024 * 1024)
+                    val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
+                    val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
+                    WebResourceResponse(mime, charset, 200, "OK", mapOf("Cache-Control" to "no-store"), bytes.inputStream())
+                } catch (e: Exception) {
+                    refused()
+                }
+            }
+
+            private fun refused() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), "".byteInputStream())
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url
                 if (LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port) && (u.path == "/view" || u.path == "/file")) {
@@ -173,9 +196,9 @@ class ViewerActivity : LockedActivity() {
     private fun showPdf(path: String) {
         val note = TextView(this).apply { text = "Loading the PDF…"; setPadding(dp(16), dp(16), dp(16), dp(16)) }
         body.addView(note)
-        val width = (resources.displayMetrics.widthPixels - dp(12)).coerceAtMost(1200)
+        val width = (resources.displayMetrics.widthPixels - dp(12)).coerceAtMost(dp(900)).coerceAtMost(1800)
         Thread {
-            val bytes = try { api.getBytes(path) } catch (e: Exception) { null }
+            val bytes = try { api.getBytes(path).second } catch (e: Exception) { null }
             if (bytes == null || bytes.size < 5 || String(bytes, 0, 5) != "%PDF-") {
                 runOnUiThread { note.text = "Not available on the phone" }
                 return@Thread

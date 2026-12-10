@@ -1,25 +1,53 @@
 package app.pmosinbox
 
 import android.content.Context
-import android.content.res.Configuration
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 
-/** Colors for day and night, matching the laptop's inbox and viewer pages. */
-class Palette(context: Context) {
-    val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    val bg = if (night) Color.rgb(22, 21, 20) else Color.rgb(246, 245, 242)
-    val card = if (night) Color.rgb(32, 31, 29) else Color.WHITE
-    val ink = if (night) Color.rgb(238, 235, 230) else Color.rgb(28, 27, 25)
-    val muted = if (night) Color.rgb(163, 159, 151) else Color.rgb(107, 104, 98)
-    val line = if (night) Color.rgb(52, 50, 46) else Color.rgb(228, 225, 219)
-    val accent = if (night) Color.rgb(127, 183, 222) else Color.rgb(31, 95, 139)
-    val mine = if (night) Color.rgb(28, 52, 70) else Color.rgb(223, 236, 246)
-    val report = if (night) Color.rgb(40, 38, 30) else Color.rgb(250, 246, 232)
-    val code = if (night) Color.rgb(45, 43, 40) else Color.rgb(238, 236, 231)
-    val running = Color.rgb(46, 160, 67)
-    val waiting = Color.rgb(219, 109, 40)
-    val idle = Color.rgb(140, 140, 140)
+/**
+ * Switchboard 1.2 colors and type: Material 3 roles from the theme (brand teal and gold, day and night), plus the
+ * three state colors for workers. Every screen reads color through here so dark and light stay consistent.
+ */
+class Palette(private val context: Context) {
+    val night = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private fun attr(id: Int) = MaterialColors.getColor(context, id, 0)
+    private fun res(id: Int) = ContextCompat.getColor(context, id)
+
+    val bg get() = attr(android.R.attr.colorBackground)
+    val surface get() = attr(com.google.android.material.R.attr.colorSurface)
+    val card get() = attr(com.google.android.material.R.attr.colorSurfaceContainerLow)
+    val cardHigh get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHigh)
+    val ink get() = attr(com.google.android.material.R.attr.colorOnSurface)
+    val muted get() = attr(com.google.android.material.R.attr.colorOnSurfaceVariant)
+    val line get() = attr(com.google.android.material.R.attr.colorOutlineVariant)
+    val accent get() = attr(androidx.appcompat.R.attr.colorPrimary)
+    val onAccent get() = attr(com.google.android.material.R.attr.colorOnPrimary)
+    val accentContainer get() = attr(com.google.android.material.R.attr.colorPrimaryContainer)
+    val onAccentContainer get() = attr(com.google.android.material.R.attr.colorOnPrimaryContainer)
+    val gold get() = attr(com.google.android.material.R.attr.colorSecondary)
+    val goldContainer get() = attr(com.google.android.material.R.attr.colorSecondaryContainer)
+    val onGoldContainer get() = attr(com.google.android.material.R.attr.colorOnSecondaryContainer)
+    val error get() = attr(androidx.appcompat.R.attr.colorError)
+    val mine get() = res(R.color.chat_mine)
+    val mineInk get() = res(R.color.chat_mine_ink)
+    val report get() = res(R.color.chat_report)
+    val code get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHighest)
+    val running get() = res(R.color.state_running)
+    val waiting get() = res(R.color.state_waiting)
+    val idle get() = res(R.color.state_idle)
 
     fun rounded(color: Int, radiusPx: Float, stroke: Int = 0, strokeColor: Int = 0): GradientDrawable =
         GradientDrawable().apply {
@@ -35,8 +63,168 @@ class Palette(context: Context) {
     }
 }
 
-/** Window insets on Android 10 too (WindowInsets.Type is API 30; minSdk is 29). */
+/** Layout helpers: phone or tablet, a centered max-width column, cards, text. */
 object Ui {
+    fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density).toInt()
+    fun dpf(c: Context, v: Float): Float = v * c.resources.displayMetrics.density
+
+    /** The Galaxy Tab and other large screens get the navigation rail and two panes. */
+    fun isTablet(c: Context): Boolean = c.resources.configuration.smallestScreenWidthDp >= 600
+    /** Wide enough for list and detail side by side in both orientations (the Tab; a phone or a small tablet never).
+     *  By the smallest width, so rotating never leaves a layout built for the other orientation (code review). */
+    fun twoPane(c: Context): Boolean = c.resources.configuration.smallestScreenWidthDp >= 700
+    /** Touch targets: 48 dp on a phone, 56 dp on a tablet (the owner, Dec 9 2026: "larger touch targets"). */
+    fun touch(c: Context): Int = dp(c, if (isTablet(c)) 56 else 48)
+
+    /** A column that never grows past `maxDp` and sits centered in wider space (no stretched full-width cards). */
+    fun column(child: View, maxDp: Int): FrameLayout = MaxWidth(child.context, dp(child.context, maxDp)).apply {
+        addView(child, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    class MaxWidth(context: Context, private val maxPx: Int) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            if (w > maxPx) {
+                val pad = (w - maxPx) / 2
+                setPadding(pad, paddingTop, pad, paddingBottom)
+            } else if (paddingLeft != 0 || paddingRight != 0) {
+                setPadding(0, paddingTop, 0, paddingBottom)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
+    fun text(c: Context, value: CharSequence, sp: Float, color: Int, bold: Boolean = false, maxLines: Int = 0): TextView =
+        TextView(c).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            setTextColor(color)
+            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            if (maxLines > 0) {
+                this.maxLines = maxLines
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+        }
+
+    /** A Material 3 filled card on the low surface, 16 dp corners, no shadow. */
+    fun card(c: Context, pal: Palette): MaterialCardView = MaterialCardView(c).apply {
+        radius = dpf(c, 16f)
+        cardElevation = 0f
+        strokeWidth = 0
+        setCardBackgroundColor(pal.card)
+        useCompatPadding = false
+        isClickable = true
+        isFocusable = true
+    }
+
+    fun vbox(c: Context, padH: Int = 0, padV: Int = 0) = LinearLayout(c).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(c, padH), dp(c, padV), dp(c, padH), dp(c, padV))
+    }
+
+    fun hbox(c: Context) = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+    /** A Material button in one of the M3 styles: "filled", "tonal", "outlined" or "text". */
+    fun button(c: Context, label: String, style: String = "tonal", icon: Int = 0, compact: Boolean = false,
+               onClick: (View) -> Unit): MaterialButton {
+        val attr = when (style) {
+            "outlined" -> com.google.android.material.R.attr.materialButtonOutlinedStyle
+            "text" -> androidx.appcompat.R.attr.borderlessButtonStyle
+            else -> 0   // filled; tonal is filled with the secondary-container colors (M3 tonal button)
+        }
+        val b = if (attr == 0) MaterialButton(c) else MaterialButton(c, null, attr)
+        if (style == "tonal") {
+            val pal = Palette(c)
+            b.backgroundTintList = tint(pal.goldContainer)
+            b.setTextColor(pal.onGoldContainer)
+            b.iconTint = tint(pal.onGoldContainer)
+        }
+        b.text = label
+        b.isAllCaps = false
+        if (compact) {
+            // Standard Material 3 size (the owner, Dec 9 2026, on the Tab: the inbox buttons were "weirdly too big"):
+            // a 40 dp button inside the default 48 dp touch area, label 14 sp, standard padding.
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            b.setPadding(dp(c, 16), b.paddingTop, dp(c, if (icon != 0) 20 else 16), b.paddingBottom)
+        } else {
+            b.minHeight = touch(c)
+            b.minimumHeight = touch(c)
+            b.insetTop = 0
+            b.insetBottom = 0
+        }
+        if (icon != 0) {
+            b.setIconResource(icon)
+            b.iconPadding = dp(c, 8)
+        }
+        b.setOnClickListener(onClick)
+        return b
+    }
+
+    /** An icon-only button with a spoken label (accessibility) and a 48 dp target. */
+    fun iconButton(c: Context, icon: Int, label: String, onClick: (View) -> Unit): MaterialButton =
+        MaterialButton(c, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
+            setIconResource(icon)
+            contentDescription = label
+            tooltipText = label
+            minWidth = touch(c)
+            minimumWidth = touch(c)
+            minHeight = touch(c)
+            minimumHeight = touch(c)
+            setOnClickListener(onClick)
+        }
+
+    /** A small rounded label: a state, a "Lean" marker, a count. */
+    fun pill(c: Context, value: String, bg: Int, fg: Int): TextView = TextView(c).apply {
+        text = value
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextColor(fg)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        background = GradientDrawable().apply { setColor(bg); cornerRadius = dpf(c, 8f) }
+        setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 2))
+    }
+
+    /** Children in rows that wrap, each row pushed to the end (option buttons sit at the card's end). */
+    class FlowRow(context: Context, private val gapPx: Int, private val end: Boolean = true) : ViewGroup(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val max = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+            var x = 0; var y = 0; var rowH = 0
+            for (i in 0 until childCount) {
+                val ch = getChildAt(i)
+                if (ch.visibility == GONE) continue
+                ch.measure(MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                if (x > 0 && x + ch.measuredWidth > max) { y += rowH + gapPx; x = 0; rowH = 0 }
+                x += ch.measuredWidth + gapPx
+                rowH = maxOf(rowH, ch.measuredHeight)
+            }
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), y + rowH + paddingTop + paddingBottom)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val max = r - l - paddingLeft - paddingRight
+            val rows = mutableListOf<MutableList<View>>(mutableListOf())
+            var x = 0
+            for (i in 0 until childCount) {
+                val ch = getChildAt(i)
+                if (ch.visibility == GONE) continue
+                if (x > 0 && x + ch.measuredWidth > max) { rows.add(mutableListOf()); x = 0 }
+                rows.last().add(ch)
+                x += ch.measuredWidth + gapPx
+            }
+            var y = paddingTop
+            val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+            for (row in rows) {
+                val w = row.sumOf { it.measuredWidth } + gapPx * (row.size - 1).coerceAtLeast(0)
+                var cx = paddingLeft + if (end != rtl) max - w else 0
+                val h = row.maxOfOrNull { it.measuredHeight } ?: 0
+                for (ch in row) { ch.layout(cx, y, cx + ch.measuredWidth, y + ch.measuredHeight); cx += ch.measuredWidth + gapPx }
+                y += h + gapPx
+            }
+        }
+    }
+
+    fun tint(color: Int): ColorStateList = ColorStateList.valueOf(color)
+
+    /** Window insets on Android 10 too (WindowInsets.Type is API 30; minSdk is 29). */
     fun barInsets(insets: android.view.WindowInsets, withIme: Boolean): android.graphics.Insets =
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             val types = android.view.WindowInsets.Type.systemBars() or

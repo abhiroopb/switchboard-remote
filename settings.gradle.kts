@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "pm-os-inbox"
+rootProject.name = "switchboard"
 include(":app")

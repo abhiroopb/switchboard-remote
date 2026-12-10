@@ -3,8 +3,9 @@ package app.pmosinbox
 import android.content.Context
 import android.content.SharedPreferences
 
-/** The app keeps where the laptop is, how far it has read, and its own settings. The pairing cookies live in the
- *  WebView's own cookie store; nothing secret is in the APK or in these preferences. */
+/** Where the laptop is, how far the app has read, the inbox pairing cookie, and the app's own settings. Nothing
+ *  secret is in the APK. Backups and device transfer are off (data_extraction_rules), so none of this leaves the
+ *  device. */
 class Prefs(context: Context) {
     private val sp: SharedPreferences = context.getSharedPreferences("inbox", Context.MODE_PRIVATE)
 
@@ -27,7 +28,16 @@ class Prefs(context: Context) {
         get() = sp.getInt("asks", -1)
         set(v) = sp.edit().putInt("asks", v).apply()
 
-    /** App lock (Abhi, Dec 9 2026): fingerprint, face or the phone's PIN on a cold start and after the timeout. */
+    /**
+     * The inbox pairing cookie (Switchboard 1.2). Up to 1.1 it lived in the WebView cookie store, which shares cookies
+     * by host and not by port, so the wmux page on port 443 was sent the inbox cookie too. Now only native requests to
+     * the inbox port carry it, and no WebView ever holds it (the 1.1 copy is moved here once, see CookieMove).
+     */
+    var inboxCookie: String?
+        get() = sp.getString("inbox_cookie", null)
+        set(v) = sp.edit().putString("inbox_cookie", v).commit().let { }
+
+    /** App lock (the owner, Dec 9 2026): fingerprint, face or the phone's PIN on a cold start and after the timeout. */
     var lockEnabled: Boolean
         get() = sp.getBoolean("lock_enabled", true)
         set(v) = sp.edit().putBoolean("lock_enabled", v).apply()

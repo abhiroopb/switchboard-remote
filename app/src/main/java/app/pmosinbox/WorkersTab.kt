@@ -1,229 +1,340 @@
 package app.pmosinbox
 
-import android.graphics.Typeface
-import android.text.TextUtils
+import android.text.InputType
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Every live wmux sidebar tab: emoji and name, Running / Idle / Waiting on you, the activity line, the task summary
- * and its age. Pull to refresh; live over a held request (/api/workers?v=&wait=25). Tap a worker for its latest
- * report and recent visible messages, read only.
+ * Every live wmux tab: emoji and name, Running / Idle / Waiting on you, what it is doing, and its age. Live over a
+ * held request (/api/workers); pull to refresh. Tap a worker for its latest report and recent messages, read only:
+ * a page of its own on the phone, the right-hand pane on the tablet.
+ *
+ * New worker (the owner, Dec 9 2026: "a + button to the workers tab that lets you open up a new worker"): the button
+ * opens a sheet with the brief and an optional workstream ("Auto" lets the router pick). A confirm step, then one
+ * request; the laptop runs router-dispatch.sh exactly as CoS does, so the queue, worker cap, guards and report all
+ * apply. Grant lines (Browser: owner-named and the like) are refused on the laptop; they need the owner's words in CoS.
+ * The new worker shows at the top of the list as Starting, then the router's message line, until its tab appears.
  */
 class WorkersTab(private val host: MainActivity) : Tab {
 
     private val pal = Palette(host)
+    private val tablet = Ui.twoPane(host)
     private val frame = FrameLayout(host)
     private val swipe = SwipeRefreshLayout(host)
-    private val list = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-    private val note = TextView(host)
+    private val list = Ui.vbox(host, 12, 4)
+    private val note = Ui.text(host, "", 13f, pal.muted)
+    private val detailPane = FrameLayout(host)
     override val view: View get() = frame
 
-    @Volatile private var active = false
-    @Volatile private var gen = 0
-    private var version = ""
-    private var detailRef: String? = null
     private var last: JSONObject? = null
+    private var detailRef: String? = null
+    private var phoneDetail: View? = null
+    private val cards = HashMap<String, MaterialCardView>()
+    /** A brief the laptop did not start, kept for the next sheet so nothing typed is lost. */
+    private var draft = ""
+
+    private val poller = Poller(host, "workers-poll", "/api/workers", { render(it) }, { swipe.isRefreshing = false; note.text = it })
 
     init {
-        val scroll = ScrollView(host)
-        val col = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-        note.apply { textSize = 13f; setTextColor(pal.muted); setPadding(host.dp(16), host.dp(6), host.dp(16), host.dp(2)) }
+        val col = Ui.vbox(host)
+        note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
+        note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         col.addView(note)
-        list.setPadding(host.dp(10), host.dp(4), host.dp(10), host.dp(16))
+        list.setPadding(Ui.dp(host, 12), Ui.dp(host, 4), Ui.dp(host, 12), Ui.dp(host, 96))   // room for the + button
         col.addView(list)
-        scroll.addView(col)
-        swipe.addView(scroll)
-        swipe.setOnRefreshListener { restart() }
-        frame.addView(swipe)
+        swipe.addView(ScrollView(host).apply { addView(col) })
+        swipe.setOnRefreshListener { poller.now() }
+        swipe.setColorSchemeColors(pal.accent)
+        val listSide = FrameLayout(host)
+        listSide.addView(swipe)
+        listSide.addView(ExtendedFloatingActionButton(host).apply {
+            text = "New worker"
+            setIconResource(R.drawable.ic_add)
+            contentDescription = "Start a new worker"
+            isAllCaps = false
+            setOnClickListener { newWorker() }
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, Ui.dp(host, 16), Ui.dp(host, 16)) })
+        if (tablet) {
+            val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(Ui.column(listSide, 520), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
+            row.addView(View(host).apply { setBackgroundColor(pal.line) }, LinearLayout.LayoutParams(Ui.dp(host, 1), ViewGroup.LayoutParams.MATCH_PARENT))
+            row.addView(Ui.column(detailPane, 820), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f))
+            frame.addView(row)
+            detailPane.addView(Ui.text(host, "Pick a worker to read its latest report.", 15f, pal.muted).apply {
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        } else {
+            frame.addView(Ui.column(listSide, 680))
+        }
     }
 
-    override fun shown() {
-        if (active) return
-        active = true
-        restart()
-    }
+    override fun shown() = poller.start()
+    override fun hidden() = poller.stop()
+    override fun textSizeChanged() { last?.let { render(it) } }
 
-    override fun hidden() {
-        active = false
-        gen++
-    }
-
-    override fun textSizeChanged() {
-        last?.let { render(it) }
-    }
-
-    /** Back closes an open worker first. */
+    /** Back closes an open worker first (phone). */
     fun back(): Boolean {
-        if (detailRef == null) return false
-        closeDetail()
+        val d = phoneDetail ?: return false
+        frame.removeView(d)
+        phoneDetail = null
+        detailRef = null
         return true
     }
 
-    private fun restart() {
-        version = ""
-        gen++
-        val g = gen
-        if (active) Thread({ loop(g) }, "workers-poll").start()
-    }
-
-    private fun loop(g: Int) {
-        var backoff = 3_000L
-        while (active && g == gen) {
-            try {
-                val wait = if (version.isEmpty()) 0 else 25
-                val json = host.api.getJson("/api/workers?v=$version&wait=$wait")
-                if (g != gen) return
-                backoff = 3_000L
-                val v = json.optString("version")
-                host.runOnUiThread { swipe.isRefreshing = false }
-                if (v != version) {
-                    version = v
-                    host.runOnUiThread { if (active && g == gen) render(json) }
-                } else {
-                    pause(1_500)   // the laptop answered early with nothing new
-                }
-            } catch (e: Api.Unpaired) {
-                host.runOnUiThread { swipe.isRefreshing = false; note.text = "Not paired. Open the menu and pair again." }
-                pause(30_000)
-            } catch (e: Exception) {
-                host.runOnUiThread {
-                    swipe.isRefreshing = false
-                    note.text = "Cannot reach the laptop. Is Tailscale on? (${e.javaClass.simpleName})"
-                }
-                pause(backoff)
-                backoff = (backoff * 2).coerceAtMost(60_000L)
-            }
-        }
-    }
-
-    private fun pause(ms: Long) {
-        try { Thread.sleep(ms) } catch (e: InterruptedException) { }
-    }
+    private val scale get() = host.prefs.textPercent / 100f
 
     private fun render(json: JSONObject) {
         last = json
-        val rows = json.optJSONArray("workers") ?: return
+        swipe.isRefreshing = false
+        val rows = json.optJSONArray("workers") ?: JSONArray()
+        val launches = json.optJSONArray("launches") ?: JSONArray()
         val running = (0 until rows.length()).count { rows.getJSONObject(it).optString("state") == "working" }
         val waiting = (0 until rows.length()).count { rows.getJSONObject(it).optString("state") == "blocked" }
-        note.text = "${rows.length()} tabs · $running running · $waiting waiting on you · pull down to refresh"
+        note.text = "${rows.length()} tabs · $running running · $waiting waiting on you"
         list.removeAllViews()
+        cards.clear()
+        for (i in 0 until launches.length()) list.addView(launchRow(launches.getJSONObject(i)))
         for (i in 0 until rows.length()) list.addView(row(rows.getJSONObject(i)))
+        highlight()
+    }
+
+    private fun launchRow(l: JSONObject): View {
+        val state = l.optString("state")
+        val c = Ui.card(host, pal).apply { setCardBackgroundColor(if (state == "failed") pal.cardHigh else pal.accentContainer); isClickable = false }
+        val col = Ui.vbox(host, 16, 12)
+        val name = "${l.optString("emoji")} ${l.optString("name")}".trim().ifBlank { "New worker" }
+        val head = Ui.hbox(host)
+        head.addView(Ui.text(host, name, 16f * scale, pal.onAccentContainer, bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(Ui.pill(host, when (state) { "starting" -> "Starting"; "started" -> "Queued"; else -> "Not started" },
+            if (state == "failed") pal.error else pal.accent, if (state == "failed") pal.surface else pal.onAccent))
+        col.addView(head)
+        col.addView(Ui.text(host, l.optString("text"), 14f * scale, if (state == "failed") pal.error else pal.onAccentContainer, maxLines = 4).apply {
+            setPadding(0, Ui.dp(host, 4), 0, 0)
+        })
+        c.addView(col)
+        c.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        return wrap(c)
     }
 
     private fun row(w: JSONObject): View {
-        val scale = host.prefs.textPercent / 100f
-        val card = LinearLayout(host).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(10))
-            background = pal.rounded(pal.card, host.dp(12).toFloat(), host.dp(1), pal.line)
-            isClickable = true
-            setOnClickListener { openDetail(w.optString("ref"), "${w.optString("emoji")} ${w.optString("name")}".trim()) }
-        }
-        card.addView(TextView(host).apply {
-            text = "${w.optString("emoji")} ${w.optString("name")}".trim() + if (w.optBoolean("is_cos")) "  (CoS)" else ""
-            textSize = 17f * scale
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.ink)
-        })
-        val bits = listOf(w.optString("state_label"), w.optString("activity").takeIf { it != w.optString("state_label") },
-            w.optString("age")).filter { !it.isNullOrBlank() }
-        card.addView(TextView(host).apply {
-            text = "● " + bits.joinToString(" · ")
-            textSize = 14f * scale
-            setTextColor(pal.stateColor(w.optString("state")))
-            setPadding(0, host.dp(2), 0, host.dp(2))
-        })
+        val ref = w.optString("ref")
+        val title = "${w.optString("emoji")} ${w.optString("name")}".trim()
+        val c = Ui.card(host, pal)
+        val col = Ui.vbox(host, 16, 12)
+        val head = Ui.hbox(host)
+        head.addView(Ui.text(host, title + if (w.optBoolean("is_cos") && !title.endsWith("CoS")) "  · CoS" else "", 16f * scale, pal.ink, bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val age = w.optString("age")
+        if (age.isNotBlank()) head.addView(Ui.text(host, age, 13f * scale, pal.muted))
+        col.addView(head)
+        val state = w.optString("state")
+        val stateRow = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 6), 0, 0) }
+        stateRow.addView(View(host).apply { background = pal.rounded(pal.stateColor(state), Ui.dpf(host, 5f)) },
+            LinearLayout.LayoutParams(Ui.dp(host, 10), Ui.dp(host, 10)).apply { marginEnd = Ui.dp(host, 8) })
+        val activity = w.optString("activity").takeIf { it.isNotBlank() && it != w.optString("state_label") }
+        stateRow.addView(Ui.text(host, listOfNotNull(w.optString("state_label"), activity).joinToString(" · "), 14f * scale,
+            pal.stateColor(state), maxLines = 2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        col.addView(stateRow)
         val reason = w.optString("blocked_reason")
-        if (reason.isNotBlank()) card.addView(TextView(host).apply {
-            text = reason; textSize = 14f * scale; setTextColor(pal.waiting)
-        })
+        if (reason.isNotBlank()) col.addView(Ui.text(host, reason, 14f * scale, pal.waiting, maxLines = 3).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
         val summary = w.optString("summary")
-        if (summary.isNotBlank()) card.addView(TextView(host).apply {
-            text = summary
-            textSize = 14f * scale
-            setTextColor(pal.muted)
-            maxLines = 3
-            ellipsize = TextUtils.TruncateAt.END
-        })
-        val wrap = LinearLayout(host).apply { setPadding(0, host.dp(5), 0, host.dp(5)) }
-        wrap.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return wrap
+        if (summary.isNotBlank()) col.addView(Ui.text(host, summary, 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
+        c.addView(col)
+        c.contentDescription = "${w.optString("name")}. ${w.optString("state_label")}. ${activity ?: ""}"
+        c.setOnClickListener { openDetail(ref, title) }
+        androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
+            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK, "Open latest report", null)
+        cards[ref] = c
+        return wrap(c)
     }
+
+    private fun wrap(v: View) = FrameLayout(host).apply { setPadding(0, Ui.dp(host, 5), 0, Ui.dp(host, 5)); addView(v) }
+
+    private fun highlight() {
+        cards.forEach { (k, v) -> v.strokeWidth = if (k == detailRef) Ui.dp(host, 2) else 0; v.strokeColor = pal.accent }
+    }
+
+    // --- detail --------------------------------------------------------------------------------------------------
 
     private fun openDetail(ref: String, title: String) {
         detailRef = ref
-        val page = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
-        val top = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(Button(host, null, android.R.attr.borderlessButtonStyle).apply {
-            text = "‹ Workers"; setOnClickListener { closeDetail() }
-        })
-        top.addView(TextView(host).apply {
-            text = title; textSize = 17f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.ink)
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        })
-        page.addView(top)
-        val body = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL; setPadding(host.dp(12), 0, host.dp(12), host.dp(24)) }
-        body.addView(TextView(host).apply { text = "Loading…"; setTextColor(pal.muted) })
+        val body = Ui.vbox(host, 20, 12)
+        body.addView(Ui.text(host, "Loading…", 15f, pal.muted))
         val scroll = ScrollView(host).apply { addView(body) }
-        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        frame.addView(page)
+        if (tablet) {
+            highlight()
+            detailPane.removeAllViews()
+            val page = Ui.vbox(host)
+            page.addView(Ui.text(host, title, 20f, pal.ink, bold = true, maxLines = 2).apply { setPadding(Ui.dp(host, 20), Ui.dp(host, 16), Ui.dp(host, 20), 0) })
+            page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            detailPane.addView(page)
+        } else {
+            phoneDetail?.let { frame.removeView(it) }
+            val page = Ui.vbox(host).apply { setBackgroundColor(pal.bg); isClickable = true }
+            val top = Ui.hbox(host).apply { setPadding(Ui.dp(host, 4), 0, Ui.dp(host, 12), 0) }
+            top.addView(Ui.iconButton(host, R.drawable.ic_back, "Back to workers") { back() })
+            top.addView(Ui.text(host, title, 18f, pal.ink, bold = true, maxLines = 1), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            page.addView(top)
+            page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            frame.addView(Ui.column(page, 820).apply { setBackgroundColor(pal.bg) })
+            phoneDetail = frame.getChildAt(frame.childCount - 1)
+        }
         Thread {
             val result = try { host.api.getJson("/api/worker?ref=" + java.net.URLEncoder.encode(ref, "UTF-8")) } catch (e: Exception) { null }
             host.runOnUiThread {
                 if (detailRef != ref) return@runOnUiThread
                 body.removeAllViews()
                 if (result == null) {
-                    body.addView(TextView(host).apply { text = "This tab could not be read. It may have closed."; setTextColor(pal.muted) })
+                    body.addView(Ui.text(host, "This tab could not be read. It may have closed.", 15f, pal.muted))
                     return@runOnUiThread
                 }
                 val status = result.optString("status")
-                if (status.isNotBlank()) body.addView(label("Task: $status"))
+                if (status.isNotBlank()) body.addView(Ui.text(host, status, 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
                 val report = result.optString("report")
                 if (report.isNotBlank()) {
-                    body.addView(label("Latest report"))
-                    body.addView(card(report, pal.report))
+                    body.addView(section("Latest report"))
+                    body.addView(block(report, pal.report))
                 }
                 val msgs = result.optJSONArray("messages")
                 if (msgs != null && msgs.length() > 0) {
-                    body.addView(label("Recent messages"))
-                    for (i in msgs.length() - 1 downTo 0) body.addView(card(msgs.getJSONObject(i).optString("text"), pal.card))
+                    body.addView(section("Recent messages"))
+                    for (i in msgs.length() - 1 downTo 0) body.addView(block(msgs.getJSONObject(i).optString("text"), pal.card))
                 } else if (report.isBlank()) {
-                    body.addView(TextView(host).apply { text = "Nothing visible yet."; setTextColor(pal.muted) })
+                    body.addView(Ui.text(host, "Nothing visible yet.", 15f, pal.muted))
                 }
             }
         }.start()
     }
 
-    private fun label(text: String) = TextView(host).apply {
-        this.text = text; textSize = 13f; setTextColor(pal.muted); setPadding(host.dp(4), host.dp(14), 0, host.dp(4))
+    private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
+        setPadding(0, Ui.dp(host, 18), 0, Ui.dp(host, 4))
+        isAccessibilityHeading = true
     }
 
-    private fun card(text: String, bg: Int) = TextView(host).apply {
+    private fun block(text: String, bg: Int) = TextView(host).apply {
         this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
-        textSize = 15f * host.prefs.textPercent / 100f
+        textSize = 15f * scale
         setTextColor(pal.ink)
-        setLineSpacing(0f, 1.15f)
+        setLineSpacing(0f, 1.2f)
         setTextIsSelectable(true)
         movementMethod = LinkMovementMethod.getInstance()
-        setPadding(host.dp(12), host.dp(9), host.dp(12), host.dp(9))
-        background = pal.rounded(bg, host.dp(12).toFloat(), host.dp(1), pal.line)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = host.dp(6)
-        }
+        setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
+        background = pal.rounded(bg, Ui.dpf(host, 14f))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 6) }
     }
 
-    private fun closeDetail() {
-        detailRef = null
-        while (frame.childCount > 1) frame.removeViewAt(frame.childCount - 1)
+    // --- new worker ----------------------------------------------------------------------------------------------
+
+    private fun newWorker() {
+        val d = BottomSheetDialog(host)
+        var started = false
+        val box = Ui.vbox(host, 24, 20)
+        box.addView(Ui.text(host, "New worker", 22f, pal.ink, bold = true))
+        box.addView(Ui.text(host, "Starts through the router, the same way CoS starts one. Its report comes back to CoS.",
+            14f, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 16)) })
+        val briefLayout = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedStyle).apply {
+            hint = "What should it do?"
+            isCounterEnabled = true
+            counterMaxLength = 4000
+        }
+        val brief = TextInputEditText(briefLayout.context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            minLines = 4
+            maxLines = 10
+            gravity = Gravity.TOP or Gravity.START
+        }
+        brief.setText(draft)
+        briefLayout.addView(brief)
+        box.addView(briefLayout)
+        val pickLayout = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle).apply {
+            hint = "Workstream"
+            setPadding(0, Ui.dp(host, 12), 0, 0)
+        }
+        val pick = MaterialAutoCompleteTextView(pickLayout.context).apply { inputType = InputType.TYPE_NULL; setText("Auto (the router picks)", false) }
+        pickLayout.addView(pick)
+        box.addView(pickLayout)
+        val slugs = mutableListOf("")
+        val labels = mutableListOf("Auto (the router picks)")
+        pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
+        var chosen = 0
+        pick.setOnItemClickListener { _, _, pos, _ -> chosen = pos }
+        Thread {
+            val got = try { host.api.getJson("/api/workstreams", 20) } catch (e: Exception) { null }
+            host.runOnUiThread {
+                val arr = got?.optJSONArray("workstreams") ?: return@runOnUiThread
+                for (i in 0 until arr.length()) {
+                    val w = arr.getJSONObject(i)
+                    slugs.add(w.optString("slug"))
+                    labels.add("${w.optString("emoji")} ${w.optString("name")}".trim())
+                }
+                pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
+            }
+        }.start()
+        val actions = Ui.hbox(host).apply { gravity = Gravity.END; setPadding(0, Ui.dp(host, 16), 0, 0) }
+        actions.addView(Ui.button(host, "Cancel", "text", compact = true) { d.dismiss() })
+        actions.addView(Ui.button(host, "Start", "filled", R.drawable.ic_add, compact = true) {
+            val text = brief.text?.toString()?.trim() ?: ""
+            if (text.isEmpty()) { briefLayout.error = "Write what the worker should do."; return@button }
+            if (text.length > 4000) { briefLayout.error = "Keep it under 4,000 characters."; return@button }
+            val slug = slugs.getOrElse(chosen) { "" }
+            val where = if (slug.isEmpty()) "the workstream the router picks" else labels[chosen]
+            host.track(MaterialAlertDialogBuilder(host)
+                .setTitle("Start this worker?")
+                .setMessage("In $where:\n\n${text.take(600)}${if (text.length > 600) "…" else ""}")
+                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug) }
+                .setNegativeButton("Edit", null)
+                .show())
+        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = Ui.dp(host, 8) })
+        box.addView(actions)
+        d.setContentView(ScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 40)); clipToPadding = false })
+        d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        d.behavior.skipCollapsed = true
+        host.track(d) { if (!started) draft = brief.text?.toString() ?: "" }   // a dismissed sheet keeps what was typed
+        d.show()
+        brief.requestFocus()
+    }
+
+    private fun launch(brief: String, slug: String) {
+        frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
+        Thread {
+            val (code, json) = try {
+                host.api.postJson("/api/workers/new", JSONObject().put("brief", brief).put("workstream", slug), 20)
+            } catch (e: Exception) {
+                0 to JSONObject().put("text", "Not started: cannot reach the laptop. Is Tailscale on?")
+            }
+            host.runOnUiThread {
+                draft = if (code == 202) "" else brief
+                if (code != 202) {
+                    val why = json.optString("text").ifBlank {
+                        if (code == 404) "The laptop is still on the older server. Try again once it updates." else "Not started (HTTP $code)."
+                    }
+                    host.snack(frame, why)
+                }
+                poller.now()
+            }
+        }.start()
     }
 }

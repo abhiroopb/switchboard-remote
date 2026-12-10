@@ -39,4 +39,24 @@ object Js {
           return 'sent';
         })(${quote(text)})
     """.trimIndent()
+
+    /**
+     * Fills wmux's own pair form (the page a `#pair=` link opens) with this device's name and submits it, so a
+     * pairing the laptop handed over (WmuxPairActivity) needs no typing. Returns "submitted", "no-form" (the page is
+     * not on its pair step yet) or "busy".
+     */
+    fun pairSubmit(name: String): String = """
+        (function(n){
+          var form = document.querySelector('form.rc-full__panel');
+          var input = form && form.querySelector('input.rc-field__input');
+          if (!form || !input) return 'no-form';
+          var btn = form.querySelector('button[type=submit]');
+          if (!btn || btn.disabled) return 'busy';
+          var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          set.call(input, n);
+          input.dispatchEvent(new Event('input', {bubbles: true}));
+          setTimeout(function(){ btn.click(); }, 80);
+          return 'submitted';
+        })(${quote(name)})
+    """.trimIndent()
 }

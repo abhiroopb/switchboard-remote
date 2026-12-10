@@ -13,7 +13,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -27,8 +26,10 @@ import android.widget.Toast
  * and it loads only https://<the paired laptop> on port 443; any other link leaves through the link router. Pinch
  * zoom, a text-size control, and landscape.
  *
- * Pairing: wmux pairs each browser on its own. Scan the wmux pairing QR code (wmux Settings, Remote, Pair a device)
- * from this tab's menu and pair under the name "Pixel" (the laptop allows exactly "Pixel" and "Samsung Tab").
+ * Pairing: wmux pairs each browser on its own. Either the laptop hands the pairing link over (wmux_app_pair.py on
+ * the laptop, through adb, see WmuxPairActivity) and the app submits wmux's pair form itself, or scan wmux's pairing
+ * QR code (wmux Settings, Remote, Pair a device) with the QR button. The name is "Pixel" on the phone and
+ * "Samsung Tab" on the tablet (the laptop allows exactly those two).
  */
 class WmuxTab(private val host: MainActivity) : Tab {
 
@@ -40,27 +41,17 @@ class WmuxTab(private val host: MainActivity) : Tab {
     override val view: View get() = root
 
     init {
-        val tools = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(host.dp(4), 0, host.dp(4), 0)
-        }
-        fun tool(label: String, action: () -> Unit) = Button(host, null, android.R.attr.borderlessButtonStyle).apply {
-            text = label; minWidth = 0; minimumWidth = 0; setPadding(host.dp(10), 0, host.dp(10), 0)
-            setOnClickListener { action() }
-        }
-        tools.addView(tool("A−") { zoom(-10) })
-        tools.addView(tool("A+") { zoom(10) })
-        tools.addView(TextView(host).apply { text = ""; }, LinearLayout.LayoutParams(0, 1, 1f))
-        tools.addView(tool("Reload") { web?.reload() ?: load(null) })
-        tools.addView(tool("Pair wmux") { host.scanWmuxPairing() })
+        val tools = Ui.hbox(host).apply { setPadding(Ui.dp(host, 4), 0, Ui.dp(host, 4), 0) }
+        tools.addView(Ui.iconButton(host, R.drawable.ic_zoom_out, "Smaller text") { zoom(-10) })
+        tools.addView(Ui.iconButton(host, R.drawable.ic_zoom_in, "Larger text") { zoom(10) })
+        tools.addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
+        tools.addView(Ui.iconButton(host, R.drawable.ic_refresh, "Reload wmux") { web?.reload() ?: load(null) })
+        tools.addView(Ui.iconButton(host, R.drawable.ic_qr, "Pair wmux by scanning its QR code") { host.scanWmuxPairing() })
         root.addView(tools)
         root.addView(webFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        val bar = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val bar = Ui.hbox(host).apply {
             gravity = Gravity.BOTTOM
-            setPadding(host.dp(8), host.dp(6), host.dp(8), host.dp(8))
-            background = pal.rounded(pal.card, 0f)
+            setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 10))
         }
         box.apply {
             hint = "Type to the focused pane"
@@ -69,11 +60,14 @@ class WmuxTab(private val host: MainActivity) : Tab {
             imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
             maxLines = 5
             textSize = 16f
-            background = pal.rounded(pal.bg, host.dp(18).toFloat(), host.dp(1), pal.line)
-            setPadding(host.dp(14), host.dp(10), host.dp(14), host.dp(10))
+            minHeight = Ui.touch(host)
+            setTextColor(pal.ink)
+            setHintTextColor(pal.muted)
+            background = pal.rounded(pal.cardHigh, Ui.dpf(host, 24f))
+            setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 18), Ui.dp(host, 12))
         }
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(Button(host).apply { text = "Send"; setOnClickListener { send() } })
+        bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }.apply { iconTint = Ui.tint(pal.accent) })
         root.addView(bar)
     }
 
@@ -87,6 +81,12 @@ class WmuxTab(private val host: MainActivity) : Tab {
     }
 
     fun destroy() {
+        web?.let { w ->   // detached first, with no pending auto-pair left to run on it (code review)
+            w.removeCallbacks(null)
+            w.handler?.removeCallbacksAndMessages(null)
+            (w.parent as? android.view.ViewGroup)?.removeView(w)
+            w.stopLoading()
+        }
         web?.destroy()
         web = null
     }
@@ -115,6 +115,50 @@ class WmuxTab(private val host: MainActivity) : Tab {
         return Uri.Builder().scheme("https").encodedAuthority(h)
             .encodedPath(uri.encodedPath ?: "/").encodedQuery(uri.encodedQuery).encodedFragment(uri.encodedFragment)
             .build().toString()
+    }
+
+    /** The device name the pair form is filled with, while a laptop-handed pairing link is loading. */
+    private var autoPairName: String? = null
+    private var autoPairTries = 0
+
+    /**
+     * A pairing link the laptop handed over (WmuxPairActivity, adb only): open it and submit wmux's own pair form
+     * under this device's name, so nobody types or scans. The checks are the same as for a scanned link.
+     */
+    fun pairHandedOver(raw: String, name: String): Boolean {
+        if (!WmuxPair.validLink(raw, host.prefs.host)) return false
+        autoPairName = name
+        autoPairTries = 0
+        autoPairStarted = false
+        load(raw)
+        // A link on the page already open changes only the hash: wmux picks it up without a page load.
+        web?.let { w -> w.postDelayed({ startAutoPair(w) }, 1_000) }
+        return true
+    }
+
+    private var autoPairStarted = false
+
+    /** One retry chain per handed-over link, whichever of page load or the timer comes first. */
+    private fun startAutoPair(view: WebView) {
+        if (autoPairName == null || autoPairStarted) return
+        autoPairStarted = true
+        tryAutoPair(view)
+    }
+
+    private fun tryAutoPair(view: WebView) {
+        val name = autoPairName ?: return
+        view.evaluateJavascript(Js.pairSubmit(name)) { result ->
+            when (result?.trim('"')) {
+                "submitted" -> {
+                    autoPairName = null
+                    Toast.makeText(host, "Pairing wmux as $name", Toast.LENGTH_SHORT).show()
+                }
+                else -> if (++autoPairTries < 20) view.postDelayed({ tryAutoPair(view) }, 500) else {
+                    autoPairName = null
+                    Toast.makeText(host, "The wmux pair page did not open. Pick Pair a device in wmux again.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     /** Load the console, or a scanned wmux pairing link on the same laptop. */
@@ -163,6 +207,10 @@ class WmuxTab(private val host: MainActivity) : Tab {
                     val u = request.url
                     if (inWmux(u) || u.scheme == "data" || u.scheme == "blob") return null
                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (url != null && inWmux(Uri.parse(url))) startAutoPair(view)
                 }
 
                 /** A navigation that skipped shouldOverrideUrlLoading (a form post) is stopped before it renders. */

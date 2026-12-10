@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.webkit.CookieManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -144,7 +143,7 @@ class InboxWatchService : Service() {
                 }
                 Result.Unpaired -> {
                     prefs.paired = false
-                    notifyPlain(CH_ASKS, 2, "PM OS Remote needs pairing", "Open the app and scan the QR code from the laptop again.")
+                    notifyPlain(CH_ASKS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
                     running = false
                     main.post { stopSelf() }
                     break
@@ -168,17 +167,18 @@ class InboxWatchService : Service() {
 
     private class CookieUnknown : Exception("cookie store not ready")
 
-    /** The pairing cookie, null when the store has none, CookieUnknown when the main thread did not answer in time
-     *  (busy, or WebView still starting after a reboot): that is a retry, never an unpairing. */
+    /** The pairing cookie from the app's own storage. After the 1.2 update the first run moves the 1.1 copy out of
+     *  the WebView store (on the main thread, where CookieManager lives); CookieUnknown when that did not answer in
+     *  time (busy, or WebView still starting after a reboot): a retry, never an unpairing. */
     private fun cookie(base: String): String? {
+        prefs.inboxCookie?.let { return it }
         val latch = CountDownLatch(1)
-        var value: String? = null
         main.post {
-            value = try { CookieManager.getInstance().getCookie("$base/") } catch (e: Exception) { null }
+            try { CookieMove.migrate(prefs) } catch (e: Exception) { }
             latch.countDown()
         }
         if (!latch.await(10, TimeUnit.SECONDS)) throw CookieUnknown()
-        return value
+        return prefs.inboxCookie
     }
 
     private var noCookie = 0
@@ -198,7 +198,7 @@ class InboxWatchService : Service() {
             conn.readTimeout = (WAIT_S + 25) * 1000
             conn.instanceFollowRedirects = false
             conn.useCaches = false
-            conn.setRequestProperty("Cookie", cookie)
+            conn.setRequestProperty("Cookie", "${CookieMove.NAME}=$cookie")
             conn.setRequestProperty("Accept", "application/json")
             val code = conn.responseCode
             if (code == 401) return Result.Unpaired
@@ -233,18 +233,18 @@ class InboxWatchService : Service() {
 
     private fun show(id: Long, kind: String, title: String, body: String, priority: String) {
         val channel = if (priority == "high") CH_ASKS else CH_DONE
-        // With the app lock on (Abhi, Dec 9 2026) a notification says only that something is there: no ask text on
+        // With the app lock on (the owner, Dec 9 2026) a notification says only that something is there: no ask text on
         // the lock screen or in the shade. Opening it shows the lock first, then the inbox.
         val locked = prefs.lockEnabled
         val safeTitle = if (locked) (if (priority == "high") "Something needs you" else "A task finished")
-                        else title.take(80).ifBlank { "PM OS" }
-        val safeBody = if (locked) "Open PM OS Remote to read it." else body.take(400)
+                        else title.take(80).ifBlank { "Switchboard" }
+        val safeBody = if (locked) "Open Switchboard to read it." else body.take(400)
         val public = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.ic_inbox)
-            .setContentTitle(if (priority == "high") "PM OS: something needs you" else "PM OS: an update")
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
+            .setContentTitle(if (priority == "high") "Switchboard: something needs you" else "Switchboard: an update")
             .build()
         val n = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.ic_inbox)
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
             .setContentText(safeBody.lineSequence().firstOrNull() ?: "")
             .setStyle(Notification.BigTextStyle().bigText(safeBody))
@@ -261,7 +261,7 @@ class InboxWatchService : Service() {
 
     private fun notifyPlain(channel: String, id: Int, title: String, body: String) {
         val n = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.ic_inbox)
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(openApp())
@@ -279,7 +279,7 @@ class InboxWatchService : Service() {
     }
 
     private fun ongoing(text: String): Notification = Notification.Builder(this, CH_WATCH)
-        .setSmallIcon(R.drawable.ic_inbox)
+        .setSmallIcon(R.drawable.ic_stat_switchboard)
         .setContentTitle("Watching the inbox")
         .setContentText(text)
         .setContentIntent(openApp())

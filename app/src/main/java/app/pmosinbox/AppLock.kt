@@ -20,7 +20,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * The app lock (Abhi, Dec 9 2026: "Can I set all of it to use Biometric auth or a pincode?"). Fingerprint or face,
+ * The app lock (the owner, Dec 9 2026: "Can I set all of it to use Biometric auth or a pincode?"). Fingerprint or face,
  * falling back to the phone's own PIN, pattern or password (BIOMETRIC_STRONG or DEVICE_CREDENTIAL), on a cold
  * start and after the timeout in the background (5 minutes by default). On by default; a toggle and the timeout
  * are in Settings. Notifications still arrive while locked, but carry no ask text (InboxWatchService), and opening
@@ -33,6 +33,10 @@ class RemoteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ViewerActivity.clearLeftovers(cacheDir)
+        // The preview build (debug only) fills the app with invented sample data; a release build has no such class.
+        if (BuildConfig.DEBUG) try {
+            Class.forName("app.pmosinbox.PreviewData").getMethod("install", android.content.Context::class.java).invoke(null, this)
+        } catch (e: Exception) { }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { started++ }
             override fun onActivityStopped(a: Activity) {
@@ -54,7 +58,7 @@ class RemoteApp : Application() {
  * views under it), open dialogs are dismissed when the app leaves the screen, and turning the lock off needs the
  * same unlock.
  */
-abstract class LockedActivity : Activity() {
+abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
 
     lateinit var prefs: Prefs
     private var cover: View? = null
@@ -105,7 +109,9 @@ abstract class LockedActivity : Activity() {
     protected open fun onUnlockedContent() {}
 
     /** Dialogs and menus are their own windows, drawn above the cover: each one is dismissed when the app leaves. */
-    fun track(d: android.app.Dialog): android.app.Dialog { dialogs.add(d); d.setOnDismissListener { dialogs.remove(d) }; return d }
+    fun track(d: android.app.Dialog, onDismiss: (() -> Unit)? = null): android.app.Dialog {
+        dialogs.add(d); d.setOnDismissListener { dialogs.remove(d); onDismiss?.invoke() }; return d
+    }
     fun track(p: android.widget.PopupMenu): android.widget.PopupMenu { popups.add(p); p.setOnDismissListener { popups.remove(p) }; return p }
 
     /** Hide what the app shows from the recents screen while the lock is on. Android 13+ keeps screenshots working;
@@ -140,29 +146,35 @@ abstract class LockedActivity : Activity() {
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(f.windowToken, 0)
             f.clearFocus()
         }
+        val pal = Palette(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(if (isNight()) Color.rgb(22, 21, 20) else Color.rgb(246, 245, 242))
+            setBackgroundColor(pal.bg)
             isClickable = true
             isFocusable = true
         }
+        box.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_brand)
+            contentDescription = null
+        }, LinearLayout.LayoutParams(dp(72), dp(72)))
         box.addView(TextView(this).apply {
             text = getString(R.string.app_name)
-            textSize = 24f
-            setTypeface(typeface, Typeface.BOLD)
+            textSize = 26f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(pal.ink)
             gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
         })
         box.addView(TextView(this).apply {
             text = "Locked. Unlock with your fingerprint, face or PIN."
             textSize = 16f
+            setTextColor(pal.muted)
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(12), dp(24), dp(24))
+            setPadding(dp(24), dp(8), dp(24), dp(24))
         })
-        box.addView(Button(this).apply {
-            text = "Unlock"
-            setOnClickListener { prompt() }
-        })
+        box.addView(Ui.button(this, "Unlock", "filled", R.drawable.ic_lock, compact = true) { prompt() },
+            android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))   // never stretched across a tablet
         addContentView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         cover = box
     }

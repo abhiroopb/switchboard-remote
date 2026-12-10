@@ -11,11 +11,20 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
+        // The preview build: invented sample data, no laptop, installs beside the real app (for screenshots).
+        debug {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+        }
         release {
             isMinifyEnabled = false
             // Sideload build, signed with the build machine's debug keystore (ANDROID_USER_HOME/debug.keystore)
@@ -37,5 +46,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Pull to refresh on the Workers tab.
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // Material 3 components (Switchboard 1.2 redesign): cards, buttons, navigation bar and rail, sheets, chips.
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
     testImplementation("junit:junit:4.13.2")
 }

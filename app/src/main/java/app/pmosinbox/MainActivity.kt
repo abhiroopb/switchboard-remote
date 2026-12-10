@@ -2,65 +2,68 @@ package app.pmosinbox
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.webkit.CookieManager
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.navigationrail.NavigationRailView
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.slider.Slider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 /**
- * PM OS Remote: the phone console for PM OS. Four tabs: CoS (native chat), Workers (every wmux tab, live), Inbox
- * (the laptop's inbox page, with its confirm screen), and wmux (the laptop's wmux console with a phone-keyboard
- * compose bar). Links to notes, compare pages, images and PDFs open in the app's viewer. The app lock covers
- * everything until fingerprint, face or the phone's PIN.
+ * Switchboard (PM OS Remote up to 1.1): the phone and tablet console for PM OS. Four tabs: Inbox (the asks waiting
+ * on you, as native cards), CoS (native chat), Workers (every wmux tab, live, and a button to start a new worker),
+ * and wmux (the laptop's wmux console with a phone-keyboard compose bar). A bottom navigation bar on the phone; a
+ * navigation rail and list-and-detail panes on the tablet. The app lock covers everything.
  *
  * Pairing: scan the QR code that `inbox_server.py pair` prints on the laptop (or open its one-time link), check the
- * code matches, tap Pair. The wmux tab pairs on its own, from wmux's own QR code.
+ * code matches, tap Pair. The app pairs natively and keeps the cookie in its own storage, never in a WebView. The
+ * wmux tab pairs from wmux's own QR code, or from a link the laptop hands over (WmuxPair).
  */
 class MainActivity : LockedActivity() {
 
     lateinit var api: Api
     private lateinit var content: FrameLayout
     private lateinit var status: TextView
-    private lateinit var tabBar: LinearLayout
+    private lateinit var nav: NavigationBarView
     private val tabs = mutableListOf<Tab>()
-    private val tabButtons = mutableListOf<Button>()
     private var current = -1
     private var pendingIntent: Intent? = null
     private var setupShown = false
 
+    private val inbox by lazy { InboxTab(this) }
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
-    private val inbox by lazy { InboxTab(this) }
     private val wmux by lazy { WmuxTab(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         api = Api(prefs)
+        CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
         buildShell()
         preloadScanner()
@@ -72,14 +75,14 @@ class MainActivity : LockedActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingIntent = intent
-        // onNewIntent runs before onStart: when the app comes back from the background the lock check has not run
-        // yet, so the intent waits for onUnlockedContent.
+        // onNewIntent runs before onStart: back from the background the lock check has not run yet, so the intent
+        // waits for onUnlockedContent.
         if (started && !isLocked) consumeIntent()
     }
 
     override fun onUnlockedContent() {
-        askNotificationPermission()
-        if (prefs.paired) InboxWatchService.start(this)
+        if (Api.preview == null) askNotificationPermission()
+        if (prefs.paired && Api.preview == null) InboxWatchService.start(this)
         if (!consumeIntent()) showHome()
         refreshStatus()
     }
@@ -99,17 +102,26 @@ class MainActivity : LockedActivity() {
     override fun onBackPressed() {
         val handled = when (tabs.getOrNull(current)) {
             workers -> workers.back()
-            inbox -> inbox.back()
             wmux -> wmux.back()
             else -> false
         }
-        if (!handled) super.onBackPressed()
+        if (!handled) @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    /** A pairing link or a tap on a notification. Returns true when it showed something. */
+    /** A pairing link, a wmux pairing the laptop handed over, or a tap on a notification. True when it showed something. */
     private fun consumeIntent(): Boolean {
         val i = pendingIntent ?: return false
         pendingIntent = null
+        if (i.getBooleanExtra(EXTRA_WMUX_PAIR, false)) {
+            val link = WmuxPair.take()
+            if (link != null && prefs.paired && WmuxPair.validLink(link, prefs.host)) {
+                showHome()
+                select(TAB_WMUX)
+                wmux.pairHandedOver(link, WmuxPair.deviceName(this))
+                return true
+            }
+            return false
+        }
         if (handleLink(i)) return true
         if (i.getBooleanExtra(EXTRA_OPEN_INBOX, false) && prefs.paired) {
             showHome()
@@ -124,46 +136,38 @@ class MainActivity : LockedActivity() {
 
     private fun buildShell() {
         val pal = Palette(this)
+        val tablet = Ui.isTablet(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(4), dp(6))
-        }
-        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.ink)
-        })
-        status = TextView(this).apply { textSize = 12f; setTextColor(pal.muted) }
+        val bar = Ui.hbox(this).apply { setPadding(dp(16), dp(8), dp(4), dp(8)) }
+        bar.addView(ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null },
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(12) })
+        val titles = Ui.vbox(this)
+        titles.addView(Ui.text(this, getString(R.string.app_name), 20f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
+        status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         titles.addView(status)
         bar.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = "⋮"
-            contentDescription = "Menu"
-            setOnClickListener { menu(it) }
-        })
+        bar.addView(Ui.iconButton(this, R.drawable.ic_more, "Menu") { menu(it) })
         root.addView(bar)
         content = FrameLayout(this)
-        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        tabBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(pal.card)
-            visibility = View.GONE
+        nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
+        listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("CoS", R.drawable.ic_chat, 1),
+            Triple("Workers", R.drawable.ic_workers, 2), Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
+            nav.menu.add(Menu.NONE, id, id, label).setIcon(icon)
         }
-        listOf("Inbox", "CoS", "Workers", "wmux").forEachIndexed { n, label ->
-            val b = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-                text = label
-                isAllCaps = false
-                textSize = 15f
-                setOnClickListener { select(n) }
-            }
-            tabButtons.add(b)
-            tabBar.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+        nav.setOnItemSelectedListener { select(it.itemId); true }
+        nav.setOnItemReselectedListener { refreshTab() }
+        nav.visibility = View.GONE
+        if (tablet) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            (nav as NavigationRailView).menuGravity = Gravity.CENTER_VERTICAL
+            row.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            row.addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else {
+            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            root.addView(nav)
         }
-        root.addView(tabBar)
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = Ui.barInsets(insets, withIme = true)
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -172,11 +176,17 @@ class MainActivity : LockedActivity() {
         setContentView(root)
     }
 
+    /** The count on the Inbox item: the live asks and steps, the same number the laptop shows. */
+    fun setBadge(tab: Int, count: Int) {
+        if (count > 0) nav.getOrCreateBadge(tab).apply { number = count; isVisible = true }
+        else nav.removeBadge(tab)
+    }
+
     private fun menu(anchor: View) {
         val popup = PopupMenu(this, anchor)
         track(popup)
-        popup.menu.add(0, 5, 0, "Settings: lock and text size")
-        if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh this tab")
+        popup.menu.add(0, 5, 0, "Settings")
+        if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
         popup.menu.add(0, 1, 2, "Pair again (scan QR)")
         if (prefs.paired) popup.menu.add(0, 7, 3, "Pair wmux (scan its QR)")
         popup.menu.add(0, 2, 4, "Battery: keep running")
@@ -214,20 +224,18 @@ class MainActivity : LockedActivity() {
         status.text = when {
             host == null -> "Not paired"
             !prefs.paired -> "Pairing with ${host.substringBefore('.')}"
-            prefs.lastOkAt == 0L -> "Paired with ${host.substringBefore('.')} · connecting"
+            prefs.lastOkAt == 0L -> "${host.substringBefore('.')} · connecting"
             else -> {
                 val mins = (System.currentTimeMillis() - prefs.lastOkAt) / 60_000
-                val seen = if (mins < 2) "connected" else "last reached $mins min ago"
-                "Paired with ${host.substringBefore('.')} · $seen"
+                "${host.substringBefore('.')} · " + if (mins < 2) "connected" else "last reached $mins min ago"
             }
         }
     }
 
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
-            // Inbox first, and the app opens on it (Abhi, Dec 9 2026: "In the app make Inbox the first tab").
             if (tabs.isEmpty()) tabs.addAll(listOf(inbox, cos, workers, wmux))
-            tabBar.visibility = View.VISIBLE
+            nav.visibility = View.VISIBLE
             if (setupShown || current < 0) {
                 setupShown = false
                 current = -1
@@ -241,19 +249,20 @@ class MainActivity : LockedActivity() {
         refreshStatus()
     }
 
+    private var syncingNav = false
+
     fun select(n: Int) {
-        if (tabs.isEmpty()) return
+        if (tabs.isEmpty() || syncingNav) return
+        if (nav.selectedItemId != n) {
+            syncingNav = true
+            try { nav.selectedItemId = n } finally { syncingNav = false }
+        }
         if (n == current) { tabs[n].shown(); return }
         if (current >= 0) tabs[current].hidden()
         current = n
         content.removeAllViews()
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val pal = Palette(this)
-        tabButtons.forEachIndexed { i, b ->
-            b.setTextColor(if (i == n) pal.accent else pal.muted)
-            b.setTypeface(null, if (i == n) Typeface.BOLD else Typeface.NORMAL)
-        }
         tabs[n].shown()
     }
 
@@ -261,81 +270,72 @@ class MainActivity : LockedActivity() {
         if (current >= 0) tabs[current].hidden()
         current = -1
         setupShown = true
-        tabBar.visibility = View.GONE
+        nav.visibility = View.GONE
         content.removeAllViews()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(32), dp(24), dp(24))
-        }
-        box.addView(TextView(this).apply {
-            text = "Pair this phone with the laptop"
-            textSize = 22f
-            setTypeface(typeface, Typeface.BOLD)
+        val pal = Palette(this)
+        val box = Ui.vbox(this, 28, 36)
+        box.addView(ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null },
+            LinearLayout.LayoutParams(dp(64), dp(64)))
+        box.addView(Ui.text(this, "Pair with the laptop", 26f, pal.ink, bold = true).apply {
+            setPadding(0, dp(20), 0, 0); isAccessibilityHeading = true
         })
-        box.addView(TextView(this).apply {
-            text = "1. On the laptop, in your own PowerShell, run:\n    python system/scripts/inbox_server.py pair\n\n" +
-                "2. Tap Scan and point the camera at the QR code it prints.\n\n" +
-                "3. Check the code matches the laptop, then tap Pair.\n\nTailscale must be on, on this phone."
-            textSize = 15f
-            setPadding(0, dp(16), 0, dp(24))
+        box.addView(Ui.text(this, "1. On the laptop, in your own PowerShell, run:\n    python system/scripts/inbox_server.py pair --label \"${WmuxPair.deviceName(this)}\"\n\n" +
+            "2. Tap Scan and point the camera at the QR code it prints.\n\n" +
+            "3. Check the code matches the laptop, then tap Pair.\n\nTailscale must be on, on this device.", 16f, pal.ink).apply {
+            setPadding(0, dp(16), 0, dp(24)); setLineSpacing(0f, 1.2f)
         })
-        if (message.isNotEmpty()) {
-            box.addView(TextView(this).apply { text = message; textSize = 14f; setPadding(0, 0, 0, dp(16)) })
-        }
-        box.addView(Button(this).apply { text = "Scan the QR code"; setOnClickListener { scan() } })
-        content.addView(box)
+        if (message.isNotEmpty()) box.addView(Ui.text(this, message, 15f, pal.error).apply { setPadding(0, 0, 0, dp(16)) })
+        box.addView(Ui.button(this, "Scan the QR code", "filled", R.drawable.ic_qr) { scan() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(Ui.column(android.widget.ScrollView(this).apply { addView(box) }, 560))
     }
 
     // --- links -----------------------------------------------------------------------------------------------------
 
-    /** Any link tapped in the app: the viewer for laptop files, the phone browser for web pages, else nothing. */
+    /** Any link tapped in the app: the viewer for laptop files, the browser for web pages, else nothing. */
     fun openLink(url: String) = Opener.open(this, api, prefs, url)
 
     // --- settings ------------------------------------------------------------------------------------------------
 
     private fun settings() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(12), dp(22), 0) }
-        val lock = Switch(this).apply {
+        val pal = Palette(this)
+        val box = Ui.vbox(this, 24, 8)
+        val lock = MaterialSwitch(this).apply {
             text = "App lock (fingerprint, face or PIN)"
             textSize = 16f
             isChecked = prefs.lockEnabled
+            minHeight = Ui.touch(this@MainActivity)
         }
         box.addView(lock)
-        box.addView(TextView(this).apply { text = "Ask again after this long in the background:"; setPadding(0, dp(14), 0, dp(4)) })
+        box.addView(Ui.text(this, "Ask again after this long in the background", 14f, pal.muted).apply { setPadding(0, dp(14), 0, dp(4)) })
         val choices = listOf(0 to "Every time", 1 to "1 minute", 5 to "5 minutes", 15 to "15 minutes", 60 to "1 hour")
         val group = RadioGroup(this)
         choices.forEachIndexed { i, (min, label) ->
-            group.addView(RadioButton(this).apply { id = 100 + i; text = label; isChecked = prefs.lockTimeoutMin == min })
+            group.addView(RadioButton(this).apply { id = 100 + i; text = label; isChecked = prefs.lockTimeoutMin == min; minHeight = Ui.touch(this@MainActivity) })
         }
         box.addView(group)
-        val sizeLabel = TextView(this).apply { text = "Text size: ${prefs.textPercent}%"; setPadding(0, dp(14), 0, dp(4)) }
+        val sizeLabel = Ui.text(this, "Text size: ${prefs.textPercent}%", 14f, pal.muted).apply { setPadding(0, dp(14), 0, dp(4)) }
         box.addView(sizeLabel)
-        val seek = SeekBar(this).apply {
-            max = 130
-            progress = prefs.textPercent - 70
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { sizeLabel.text = "Text size: ${p + 70}%" }
-                override fun onStartTrackingTouch(s: SeekBar) {}
-                override fun onStopTrackingTouch(s: SeekBar) {}
-            })
+        val slider = Slider(this).apply {
+            valueFrom = 70f; valueTo = 200f; stepSize = 10f
+            value = (((prefs.textPercent - 70) / 10) * 10 + 70).toFloat().coerceIn(70f, 200f)
+            contentDescription = "Text size"
+            addOnChangeListener { _, v, _ -> sizeLabel.text = "Text size: ${v.toInt()}%" }
         }
-        box.addView(seek)
-        box.addView(TextView(this).apply {
-            text = if (deviceSecure()) "With the lock on, notifications say only that something needs you; open the app to read it."
-                else "Lock unavailable: this phone has no screen lock. Set a PIN, pattern or fingerprint in Android settings first."
-            textSize = 13f
-            alpha = 0.7f
+        box.addView(slider)
+        box.addView(Ui.text(this, if (deviceSecure()) "With the lock on, notifications say only that something needs you."
+            else "Lock unavailable: this device has no screen lock. Set one in Android settings first.", 13f, pal.muted).apply {
             setPadding(0, dp(12), 0, 0)
         })
-        track(AlertDialog.Builder(this)
+        track(MaterialAlertDialogBuilder(this)
             .setTitle("Settings")
-            .setView(box)
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton("Save") { _, _ ->
                 val picked = group.checkedRadioButtonId - 100
                 val save = {
                     prefs.lockEnabled = lock.isChecked
                     if (picked in choices.indices) prefs.lockTimeoutMin = choices[picked].first
-                    prefs.textPercent = seek.progress + 70
+                    prefs.textPercent = slider.value.toInt()
                     applyRecents()
                     tabs.forEach { it.textSizeChanged() }
                 }
@@ -355,7 +355,7 @@ class MainActivity : LockedActivity() {
             val scanner = GmsBarcodeScanning.getClient(this)
             ModuleInstall.getClient(this).installModules(ModuleInstallRequest.newBuilder().addApi(scanner).build())
         } catch (e: Exception) {
-            // Play services will fetch the scanner on first use instead.
+            // Play services fetches the scanner on first use instead.
         }
     }
 
@@ -364,7 +364,13 @@ class MainActivity : LockedActivity() {
 
     private fun scan() {
         scanner().startScan()
-            .addOnSuccessListener { code -> if (!accept(PairLink.parse(code.rawValue))) showSetup("That QR code is not an inbox pairing code.") }
+            .addOnSuccessListener { code ->
+                val raw = code.rawValue
+                if (accept(PairLink.parse(raw))) return@addOnSuccessListener
+                // The most common mix-up (the owner on the Tab, Dec 9 2026): wmux's QR code scanned on the inbox screen.
+                showSetup(if (WmuxPair.plausible(raw)) "That is wmux's pairing code. Pair the inbox first with the code from inbox_server.py pair; wmux pairs after, from the wmux tab."
+                          else "That QR code is not an inbox pairing code.")
+            }
             .addOnFailureListener { showSetup("The scanner did not start (${it.javaClass.simpleName}). Try again in a minute.") }
     }
 
@@ -375,8 +381,9 @@ class MainActivity : LockedActivity() {
             .addOnSuccessListener { code ->
                 val raw = code.rawValue ?: ""
                 select(TAB_WMUX)
-                wmux.load(raw)
-                Toast.makeText(this, "Name this device Pixel on the wmux page, then tap Pair.", Toast.LENGTH_LONG).show()
+                if (!wmux.pairHandedOver(raw, WmuxPair.deviceName(this))) {
+                    Toast.makeText(this, "That QR code is not this laptop's wmux pairing code.", Toast.LENGTH_LONG).show()
+                }
             }
             .addOnFailureListener { Toast.makeText(this, "The scanner did not start.", Toast.LENGTH_SHORT).show() }
     }
@@ -384,57 +391,41 @@ class MainActivity : LockedActivity() {
     private fun handleLink(intent: Intent?): Boolean {
         val data = intent?.data ?: return false
         if (intent.action != Intent.ACTION_VIEW) return false
-        val link = PairLink.parse(data.toString())
-        if (link == null) return false   // any other app can send a VIEW link: ignore what is not a pairing link
+        val link = PairLink.parse(data.toString()) ?: return false   // any app can send a VIEW link: ignore the rest
         return accept(link)
     }
 
     /**
-     * Check the link, confirm the laptop and code, then open the pre-filled pair form; the user taps Pair there.
-     * Once paired, a link to any other laptop is refused until "Forget this laptop" (a hostile link or QR code can
-     * never repoint the app), and the host must resolve only to Tailscale addresses (a Funnel name in someone
-     * else's tailnet resolves to public relays). Nothing changes, and the watch keeps running, until the new
-     * pairing succeeds.
+     * Check the link, confirm the laptop and code, then pair natively. Once paired, a link to any other laptop is
+     * refused until "Forget this laptop" (a hostile link or QR code can never repoint the app), and the host must
+     * resolve only to Tailscale addresses. Nothing changes, and the watch keeps running, until the pairing succeeds.
      */
     private fun accept(link: PairLink?): Boolean {
         if (link == null) return false
-        val current = prefs.host
-        if (prefs.paired && current != null && (current != link.host || prefs.port != link.port)) {
+        val now = prefs.host
+        if (prefs.paired && now != null && (now != link.host || prefs.port != link.port)) {
             showHome()
-            track(AlertDialog.Builder(this)
+            track(MaterialAlertDialogBuilder(this)
                 .setTitle("Already paired")
-                .setMessage("This app is paired with ${current}. To pair with ${link.host} instead, open the menu and " +
-                    "pick Forget this laptop first.")
+                .setMessage("This app is paired with $now. To pair with ${link.host} instead, open the menu and pick Forget this laptop first.")
                 .setPositiveButton("OK", null)
                 .show())
             return true
         }
         status.text = "Checking ${link.host}…"
         Thread {
-            val ok = try {
-                tailnetOnly(java.net.InetAddress.getAllByName(link.host).map { it.address })
-            } catch (e: Exception) {
-                false
-            }
+            val ok = try { tailnetOnly(java.net.InetAddress.getAllByName(link.host).map { it.address }) } catch (e: Exception) { false }
             runOnUiThread {
+                if (isFinishing || isDestroyed || !started) return@runOnUiThread   // gone or behind the lock: no dialog
                 if (!ok) {
-                    showSetup("${link.host} is not reachable as a Tailscale address. Is Tailscale on, on this phone?")
+                    showSetup("${link.host} is not reachable as a Tailscale address. Is Tailscale on, on this device?")
                     refreshStatus()
                     return@runOnUiThread
                 }
-                track(AlertDialog.Builder(this)
+                track(MaterialAlertDialogBuilder(this)
                     .setTitle("Pair with this laptop?")
                     .setMessage("${link.host}\n\nCode ${link.shownCode}. Check it matches the code on the laptop.")
-                    .setPositiveButton("Continue") { _, _ ->
-                        if (!prefs.paired) {
-                            prefs.host = link.host
-                            prefs.port = link.port
-                            prefs.lastEventId = -1
-                            prefs.lastOkAt = 0
-                        }
-                        showPairPage(link.pairUrl)
-                        refreshStatus()
-                    }
+                    .setPositiveButton("Pair") { _, _ -> pairNow(link) }
                     .setNegativeButton("Cancel") { _, _ -> showHome() }
                     .show())
             }
@@ -442,43 +433,70 @@ class MainActivity : LockedActivity() {
         return true
     }
 
-    /** The pairing form in the Inbox tab's view, before the other tabs exist. */
-    private fun showPairPage(url: String) {
-        if (current >= 0) tabs[current].hidden()
-        current = -1
-        setupShown = true
-        tabBar.visibility = View.GONE
-        content.removeAllViews()
-        (inbox.view.parent as? ViewGroup)?.removeView(inbox.view)
-        content.addView(inbox.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        inbox.load(url)
+    private fun pairNow(link: PairLink) {
+        status.text = "Pairing with ${link.host.substringBefore('.')}…"
+        Thread {
+            val (cookie, why) = Api.pair(link)
+            runOnUiThread {
+                if (cookie == null) {
+                    if (prefs.paired) {
+                        showHome()
+                        Toast.makeText(this, why ?: "Not paired.", Toast.LENGTH_LONG).show()
+                    } else {
+                        showSetup(why ?: "Not paired.")
+                    }
+                    refreshStatus()
+                    return@runOnUiThread
+                }
+                if (!prefs.paired) {
+                    prefs.host = link.host
+                    prefs.port = link.port
+                    prefs.lastEventId = -1
+                    prefs.lastOkAt = 0
+                }
+                prefs.inboxCookie = cookie
+                if (isFinishing || isDestroyed) {   // paired, but the screen is gone: store it, show it next open
+                    prefs.paired = true
+                    return@runOnUiThread
+                }
+                pairedNow()
+            }
+        }.start()
     }
 
-    fun pairedNow() {
-        CookieManager.getInstance().flush()
-        if (prefs.paired) return
+    /** A Snackbar above the phone's bottom navigation bar, never over it (code review). */
+    fun snack(on: View, text: String, long: Boolean = true) {
+        val bar = com.google.android.material.snackbar.Snackbar.make(on, text,
+            if (long) com.google.android.material.snackbar.Snackbar.LENGTH_LONG else com.google.android.material.snackbar.Snackbar.LENGTH_SHORT)
+        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
+        bar.show()
+    }
+
+    private fun pairedNow() {
+        val first = !prefs.paired
         prefs.paired = true
         InboxWatchService.start(this)
-        askBatteryExemption(force = false)
+        if (first) askBatteryExemption(force = false)
         refreshStatus()
         showHome()
+        Toast.makeText(this, "Paired", Toast.LENGTH_SHORT).show()
     }
 
     private fun forget() {
-        track(AlertDialog.Builder(this)
+        track(MaterialAlertDialogBuilder(this)
             .setTitle("Forget this laptop?")
-            .setMessage("The app stops watching the inbox and drops its pairing, the wmux tab's pairing included. To " +
-                "pair again, scan a new QR code from the laptop. On the laptop, also run: inbox_server.py revoke Pixel")
+            .setMessage("The app stops watching the inbox and drops its pairing, the wmux tab's included. To pair again, " +
+                "scan a new QR code from the laptop. On the laptop, also run: inbox_server.py revoke \"${WmuxPair.deviceName(this)}\"")
             .setPositiveButton("Forget") { _, _ ->
                 InboxWatchService.stop(this)
                 prefs.paired = false
                 prefs.host = null
+                prefs.inboxCookie = null
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
                 CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                 android.webkit.WebView(this).apply { clearCache(true); destroy() }
                 android.webkit.WebStorage.getInstance().deleteAllData()
-                inbox.destroy()
                 wmux.destroy()
                 showSetup()
                 refreshStatus()
@@ -500,18 +518,15 @@ class MainActivity : LockedActivity() {
         val pm = getSystemService(PowerManager::class.java)
         if (!force && pm.isIgnoringBatteryOptimizations(packageName)) return
         try {
-            val intent = if (pm.isIgnoringBatteryOptimizations(packageName)) {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            } else {
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            }
-            startActivity(intent)
+            startActivity(if (pm.isIgnoringBatteryOptimizations(packageName)) Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                else Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         } catch (e: Exception) {
         }
     }
 
     companion object {
         const val EXTRA_OPEN_INBOX = "open_inbox"
+        const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
         const val TAB_WMUX = 3
     }

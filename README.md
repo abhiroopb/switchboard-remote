@@ -1,13 +1,22 @@
-# PM OS Remote
+<img src="docs/logo.png" width="96" alt="Switchboard logo: a gold patch cable shaped like an S on deep teal">
 
-An Android phone console for a self-hosted assistant setup on a laptop, reached over [Tailscale](https://tailscale.com). (It was called PM OS Inbox up to 1.0; the package id is unchanged, so it updates in place.) Four tabs:
+# Switchboard
 
-- **Inbox.** The laptop's "waiting on you" page: each ask's summary, its labelled options, the exact reply each one sends, a confirm screen before every send, and a free-text answer. The app opens here.
-- **CoS.** A native chat with the laptop's coordinating agent session: its replies as formatted text (bold, lists, code, links) beside your messages, newest at the bottom, updating live, with a normal text box and the phone keyboard. A message waits as "queued, CoS is busy" until the agent is free; it is never typed over a draft.
-- **Workers.** Every agent tab on the laptop: name, Running / Idle / Waiting on you, what it is doing now, its task and how long it has run. Pull to refresh; tap one for its latest report and recent messages, read only.
-- **wmux.** The laptop's wmux remote console page, with pinch zoom, a text-size control, and a compose bar that types with the phone keyboard into the focused pane.
+An Android phone and tablet console for a self-hosted assistant setup on a laptop, reached over [Tailscale](https://tailscale.com). It was called PM OS Remote up to 1.1 and PM OS Inbox up to 1.0. The package id is unchanged, so it updates in place. Four tabs:
 
-Links to notes, comparison pages, images and PDFs open in the app's own viewer (the laptop decides what the phone may see); web links open in the phone's browser. When the laptop has something new, the phone shows a normal Android notification, even with the screen off. There is no third-party push service: the app holds one request open to the laptop over the tailnet.
+- **Inbox.** The asks waiting on you, as cards: the workstream, a one-line ask and its option buttons. Tap a card for the detail (the whole ask, its context, what each option sends). Every send has a confirm step that repeats the exact reply. An answer leaves the list the moment you send it, and an ask answered anywhere else drops off within a second or two.
+- **CoS.** A native chat with the laptop's coordinating agent session. Your message shows at once as "Sending", then "Delivered", then "In CoS" once the laptop has typed it in. It is never typed over a turn or a draft.
+- **Workers.** Every agent tab on the laptop: Running, Idle or Waiting on you, what it is doing and how long it has run. Tap one for its latest report. **New worker** starts one: a brief, an optional workstream, a confirm step.
+- **wmux.** The laptop's wmux remote console page, with pinch zoom, a text-size control and a compose bar that types with the device keyboard into the focused pane.
+
+Phones get a bottom navigation bar. Tablets get a navigation rail with the list and the detail side by side. Dark and light themes follow the system.
+
+<p>
+<img src="docs/phone-inbox.png" height="420" alt="The Inbox on a phone: three cards with option buttons">
+<img src="docs/tablet-inbox.png" height="420" alt="The Inbox on a tablet: cards on the left, the selected ask's options on the right">
+</p>
+
+Links to notes, comparison pages, images and PDFs open in the app's own viewer (the laptop decides what a device may see). Web links open in the browser. When the laptop has something new, Android shows a normal notification, even with the screen off. There is no third-party push service: the app holds one request open to the laptop over the tailnet.
 
 ## Install
 
@@ -15,9 +24,9 @@ Android 10 (API 29) or later, with the Tailscale app signed in to the same tailn
 
 ### Download the APK
 
-Download [`pm-os-inbox.apk`](https://github.com/abhiroopb/pm-os-inbox/releases/latest/download/pm-os-inbox.apk) from the [latest release](https://github.com/abhiroopb/pm-os-inbox/releases/latest) and open it on your phone.
+Download [`switchboard.apk`](https://github.com/abhiroopb/switchboard-remote/releases/latest/download/switchboard.apk) from the [latest release](https://github.com/abhiroopb/switchboard-remote/releases/latest) and open it on the device.
 
-The release APK's signing certificate has this SHA-256 fingerprint (`apksigner verify --print-certs pm-os-inbox.apk`):
+The release APK's signing certificate has this SHA-256 fingerprint (`apksigner verify --print-certs switchboard.apk`):
 
 ```
 C2:F1:29:77:2F:B3:CC:0D:5D:41:DB:70:9F:E3:04:E9:39:22:D6:77:15:4C:56:8E:21:66:C7:0D:D1:35:24:0E
@@ -26,29 +35,33 @@ C2:F1:29:77:2F:B3:CC:0D:5D:41:DB:70:9F:E3:04:E9:39:22:D6:77:15:4C:56:8E:21:66:C7
 ### Keep it updated with Obtainium
 
 1. Install [Obtainium](https://github.com/ImranR98/Obtainium).
-2. Tap **Add App**, paste `https://github.com/abhiroopb/pm-os-inbox`, and tap **Add**.
+2. Tap **Add App**, paste `https://github.com/abhiroopb/switchboard-remote`, and tap **Add**.
 3. Obtainium checks for new releases in the background and offers each update.
 
-## Pair the phone
+An Obtainium entry that still points at the old `pm-os-inbox` address keeps working: GitHub redirects it.
 
-1. On the laptop, in your own terminal, run `python system/scripts/inbox_server.py pair`. It prints a QR code and a one-time code that is good for 10 minutes and 5 tries.
+## Pair a device
+
+1. On the laptop, in your own terminal, run `python system/scripts/inbox_server.py pair --label Pixel` (or `--label "Samsung Tab"` for the tablet). It prints a QR code and a one-time code that is good for 10 minutes and 5 tries.
 2. In the app, tap **Scan the QR code** and point the camera at it (or open the one-time `pmosinbox://pair?...` link it prints).
 3. Check the code the app shows matches the laptop, then tap **Pair**. Nothing is typed.
 
-The wmux tab pairs on its own, from wmux's own pairing QR code: in wmux on the laptop, Settings, Remote, Pair a device; then in the app's wmux tab, tap **Pair wmux** and scan it.
+The wmux tab pairs on its own, with wmux's own pairing code: in wmux on the laptop, Settings, Remote, Pair a device. Then either tap the QR button in the app's wmux tab and scan it, or, with the device on `adb`, run `python system/scripts/wmux_app_pair.py --device "Samsung Tab"` on the laptop. That reads the code off the laptop's screen and hands it to the app, which pairs under the device's name with nothing to scan.
 
 Allow notifications when Android asks, and let the app run in the background ("Battery: keep running" in the menu), so notifications arrive with the screen off.
 
 ## Security
 
-- **Tailnet only.** The app accepts only Tailscale MagicDNS hosts (`*.ts.net`) over HTTPS, with the system's certificate authorities and no cleartext.
-- **Paired phone only.** The laptop answers only requests that come through `tailscale serve` with a signed-in Tailscale user and the cookie this phone received when it paired. The laptop keeps only a hash of that cookie, and can revoke the phone.
-- **A confirm screen before every send.** Tapping an option opens a screen that repeats the exact reply and what it will do. Only its Send button changes anything, and the laptop re-checks the ask before it delivers.
-- **No secrets in the APK.** The app is generic: the laptop address comes from the QR code, and the pairing cookie lives in the app's private storage. Backups and device transfer are turned off, so the cookie never leaves the phone.
-- **App lock.** Fingerprint, face or the phone's PIN on every cold start and after 5 minutes in the background (Settings in the menu: on or off, and the timeout). With the lock on, notifications say only "Something needs you" and the app's screen is hidden from the recent-apps view; opening a notification shows the lock first.
-- **No script where it is not needed.** The inbox and the viewer run with JavaScript off and load only the paired inbox address. Only the wmux tab runs script, and only for the laptop's own wmux address on port 443; any other link leaves through the app's link router.
-- **The laptop decides what leaves it.** Chat turns and worker rows carry only visible text, with keys, private identifiers and private projects hidden on the laptop before they are sent. Files are served only from the laptop's notes folder, never from private, ignored or hidden folders, and never a file that holds a private identifier or key. A refusal shows "Not available on the phone".
-- **Sends are deliberate.** A chat message needs the app's own header and JSON body, so a web page cannot send one; the laptop types it through a guard that never types over a draft and defuses leading command characters.
+- **Tailnet only.** The app accepts only Tailscale MagicDNS hosts (`*.ts.net`) over HTTPS that resolve to Tailscale addresses, with the system's certificate authorities and no cleartext.
+- **Paired devices only.** The laptop answers only requests that come through `tailscale serve` with a signed-in Tailscale user and the cookie the device received when it paired. The laptop keeps only a hash of that cookie, allows two named devices, and can revoke either.
+- **The cookie stays in the app.** It lives in the app's private storage and goes only on the app's own requests to the paired inbox address. No web view holds it, so the wmux page on the same host never sees it.
+- **A confirm step before every send.** An option, a free-text answer, closing a step and starting a worker each show what will be sent first. The laptop looks the option up again on its side and refuses an ask that changed.
+- **Starting workers from the device is limited.** Paired and unlocked only, five an hour, each launch logged on the laptop without its text. Lines that grant extra permissions (a browser grant, a force-push grant, an environment setting, a workstream line inside the brief) are refused: those need the owner's own words at the laptop.
+- **Laptop-handed wmux pairing is adb only.** The activity that takes it requires `android.permission.DUMP`, which only the adb shell holds, so no app on the device can use it. The link must be wmux on the paired laptop, it is held in memory for two minutes, and it is used only when the app is unlocked.
+- **No secrets in the APK.** The laptop address comes from the QR code. Backups and device transfer are turned off.
+- **App lock.** Fingerprint, face or the device PIN on every cold start and after 5 minutes in the background (Settings in the menu). With the lock on, notifications say only "Something needs you" and the app is hidden in the recent-apps view.
+- **Script only where needed.** The viewer runs with JavaScript off and loads only the paired inbox address. Only the wmux tab runs script, and only for the laptop's own wmux address on port 443.
+- **The laptop decides what leaves it.** Chat turns and worker rows carry only visible text, with keys, private identifiers and private projects hidden on the laptop before they are sent. A refused file shows "Not available on the phone".
 
 ## Build
 
@@ -58,7 +71,7 @@ JDK 17 and the Android SDK (platform 36).
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Release builds are signed with the build machine's debug keystore, so an APK built elsewhere will not update the published one in place.
+Release builds are signed with the build machine's debug keystore, so an APK built elsewhere will not update the published one in place. `assembleDebug` builds a preview (`app.pmosinbox.preview`) that installs beside the real app and shows invented sample data, for design work with no laptop.
 
 ## License
 
