@@ -1,11 +1,13 @@
-# PM OS Inbox
+# PM OS Remote
 
-A small Android app for a self-hosted "waiting on you" inbox that a laptop serves over [Tailscale](https://tailscale.com). It does two things:
+An Android phone console for a self-hosted assistant setup on a laptop, reached over [Tailscale](https://tailscale.com). (It was called PM OS Inbox up to 1.0; the package id is unchanged, so it updates in place.) Four tabs:
 
-- **Shows the inbox.** The laptop's inbox page (each ask's summary, its labelled options, the exact reply each one sends, a confirm screen before every send, and a free-text answer) opens inside the app.
-- **Notifies you.** When the laptop has something new for you, the phone shows a normal Android notification, even with the screen off.
+- **Inbox.** The laptop's "waiting on you" page: each ask's summary, its labelled options, the exact reply each one sends, a confirm screen before every send, and a free-text answer. The app opens here.
+- **CoS.** A native chat with the laptop's coordinating agent session: its replies as formatted text (bold, lists, code, links) beside your messages, newest at the bottom, updating live, with a normal text box and the phone keyboard. A message waits as "queued, CoS is busy" until the agent is free; it is never typed over a draft.
+- **Workers.** Every agent tab on the laptop: name, Running / Idle / Waiting on you, what it is doing now, its task and how long it has run. Pull to refresh; tap one for its latest report and recent messages, read only.
+- **wmux.** The laptop's wmux remote console page, with pinch zoom, a text-size control, and a compose bar that types with the phone keyboard into the focused pane.
 
-There is no third-party push service. The app holds one request open to the laptop over the tailnet; the laptop answers when there is news, or after 50 seconds with nothing, and the app asks again.
+Links to notes, comparison pages, images and PDFs open in the app's own viewer (the laptop decides what the phone may see); web links open in the phone's browser. When the laptop has something new, the phone shows a normal Android notification, even with the screen off. There is no third-party push service: the app holds one request open to the laptop over the tailnet.
 
 ## Install
 
@@ -33,6 +35,8 @@ C2:F1:29:77:2F:B3:CC:0D:5D:41:DB:70:9F:E3:04:E9:39:22:D6:77:15:4C:56:8E:21:66:C7
 2. In the app, tap **Scan the QR code** and point the camera at it (or open the one-time `pmosinbox://pair?...` link it prints).
 3. Check the code the app shows matches the laptop, then tap **Pair**. Nothing is typed.
 
+The wmux tab pairs on its own, from wmux's own pairing QR code: in wmux on the laptop, Settings, Remote, Pair a device; then in the app's wmux tab, tap **Pair wmux** and scan it.
+
 Allow notifications when Android asks, and let the app run in the background ("Battery: keep running" in the menu), so notifications arrive with the screen off.
 
 ## Security
@@ -41,8 +45,10 @@ Allow notifications when Android asks, and let the app run in the background ("B
 - **Paired phone only.** The laptop answers only requests that come through `tailscale serve` with a signed-in Tailscale user and the cookie this phone received when it paired. The laptop keeps only a hash of that cookie, and can revoke the phone.
 - **A confirm screen before every send.** Tapping an option opens a screen that repeats the exact reply and what it will do. Only its Send button changes anything, and the laptop re-checks the ask before it delivers.
 - **No secrets in the APK.** The app is generic: the laptop address comes from the QR code, and the pairing cookie lives in the app's private storage. Backups and device transfer are turned off, so the cookie never leaves the phone.
-- **No script.** The inbox page runs with JavaScript turned off, and the app's web view loads only the paired inbox address.
-- **Notifications stay private on the lock screen.** The lock screen shows only "something needs you"; the detail shows once the phone is unlocked.
+- **App lock.** Fingerprint, face or the phone's PIN on every cold start and after 5 minutes in the background (Settings in the menu: on or off, and the timeout). With the lock on, notifications say only "Something needs you" and the app's screen is hidden from the recent-apps view; opening a notification shows the lock first.
+- **No script where it is not needed.** The inbox and the viewer run with JavaScript off and load only the paired inbox address. Only the wmux tab runs script, and only for the laptop's own wmux address on port 443; any other link leaves through the app's link router.
+- **The laptop decides what leaves it.** Chat turns and worker rows carry only visible text, with keys, private identifiers and private projects hidden on the laptop before they are sent. Files are served only from the laptop's notes folder, never from private, ignored or hidden folders, and never a file that holds a private identifier or key. A refusal shows "Not available on the phone".
+- **Sends are deliberate.** A chat message needs the app's own header and JSON body, so a web page cannot send one; the laptop types it through a guard that never types over a draft and defuses leading command characters.
 
 ## Build
 

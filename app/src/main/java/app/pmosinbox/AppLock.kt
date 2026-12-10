@@ -1,0 +1,243 @@
+package app.pmosinbox
+
+import android.app.Activity
+import android.app.Application
+import android.app.KeyguardManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * The app lock (Abhi, Dec 9 2026: "Can I set all of it to use Biometric auth or a pincode?"). Fingerprint or face,
+ * falling back to the phone's own PIN, pattern or password (BIOMETRIC_STRONG or DEVICE_CREDENTIAL), on a cold
+ * start and after the timeout in the background (5 minutes by default). On by default; a toggle and the timeout
+ * are in Settings. Notifications still arrive while locked, but carry no ask text (InboxWatchService), and opening
+ * one shows this lock first.
+ */
+class RemoteApp : Application() {
+    val clock = LockClock { SystemClock.elapsedRealtime() }
+    private var started = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        ViewerActivity.clearLeftovers(cacheDir)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { started++ }
+            override fun onActivityStopped(a: Activity) {
+                started--
+                if (started <= 0 && !a.isChangingConfigurations) clock.onBackground()
+            }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
+    }
+}
+
+/**
+ * Every screen of the app extends this. While locked, the app's own content is made invisible, unfocusable and
+ * hidden from accessibility services (a cover on top is not enough: a keyboard or screen reader could still reach
+ * views under it), open dialogs are dismissed when the app leaves the screen, and turning the lock off needs the
+ * same unlock.
+ */
+abstract class LockedActivity : Activity() {
+
+    lateinit var prefs: Prefs
+    private var cover: View? = null
+    private var prompting = false
+    private var cancel: CancellationSignal? = null
+    private val dialogs = mutableListOf<android.app.Dialog>()
+    private val popups = mutableListOf<android.widget.PopupMenu>()
+    /** True between onStart and onStop: an intent that arrives then may be handled once unlocked. */
+    protected var started = false
+        private set
+
+    private val clock: LockClock get() = (application as RemoteApp).clock
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        applyRecents()
+        if (clock.checkOnForeground(lockActive(), prefs.lockTimeoutMin * 60_000L)) showCover() else hideCover()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (cover != null && !prompting) prompt()
+    }
+
+    override fun onStop() {
+        started = false
+        // The prompt is left alone here: on Android 10 the PIN screen is a separate activity that stops this one, and
+        // cancelling would loop. The system ends the prompt itself when the app leaves (onAuthenticationError).
+        dialogs.forEach { try { it.dismiss() } catch (e: Exception) { } }
+        dialogs.clear()
+        popups.forEach { it.dismiss() }
+        popups.clear()
+        super.onStop()
+    }
+
+    val isLocked: Boolean get() = cover != null
+
+    /** Whether the lock applies: switched on, and the phone has a screen lock to check against. */
+    fun lockActive(): Boolean = prefs.lockEnabled && deviceSecure()
+
+    /** Called once the content may be shown (right away when unlocked, else after the prompt passes). */
+    protected open fun onUnlockedContent() {}
+
+    /** Dialogs and menus are their own windows, drawn above the cover: each one is dismissed when the app leaves. */
+    fun track(d: android.app.Dialog): android.app.Dialog { dialogs.add(d); d.setOnDismissListener { dialogs.remove(d) }; return d }
+    fun track(p: android.widget.PopupMenu): android.widget.PopupMenu { popups.add(p); p.setOnDismissListener { popups.remove(p) }; return p }
+
+    /** Hide what the app shows from the recents screen while the lock is on. Android 13+ keeps screenshots working;
+     *  older versions use FLAG_SECURE, which also blocks screenshots. */
+    fun applyRecents() {
+        val on = prefs.lockEnabled
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on)
+        else if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    fun deviceSecure(): Boolean = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
+    private fun appContent(): View? {
+        val parent = findViewById<ViewGroup>(android.R.id.content) ?: return null
+        return (0 until parent.childCount).map { parent.getChildAt(it) }.firstOrNull { it !== cover }
+    }
+
+    override fun onDestroy() {
+        cancel?.cancel()
+        super.onDestroy()
+    }
+
+    private fun showCover() {
+        if (cover != null) return
+        appContent()?.apply {
+            visibility = View.INVISIBLE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            (this as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        currentFocus?.let { f ->
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(f.windowToken, 0)
+            f.clearFocus()
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(if (isNight()) Color.rgb(22, 21, 20) else Color.rgb(246, 245, 242))
+            isClickable = true
+            isFocusable = true
+        }
+        box.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 24f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        box.addView(TextView(this).apply {
+            text = "Locked. Unlock with your fingerprint, face or PIN."
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(12), dp(24), dp(24))
+        })
+        box.addView(Button(this).apply {
+            text = "Unlock"
+            setOnClickListener { prompt() }
+        })
+        addContentView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        cover = box
+    }
+
+    private fun hideCover() {
+        val c = cover
+        if (c != null) {
+            (c.parent as? ViewGroup)?.removeView(c)
+            cover = null
+        }
+        appContent()?.apply {
+            visibility = View.VISIBLE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            (this as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        onUnlockedContent()
+    }
+
+    private fun isNight(): Boolean =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun prompt() {
+        if (prompting) return
+        if (!deviceSecure()) {   // no screen lock on the phone: nothing to check against (Settings says so)
+            clock.onUnlocked()
+            hideCover()
+            return
+        }
+        authenticate("Unlock ${getString(R.string.app_name)}") {
+            clock.onUnlocked()
+            hideCover()
+        }
+    }
+
+    /** The same check as the lock, for a sensitive change (turning the lock off). Runs onOk only on success. */
+    fun confirmIdentity(title: String, onOk: () -> Unit) {
+        if (!deviceSecure()) { onOk(); return }
+        authenticate(title, onOk)
+    }
+
+    private fun authenticate(title: String, onOk: () -> Unit) {
+        if (prompting) return
+        prompting = true
+        val builder = BiometricPrompt.Builder(this)
+            .setTitle(title)
+            .setSubtitle("Fingerprint, face or your phone's PIN")
+            .setConfirmationRequired(false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setDeviceCredentialAllowed(true)
+        }
+        val signal = CancellationSignal()
+        cancel = signal
+        builder.build().authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                prompting = false
+                onOk()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                prompting = false   // cancelled or locked out: the cover stays, with its Unlock button
+            }
+        })
+    }
+
+    /** Lock at once (the menu's "Lock now"). */
+    fun lockNow() {
+        clock.lockNow()
+        showCover()
+        prompt()
+    }
+
+    fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}

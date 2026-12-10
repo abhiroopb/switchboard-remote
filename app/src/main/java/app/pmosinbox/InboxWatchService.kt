@@ -144,7 +144,7 @@ class InboxWatchService : Service() {
                 }
                 Result.Unpaired -> {
                     prefs.paired = false
-                    notifyPlain(CH_ASKS, 2, "PM OS Inbox needs pairing", "Open the app and scan the QR code from the laptop again.")
+                    notifyPlain(CH_ASKS, 2, "PM OS Remote needs pairing", "Open the app and scan the QR code from the laptop again.")
                     running = false
                     main.post { stopSelf() }
                     break
@@ -222,15 +222,23 @@ class InboxWatchService : Service() {
         }
     }
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
-        this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+    /** Opens the app (behind its lock when the lock is on); an ask opens on the Inbox tab. */
+    private fun openApp(inbox: Boolean = false): PendingIntent = PendingIntent.getActivity(
+        this, if (inbox) 1 else 0,
+        Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_INBOX, inbox),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
     private fun show(id: Long, kind: String, title: String, body: String, priority: String) {
         val channel = if (priority == "high") CH_ASKS else CH_DONE
-        val safeTitle = title.take(80).ifBlank { "PM OS" }
-        val safeBody = body.take(400)
+        // With the app lock on (Abhi, Dec 9 2026) a notification says only that something is there: no ask text on
+        // the lock screen or in the shade. Opening it shows the lock first, then the inbox.
+        val locked = prefs.lockEnabled
+        val safeTitle = if (locked) (if (priority == "high") "Something needs you" else "A task finished")
+                        else title.take(80).ifBlank { "PM OS" }
+        val safeBody = if (locked) "Open PM OS Remote to read it." else body.take(400)
         val public = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_inbox)
             .setContentTitle(if (priority == "high") "PM OS: something needs you" else "PM OS: an update")
@@ -240,7 +248,7 @@ class InboxWatchService : Service() {
             .setContentTitle(safeTitle)
             .setContentText(safeBody.lineSequence().firstOrNull() ?: "")
             .setStyle(Notification.BigTextStyle().bigText(safeBody))
-            .setContentIntent(openApp())
+            .setContentIntent(openApp(inbox = priority == "high"))
             .setAutoCancel(true)
             .setCategory(if (priority == "high") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
