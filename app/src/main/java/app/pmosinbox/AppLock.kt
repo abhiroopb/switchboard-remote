@@ -81,7 +81,14 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         super.onStart()
         started = true
         applyRecents()
-        if (clock.checkOnForeground(lockActive(), prefs.lockTimeoutMin * 60_000L)) showCover() else hideCover()
+        val locking = clock.checkOnForeground(lockActive(), prefs.lockTimeoutMin * 60_000L)
+        if (keepDialogs) {
+            keepDialogs = false
+            // Back from the photo picker or the camera: a sheet kept open is dismissed only if the lock shows now,
+            // so no dialog ever draws above the cover.
+            if (locking) dismissDialogs()
+        }
+        if (locking) showCover() else hideCover()
     }
 
     override fun onResume() {
@@ -93,12 +100,22 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         started = false
         // The prompt is left alone here: on Android 10 the PIN screen is a separate activity that stops this one, and
         // cancelling would loop. The system ends the prompt itself when the app leaves (onAuthenticationError).
-        dialogs.forEach { try { it.dismiss() } catch (e: Exception) { } }
-        dialogs.clear()
+        if (!keepDialogs) dismissDialogs()
         popups.forEach { it.dismiss() }
         popups.clear()
         super.onStop()
     }
+
+    private fun dismissDialogs() {
+        dialogs.toList().forEach { try { it.dismiss() } catch (e: Exception) { } }
+        dialogs.clear()
+    }
+
+    /** True while the app's own photo picker or camera request is on screen (rt-b7265fdc4a3d): the answer or
+     *  new-worker sheet that asked for the image stays open, unless the lock shows on the way back. */
+    private var keepDialogs = false
+
+    fun keepDialogsWhileAway(keep: Boolean = true) { keepDialogs = keep }
 
     val isLocked: Boolean get() = cover != null
 

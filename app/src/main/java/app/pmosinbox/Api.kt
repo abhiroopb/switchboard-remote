@@ -17,10 +17,26 @@ class Api(private val prefs: Prefs) {
     interface Preview {
         fun get(path: String): JSONObject
         fun post(path: String, body: JSONObject): Pair<Int, JSONObject>
+        /** An attached image's bytes (/api/upload/thumb, /api/upload/image), or null. */
+        fun bytes(path: String): Pair<String, ByteArray>? = null
     }
 
     class Unpaired : Exception("not paired")
-    class Failed(why: String, val code: Int = 0, val body: JSONObject? = null) : Exception(why)
+    class Failed(why: String, val code: Int = 0, val body: JSONObject? = null) : Exception(why) {
+        /** A sentence for the tab's status line. A 403 names which tailnet check failed, so a refusal is never a
+         *  bare "HTTP 403" again (the owner, Dec 10 2026: "I was getting a 403 when trying to load CoS"). */
+        fun plain(): String = when {
+            code == 404 -> "The laptop is still on the older Switchboard server. It updates on its own shortly."
+            code == 403 -> when (body?.optString("why")) {
+                "no tailnet name" -> "The laptop could not read its Tailscale name. It tries again on its own."
+                "no Tailscale login" -> "Tailscale did not say who this device is. Check that Tailscale is on and signed in."
+                "wrong host" -> "This device uses an old laptop address. Pair again from the menu."
+                else -> "The laptop refused the request (HTTP 403). It tries again on its own."
+            }
+            code >= 500 -> "The laptop is busy (HTTP $code). It tries again on its own."
+            else -> "The laptop answered $message."
+        }
+    }
 
     private fun open(path: String, timeoutS: Int): Pair<HttpsURLConnection, String> {
         val base = prefs.base ?: throw Unpaired()
@@ -49,7 +65,11 @@ class Api(private val prefs: Prefs) {
         try {
             conn.setRequestProperty("Accept", "application/json")
             val code = check(conn)
-            if (code != 200 && code != 404) throw Failed("HTTP $code", code)
+            if (code != 200 && code != 404) {
+                // The laptop's refusals say why (rt-b7265fdc4a3d): keep it for the line the tab shows.
+                val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() }?.let { JSONObject(it) } } catch (e: Exception) { null }
+                throw Failed("HTTP $code", code, err)
+            }
             val body = (if (code == 200) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
             if (code == 404) throw Failed("not found", 404)
             return JSONObject(body)
@@ -79,8 +99,34 @@ class Api(private val prefs: Prefs) {
         }
     }
 
+    /**
+     * POST raw bytes (an attached image, rt-b7265fdc4a3d) with the app header and this origin, the same gates as a
+     * JSON write. Returns the status and the laptop's JSON answer.
+     */
+    fun postBytes(path: String, bytes: ByteArray, type: String, timeoutS: Int = 60): Pair<Int, JSONObject> {
+        preview?.let { return it.post(path, JSONObject()) }
+        val (conn, base) = open(path, timeoutS)
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.setRequestProperty("Content-Type", type)
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("X-PMOS-App", "1")
+            conn.setRequestProperty("Origin", base)
+            conn.outputStream.use { it.write(bytes) }
+            val code = check(conn)
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            return code to (try { JSONObject(text) } catch (e: Exception) { JSONObject() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** GET raw bytes (a PDF for the PDF viewer, or a viewer page's image), at most `max` bytes. */
     fun getBytes(path: String, max: Int = 26 * 1024 * 1024): Pair<String, ByteArray> {
+        preview?.bytes(path)?.let { return it }
         val (conn, _) = open(path, 60)
         try {
             val code = check(conn)

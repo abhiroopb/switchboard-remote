@@ -52,6 +52,9 @@ class WorkersTab(private val host: MainActivity) : Tab {
     private val cards = HashMap<String, MaterialCardView>()
     /** A brief the laptop did not start, kept for the next sheet so nothing typed is lost. */
     private var draft = ""
+    /** Images for the new worker's brief, kept with the draft while the sheet closes (rt-b7265fdc4a3d). */
+    private var draftStrip: (() -> Unit)? = null
+    private val draftImages by lazy { Attachments(host) { draftStrip?.invoke() } }
 
     private val poller = Poller(host, "workers-poll", "/api/workers", { render(it) }, { swipe.isRefreshing = false; note.text = it })
 
@@ -276,6 +279,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
         val pick = MaterialAutoCompleteTextView(pickLayout.context).apply { inputType = InputType.TYPE_NULL; setText("Auto (the router picks)", false) }
         pickLayout.addView(pick)
         box.addView(pickLayout)
+        // Images go with the brief (rt-b7265fdc4a3d): the worker gets one line per image naming its path on the laptop.
+        val holder = android.widget.FrameLayout(host)
+        draftStrip = { holder.removeAllViews(); holder.addView(draftImages.strip()) }
+        draftStrip?.invoke()
+        box.addView(holder)
         val slugs = mutableListOf("")
         val labels = mutableListOf("Auto (the router picks)")
         pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
@@ -294,6 +302,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
             }
         }.start()
         val actions = Ui.hbox(host).apply { gravity = Gravity.END; setPadding(0, Ui.dp(host, 16), 0, 0) }
+        actions.addView(draftImages.button().apply { iconTint = Ui.tint(pal.muted) })
+        actions.addView(android.widget.Space(host), LinearLayout.LayoutParams(0, 1, 1f))
         actions.addView(Ui.button(host, "Cancel", "text", compact = true) { d.dismiss() })
         actions.addView(Ui.button(host, "Start", "filled", R.drawable.ic_add, compact = true) {
             val text = brief.text?.toString()?.trim() ?: ""
@@ -301,9 +311,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
             if (text.length > 4000) { briefLayout.error = "Keep it under 4,000 characters."; return@button }
             val slug = slugs.getOrElse(chosen) { "" }
             val where = if (slug.isEmpty()) "the workstream the router picks" else labels[chosen]
+            val n = draftImages.items.size
+            val pics = if (n == 0) "" else "\n\n+ $n image${if (n > 1) "s" else ""}"
             host.track(MaterialAlertDialogBuilder(host)
                 .setTitle("Start this worker?")
-                .setMessage("In $where:\n\n${text.take(600)}${if (text.length > 600) "…" else ""}")
+                .setMessage("In $where:\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
                 .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug) }
                 .setNegativeButton("Edit", null)
                 .show())
@@ -319,13 +331,20 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private fun launch(brief: String, slug: String) {
         frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
+        val images = draftImages.items.toList()
         Thread {
             val (code, json) = try {
-                host.api.postJson("/api/workers/new", JSONObject().put("brief", brief).put("workstream", slug), 20)
+                val ids = draftImages.upload(images)   // each image once, even when the start is retried
+                val body = JSONObject().put("brief", brief).put("workstream", slug)
+                if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
+                host.api.postJson("/api/workers/new", body, 20)
+            } catch (e: Api.Failed) {
+                0 to JSONObject().put("text", e.message ?: "The image did not upload.")
             } catch (e: Exception) {
                 0 to JSONObject().put("text", "Not started: cannot reach the laptop. Is Tailscale on?")
             }
             host.runOnUiThread {
+                if (code == 202) draftImages.clear()
                 draft = if (code == 202) "" else brief
                 if (code != 202) {
                     val why = json.optString("text").ifBlank {

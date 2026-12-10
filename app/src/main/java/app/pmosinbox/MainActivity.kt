@@ -55,6 +55,57 @@ class MainActivity : LockedActivity() {
     private var pendingIntent: Intent? = null
     private var setupShown = false
 
+    // Attach an image (rt-b7265fdc4a3d): the system photo picker (no storage permission) or the camera app (no
+    // camera permission: the camera app takes the photo and writes it to a FileProvider file the app reads once).
+    private var attachTo: Attachments? = null
+    private var cameraFile: java.io.File? = null
+    private val picker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        val to = attachTo
+        attachTo = null
+        if (uri != null && to != null) to.add(uri)
+    }
+    private val camera = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
+        val to = attachTo
+        val file = cameraFile
+        attachTo = null
+        cameraFile = null
+        if (ok && to != null && file != null && file.length() > 0) {
+            to.add(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file)) { file.delete() }
+        } else {
+            file?.delete()
+        }
+    }
+
+    fun pickImage(to: Attachments) {
+        attachTo = to
+        keepDialogsWhileAway()
+        try {
+            picker.launch(androidx.activity.result.PickVisualMediaRequest(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (e: Exception) {
+            attachTo = null
+            keepDialogsWhileAway(false)
+            snack(window.decorView, "No photo picker on this device.")
+        }
+    }
+
+    fun takePhoto(to: Attachments) {
+        val dir = java.io.File(cacheDir, "camera").apply { mkdirs() }
+        val file = java.io.File(dir, "shot-${System.currentTimeMillis()}.jpg")
+        attachTo = to
+        cameraFile = file
+        keepDialogsWhileAway()
+        try {
+            camera.launch(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file))
+        } catch (e: Exception) {
+            attachTo = null
+            cameraFile = null
+            file.delete()
+            keepDialogsWhileAway(false)
+            snack(window.decorView, "No camera app on this device.")
+        }
+    }
+
     private val inbox by lazy { InboxTab(this) }
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
@@ -65,6 +116,8 @@ class MainActivity : LockedActivity() {
         api = Api(prefs)
         CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
+        // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it.
+        java.io.File(cacheDir, "camera").listFiles()?.forEach { it.delete() }
         buildShell()
         preloadScanner()
         // A recreated activity (a theme or font change) must not replay the intent it was first started with.

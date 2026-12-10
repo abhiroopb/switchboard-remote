@@ -380,6 +380,9 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private var detailFor: String? = null
     private val answerDrafts = mutableMapOf<String, String>()
+    /** Images attached to a typed answer, per ask, kept while the sheet closes (rt-b7265fdc4a3d). */
+    private val answerImages = HashMap<String, Attachments>()
+    private val answerStrips = HashMap<String, () -> Unit>()
 
     /** Rebuilt only when the selected ask or its version changes, so a feed change from the other device never wipes
      *  a half-typed answer or the scroll (code review). */
@@ -460,12 +463,20 @@ class InboxTab(private val host: MainActivity) : Tab {
                 override fun afterTextChanged(s: android.text.Editable?) { answerDrafts[key] = s?.toString() ?: "" }
             })
             box.addView(field)
-            box.addView(Ui.button(host, "Send answer", "tonal", R.drawable.ic_send, compact = true) {
+            val att = answerImages.getOrPut(key) { Attachments(host) { answerStrips[key]?.invoke() } }
+            val holder = android.widget.FrameLayout(host)
+            answerStrips[key] = { holder.removeAllViews(); holder.addView(att.strip()) }
+            answerStrips[key]?.invoke()
+            box.addView(holder)
+            val row = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 8), 0, 0) }
+            row.addView(att.button().apply { iconTint = Ui.tint(pal.muted) })
+            row.addView(Ui.button(host, "Send answer", "tonal", R.drawable.ic_send, compact = true) {
                 val text = edit.text?.toString()?.trim() ?: ""
-                if (text.isNotEmpty()) confirmText(item, text)
+                if (text.isNotEmpty() || !att.isEmpty) confirmText(item, text, att)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Ui.dp(host, 8)
+                marginStart = Ui.dp(host, 4)
             })
+            box.addView(row)
         }
         return box
     }
@@ -502,11 +513,41 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
-    private fun confirmText(item: JSONObject, text: String) {
+    private fun confirmText(item: JSONObject, text: String, att: Attachments) {
         val who = item.optString("workstream_name")
-        confirm("Send your answer?", "Sends to $who:\n\n$text", "Send") {
-            answerDrafts.remove(item.optString("key"))
-            send(item, JSONObject().put("text", text), "Sending your answer to $who", "/api/inbox/answer")
+        val n = att.items.size
+        val pics = if (n == 0) "" else "\n\n+ $n image${if (n > 1) "s" else ""}, saved on the laptop for the worker to read."
+        confirm("Send your answer?", "Sends to $who:\n\n${text.ifBlank { "(the image)" }}$pics", "Send") {
+            val key = item.optString("key")
+            if (att.isEmpty) {
+                answerDrafts.remove(key)
+                send(item, JSONObject().put("text", text), "Sending your answer to $who", "/api/inbox/answer")
+                return@confirm
+            }
+            // Images go up first; the answer then names them by id. A failed upload keeps the draft and the images.
+            val images = att.items.toList()
+            sheet?.dismiss()
+            host.snack(frame, "Uploading ${images.size} image${if (images.size > 1) "s" else ""} for $who…", long = false)
+            Thread {
+                val result = try { Result.success(att.upload(images)) } catch (e: Exception) { Result.failure(e) }
+                host.runOnUiThread {
+                    result.onSuccess { ids ->
+                        // The draft and its images stay until the laptop takes the answer: a refusal keeps both.
+                        send(item, JSONObject().put("text", text).put("images", JSONArray(ids)),
+                            "Sending your answer and ${ids.size} image${if (ids.size > 1) "s" else ""} to $who", "/api/inbox/answer") {
+                            answerDrafts.remove(key)
+                            answerImages.remove(key)?.clear()
+                            answerStrips.remove(key)
+                        }
+                    }.onFailure { e ->
+                        host.snack(frame, when (e) {
+                            is Api.Unpaired -> "Not paired. Open the menu and pair again."
+                            is Api.Failed -> e.message ?: "The image did not upload."
+                            else -> "Not sent: cannot reach the laptop. Is Tailscale on?"
+                        })
+                    }
+                }
+            }.start()
         }
     }
 
@@ -547,7 +588,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             .show())
     }
 
-    private fun send(item: JSONObject, body: JSONObject, line: String, path: String) {
+    private fun send(item: JSONObject, body: JSONObject, line: String, path: String, accepted: (() -> Unit)? = null) {
         val key = item.optString("key")
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
@@ -585,12 +626,13 @@ class InboxTab(private val host: MainActivity) : Tab {
                 mark.checking = false
                 when {
                     code == 202 -> {
+                        accepted?.invoke()
                         mark.accepted = true
                         mine[json.optString("id")] = System.currentTimeMillis()
                         last?.let { render(it) }
                     }
                     // The laptop's own answer row already showed up: that is the outcome, no extra line.
-                    mark.clientId in jobClients -> { }
+                    mark.clientId in jobClients -> accepted?.invoke()
                     code == 0 || (lost && code >= 500) -> {
                         if (pending[key] === mark) pending.remove(key)
                         last?.let { render(it) }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The preview build installs beside the real app (its own package id). A different name keeps it from reading
+         as a second Switchboard on the launcher (rt-b7265fdc4a3d: "I have 2 switchboard apps on my pixel"). It is
+         for screenshots only and is uninstalled right after them (scripts/preview-shots.sh). -->
+    <string name="app_name">Switchboard preview</string>
+</resources>

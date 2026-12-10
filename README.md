@@ -72,7 +72,9 @@ JDK 17 and the Android SDK (platform 36).
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Release builds are signed with the build machine's debug keystore, so an APK built elsewhere will not update the published one in place. `assembleDebug` builds a preview (`app.pmosinbox.preview`) that installs beside the real app and shows invented sample data, for design work with no laptop.
+Release builds are signed with the build machine's debug keystore, so an APK built elsewhere will not update the published one in place. On the build laptop that keystore sits outside the usual `~/.android`, so point the build at it with `ANDROID_USER_HOME` and check the signer with `apksigner verify --print-certs` before publishing. `assembleDebug` builds a preview (`app.pmosinbox.preview`, named "Switchboard preview") that installs beside the real app and shows invented sample data, for design work with no laptop.
+
+Install over adb with `scripts/device.sh`, never a plain `adb install`: that installs for every Android user on the device, so a phone with a Private space or a work profile gets a second, unpaired copy. The script installs to the main user only, `preview-off` removes the preview once screenshots are taken, and `check` fails unless exactly one Switchboard is installed.
 
 ## License
 

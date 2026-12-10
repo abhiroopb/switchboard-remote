@@ -38,7 +38,8 @@ class CosTab(private val host: MainActivity) : Tab {
     private var lastKey = ""
 
     /** Messages sent from this device and not yet seen as a CoS turn. */
-    private class Local(val text: String, val at: String, var id: String?, var state: String) {
+    private class Local(val text: String, val at: String, var id: String?, var state: String,
+                        val images: List<Attachments.Item> = emptyList()) {
         val sentAt = System.currentTimeMillis()
         var inCosAt = 0L
         var serverText: String? = null
@@ -47,6 +48,8 @@ class CosTab(private val host: MainActivity) : Tab {
     private val locals = mutableListOf<Local>()
 
     private val poller = Poller(host, "cos-poll", "/api/cos", { render(it) }, { status.text = it; status.setTextColor(pal.muted) })
+    private val stripHolder = android.widget.FrameLayout(host)
+    private val attach = Attachments(host) { showStrip() }
 
     init {
         val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
@@ -79,12 +82,20 @@ class CosTab(private val host: MainActivity) : Tab {
             background = pal.rounded(pal.cardHigh, Ui.dpf(host, 24f))
             setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 18), Ui.dp(host, 12))
         }
+        bar.addView(attach.button().apply { iconTint = Ui.tint(pal.muted) })
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send to CoS") { doSend() }.apply {
             iconTint = Ui.tint(pal.accent)
         })
+        stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
+        root.addView(stripHolder)
         root.addView(bar)
         view = Ui.column(root, 820)
+    }
+
+    private fun showStrip() {
+        stripHolder.removeAllViews()
+        stripHolder.addView(attach.strip())
     }
 
     override fun shown() = poller.start()
@@ -112,7 +123,7 @@ class CosTab(private val host: MainActivity) : Tab {
         list.removeAllViews()
         for (i in 0 until turns.length()) {
             val t = turns.getJSONObject(i)
-            list.addView(bubble(t.optString("role"), t.optString("text"), time(t.optString("at")), ""))
+            list.addView(bubble(t.optString("role"), t.optString("text"), time(t.optString("at")), "", ids(t)))
         }
         val localIds = locals.mapNotNull { it.id }.toSet()
         for (i in 0 until outbox.length()) {
@@ -124,9 +135,9 @@ class CosTab(private val host: MainActivity) : Tab {
                 "unconfirmed" -> "CoS did not confirm this one. Check before sending again."
                 else -> continue
             }
-            list.addView(bubble("user", o.optString("text"), time(o.optString("at")), note))
+            list.addView(bubble("user", o.optString("text"), time(o.optString("at")), note, ids(o)))
         }
-        locals.forEach { list.addView(bubble("user", it.text, it.at, label(it.state))) }
+        locals.forEach { list.addView(bubble("user", it.text, it.at, label(it.state), local = it.images)) }
         if (list.childCount == 0) list.addView(Ui.text(host, "No messages yet.", 15f, pal.muted).apply { setPadding(Ui.dp(host, 8), Ui.dp(host, 16), 0, 0) })
         if (atBottom || scrollToEnd) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         scrollToEnd = false
@@ -165,6 +176,11 @@ class CosTab(private val host: MainActivity) : Tab {
 
     private fun norm(s: String) = s.split(Regex("\\s+")).joinToString(" ").trim()
 
+    private fun ids(o: JSONObject): List<String> {
+        val a = o.optJSONArray("images") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+    }
+
     private fun label(state: String) = when (state) {
         "sending" -> "Sending…"
         "delivered" -> "Delivered"
@@ -176,7 +192,8 @@ class CosTab(private val host: MainActivity) : Tab {
         else -> state
     }
 
-    private fun bubble(role: String, text: String, at: String, note: String): View {
+    private fun bubble(role: String, text: String, at: String, note: String, images: List<String> = emptyList(),
+                       local: List<Attachments.Item> = emptyList()): View {
         val mine = role == "user"
         val scale = host.prefs.textPercent / 100f
         val wrap = Ui.vbox(host).apply {
@@ -204,7 +221,10 @@ class CosTab(private val host: MainActivity) : Tab {
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         if (mine) lp.marginStart = Ui.dp(host, 48) else lp.marginEnd = Ui.dp(host, 24)
-        wrap.addView(body, lp)
+        if (text.isNotBlank() || (images.isEmpty() && local.isEmpty())) wrap.addView(body, lp)
+        // Attached images (rt-b7265fdc4a3d): thumbnails under the bubble; the laptop's path lines never show here.
+        if (local.isNotEmpty()) wrap.addView(Thumbs.localRow(host, local.map { it.thumb }).apply { if (note == label("sending")) alpha = 0.75f })
+        else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))
         return wrap
     }
 
@@ -214,17 +234,22 @@ class CosTab(private val host: MainActivity) : Tab {
 
     private fun doSend() {
         val text = box.text.toString()
-        if (text.isBlank()) return
+        if (text.isBlank() && attach.isEmpty) return
         box.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
-        val m = Local(text.trim(), time(Instant.now().toString()), null, "sending")
+        val images = attach.take()
+        val m = Local(text.trim(), time(Instant.now().toString()), null, "sending", images)
         locals.add(m)
         scrollToEnd = true
         box.setText("")
         lastKey = ""
-        last?.let { render(it) } ?: run { list.addView(bubble("user", m.text, m.at, label(m.state))) }
+        last?.let { render(it) } ?: run { list.addView(bubble("user", m.text, m.at, label(m.state), local = images)) }
         Thread {
             val (state, id, why) = try {
-                val (code, json) = host.api.postJson("/api/cos/send", JSONObject().put("text", m.text), 15)
+                // Images go up first (each once, even across a retry); the message then names them by id.
+                val ids = attach.upload(images)
+                val body = JSONObject().put("text", m.text)
+                if (ids.isNotEmpty()) body.put("images", JSONArray(ids))
+                val (code, json) = host.api.postJson("/api/cos/send", body, 15)
                 when (json.optString("state")) {
                     "accepted" -> Triple("delivered", json.optString("id"), "")
                     // A laptop still on the 1.1 server answers after typing: already in CoS, or queued behind a turn.
@@ -232,10 +257,13 @@ class CosTab(private val host: MainActivity) : Tab {
                     "queued" -> Triple("delivered", null, "")
                     "unconfirmed" -> Triple("unconfirmed", null, "")
                     "full" -> Triple("failed", null, "Ten messages are already waiting. Try again once CoS catches up.")
+                    "refused" -> Triple("failed", null, json.optString("text").ifBlank { "Not sent." })
                     else -> Triple("failed", null, "Not sent (HTTP $code).")
                 }
             } catch (e: Api.Unpaired) {
                 Triple("failed", null, "Not paired. Open the menu and pair again.")
+            } catch (e: Api.Failed) {
+                Triple("failed", null, e.message ?: "The image did not upload.")
             } catch (e: Exception) {
                 Triple("failed", null, "Not sent: cannot reach the laptop. Is Tailscale on?")
             }
@@ -245,6 +273,7 @@ class CosTab(private val host: MainActivity) : Tab {
                 if (state == "failed") {
                     locals.remove(m)
                     if (box.text.isBlank()) box.setText(m.text)   // never lose what was typed
+                    attach.restore(images)                         // nor what was attached
                     host.snack(view, why)
                 }
                 lastKey = ""

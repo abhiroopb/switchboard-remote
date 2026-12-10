@@ -37,10 +37,30 @@ object PreviewData {
                     path == "/api/cos/send" -> 200 to JSONObject().put("state", "accepted").put("id", "p" + System.nanoTime())
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")
                     path == "/api/workers/new" -> 202 to JSONObject().put("state", "accepted").put("id", "l1")
+                    path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
                     else -> 404 to JSONObject()
                 }
             }
+
+            override fun bytes(path: String): Pair<String, ByteArray>? =
+                if (path.startsWith("/api/upload/")) "image/jpeg" to sampleImage(path.contains("thumb")) else null
         }
+    }
+
+    /** An invented picture for attached-image previews: a sky, a hill and a sun. */
+    private fun sampleImage(thumb: Boolean): ByteArray {
+        val w = if (thumb) 240 else 1200
+        val h = if (thumb) 180 else 900
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        c.drawColor(0xFF9FD3F0.toInt())
+        p.color = 0xFFF5C542.toInt(); c.drawCircle(w * 0.75f, h * 0.3f, h * 0.12f, p)
+        p.color = 0xFF4E8A5B.toInt(); c.drawOval(-w * 0.2f, h * 0.55f, w * 0.9f, h * 1.5f, p)
+        p.color = 0xFF2F6B4F.toInt(); c.drawOval(w * 0.4f, h * 0.65f, w * 1.3f, h * 1.6f, p)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+        return out.toByteArray()
     }
 
     private fun ws(slug: String, emoji: String, name: String) = JSONObject().put("slug", slug).put("emoji", emoji).put("name", name)
@@ -85,6 +105,8 @@ object PreviewData {
             .put(turn("assistant", "Two things:\n\n1. **Train**: waiting on your pick in the Inbox.\n2. **Hotel**: booked, receipt in the trip folder.", 13))
             .put(turn("report", "🧳 Trip Planning: fares checked, two trains held until 6 PM.", 9))
             .put(turn("user", "Thanks. Start a worker to compare luggage options under 40 L.", 3))
+            .put(turn("user", "This is the view from the trail head. Which bag fits the day pack rules?", 2)
+                .put("images", JSONArray().put("20261210-091000-00000001")))
             .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2)))
         .put("outbox", JSONArray())
 

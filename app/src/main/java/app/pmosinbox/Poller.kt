@@ -61,8 +61,7 @@ class Poller(
             } catch (e: InterruptedException) {
                 return
             } catch (e: Api.Failed) {
-                val why = if (e.code == 404) "The laptop is still on the older Switchboard server. It updates on its own shortly."
-                          else "The laptop answered ${e.message}."
+                val why = e.plain()
                 host.runOnUiThread { if (g == gen) onProblem(why) }
                 pause(backoff)
                 backoff = (backoff * 2).coerceAtMost(60_000L)
