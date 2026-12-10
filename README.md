@@ -38,7 +38,15 @@ C2:F1:29:77:2F:B3:CC:0D:5D:41:DB:70:9F:E3:04:E9:39:22:D6:77:15:4C:56:8E:21:66:C7
 2. Tap **Add App**, paste `https://github.com/abhiroopb/switchboard-remote`, and tap **Add**.
 3. Obtainium checks for new releases in the background and offers each update.
 
-An Obtainium entry that still points at the old `pm-os-inbox` address keeps working: GitHub redirects it.
+#### An entry added before the rename
+
+Switchboard was first released as PM OS Inbox, then PM OS Remote, from the `pm-os-inbox` repository. An Obtainium entry added then still gets updates, because GitHub redirects the old address. But it keeps the old name in Obtainium's list: Obtainium renames an entry only when it installs the app itself or checks that one app, and never during its background checks. To fix the name and the address:
+
+1. In Obtainium, open **Settings**, find the GitHub section, and turn on **Check if repository was moved**.
+2. Open the old entry and tap the refresh button. A **Repository moved** card appears. Tap **Update URL**.
+3. The entry now reads **Switchboard** and tracks `switchboard-remote`. You can turn the setting from step 1 off again.
+
+The package id (`app.pmosinbox`) and the signing key never changed, so this updates the existing install in place. Nothing needs to be uninstalled.
 
 ## Pair a device
 
