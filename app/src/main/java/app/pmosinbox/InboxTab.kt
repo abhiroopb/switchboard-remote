@@ -1,6 +1,7 @@
 package app.pmosinbox
 
-import android.text.InputType
+import android.os.Handler
+import android.os.Looper
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -10,34 +11,37 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.chip.Chip
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The native inbox (Switchboard 1.2). Only the laptop's live list, as cards: workstream emoji and name, a one-line
- * ask, and the option buttons. Detail (the whole ask, context, each option's exact reply) is behind a tap: a bottom
- * sheet on the phone, the right-hand pane on the tablet. Every send has a confirm step that repeats the exact reply.
+ * The native inbox. Only the laptop's live list, as cards.
  *
- * Answering is instant: the card leaves the list the moment Send is tapped ("Sending to …"), the laptop accepts at
- * once and delivers in the background, and the row turns to "Sent". A card answered anywhere else (CoS, the other
- * device, a steer) drops on the next feed change, which the held request delivers within a second or two. Asks
- * that are folded on the laptop (finished tasks, older than 3 days, stuck in the queue) are one quiet "Older" line,
- * never cards. The list refreshes when the tab opens, on pull, and on every feed change.
+ * Switchboard 1.4 (rt-9b8284b7ed62; the owner, Dec 10 2026):
+ * - Two sections with counts, Needs you and Done for you, plus a Dismissed filter. A Needs you card shows the
+ *   situation in a sentence or two and every option as a full-width row: a bold label, one or two sentences, and
+ *   "Recommended" with its reason on the lean ("Default" when there is no lean, "Your step" on a step only the
+ *   owner can do). Buttons that are not choices (Done, Snooze, Do it for me, Not needed) sit under the rows.
+ *   A Done for you card is the report's title, its situation and its links.
+ * - A tap opens the question as a full-screen page (it replaces the bottom sheet, whose scroll dragged the sheet
+ *   down), with the whole body, the option rows and the same composer as the CoS tab. On the tablet it is the
+ *   right-hand pane.
+ * - Sending an option is one tap, with no confirm dialog: the line shows at once with Undo for 4 seconds, then the
+ *   answer goes.
+ * - Swipe left dismisses (the worker keeps its default and the question stays answerable under Dismissed); swipe
+ *   right is later, 3 hours, then it comes back with a new notification. Both have Undo, the overflow menu and
+ *   accessibility actions.
+ * - A laptop still on protocol 7 gets the 1.3 list with the new layout: no sections, no swipes.
  *
- * 1.2.2 (Abhi, Dec 9 2026, ~9:25 PM PT: "I keep seeing older and acknowledged messages in the inbox"; ~9:50 PM: "I
- * sent responses to a couple of things. Looks like it didn't come through"):
- * - Follow-up steps he has seen for 30 minutes, or put off with Later, fold into one quiet Later row. They stay on
- *   his to-do list and in CoS; the row opens them, each with Done.
- * - Every answer carries a client id. A slow or lost reply is retried with the same id, which the laptop answers
- *   with the first job, so nothing is sent twice and a slow success never shows as a failure. The line reads Sent,
- *   then Delivered (or Queued, or Recorded) when the laptop confirms.
- * - When the laptop cannot be reached, the list says so at the top with the time of the last good list, and the
- *   cards dim, instead of quietly showing an old list as if it were live.
+ * Kept from 1.2.2: every answer carries a client id and a lost reply is retried with it (never sent twice); a list
+ * the laptop cannot refresh says so at the top and dims.
  */
 class InboxTab(private val host: MainActivity) : Tab {
 
@@ -47,16 +51,21 @@ class InboxTab(private val host: MainActivity) : Tab {
     private val swipe = SwipeRefreshLayout(host)
     private val list = Ui.vbox(host, 12, 8)
     private val detailPane = FrameLayout(host)
+    private val handler = Handler(Looper.getMainLooper())
     override val view: View get() = frame
 
     private var last: JSONObject? = null
     private var selected: String? = null
     private var problem = ""
+    private var section = "needs"
+
     /** An answer sent from this device, shown until the laptop's own answer row takes over. */
     private class Pending(val line: String, val clientId: String) {
+        var held = false
         var checking = false
         var accepted = false
         fun text() = when {
+            held -> line
             checking -> "Sent. Checking it reached the laptop…"
             accepted -> line.replaceFirst("Sending", "Sent").replaceFirst("Closing", "Sent: closing")
             else -> line
@@ -65,32 +74,70 @@ class InboxTab(private val host: MainActivity) : Tab {
     private val pending = LinkedHashMap<String, Pending>()
     /** Client ids (and job ids) of answers this device sent, so their Delivered line shows for a minute. */
     private val mine = HashMap<String, Long>()
-    /** Steps put off here, hidden until the laptop's list moves them to Later. */
-    private val deferred = HashSet<String>()
+    /** Cards swiped or put off here, hidden until the laptop's list moves them. */
+    private val hiddenHere = HashSet<String>()
     private var lastOkAt = 0L
-    /** Client ids in the laptop's last answer rows. */
     private var jobClients: Set<String> = emptySet()
     private var stale = false
     private var sheet: BottomSheetDialog? = null
+    /** The open question page on the phone, and the composer kept per question (draft text and images). */
+    private var page: View? = null
+    private var pageKey: String? = null
+    private val composers = HashMap<String, Composer>()
+    /** A line at the top of an open page (1.4): the question settled while it was open, or a send got a 409. */
+    private val pageNotes = HashMap<String, String>()
+    private var pageBanner: TextView? = null
+    private var pageBannerKey: String? = null
+    /** Went with default: collapsed to one row until tapped. */
+    private var defaultedOpen = false
 
     private val poller = Poller(host, "inbox-poll", "/api/inbox", { fresh(it) }, { problem = it; renderProblem() })
 
+    private val toggle = MaterialButtonToggleGroup(host).apply { isSingleSelection = true; isSelectionRequired = true }
+    private val segNeeds = seg("Needs you", "needs")
+    private val segDone = seg("Done for you", "done")
+    private val segDismissed = seg("Dismissed", "dismissed")
+    private val header = Ui.hbox(host).apply {
+        setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12), Ui.dp(host, 2))
+        visibility = View.GONE
+    }
+
     init {
+        toggle.addView(segNeeds)
+        toggle.addView(segDone)
+        toggle.addView(segDismissed)
+        toggle.check(segNeeds.id)
+        header.addView(android.widget.HorizontalScrollView(host).apply { isHorizontalScrollBarEnabled = false; addView(toggle) })
         val scroll = ScrollView(host).apply { isFillViewport = true; addView(list) }
         swipe.addView(scroll)
         swipe.setOnRefreshListener { poller.now() }
         swipe.setColorSchemeColors(pal.accent)
+        val left = Ui.vbox(host)
+        left.addView(header)
+        left.addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (tablet) {
             val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(Ui.column(swipe, 520), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
+            row.addView(Ui.column(left, 520), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
             row.addView(View(host).apply { setBackgroundColor(pal.line) }, LinearLayout.LayoutParams(Ui.dp(host, 1), ViewGroup.LayoutParams.MATCH_PARENT))
-            row.addView(Ui.column(detailPane, 760), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f))
+            row.addView(detailPane, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f))
             frame.addView(row)
         } else {
-            frame.addView(Ui.column(swipe, 640))
+            frame.addView(Ui.column(left, 640))
         }
         list.addView(Ui.text(host, "Loading…", 15f, pal.muted))
     }
+
+    private fun seg(label: String, id: String): MaterialButton =
+        MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            this.id = View.generateViewId()
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            minHeight = Ui.dp(host, 40)
+            insetTop = 0
+            insetBottom = 0
+            setOnClickListener { if (section != id) { section = id; selected = null; last?.let { render(it) } } }
+        }
 
     override fun shown() {
         poller.stop()
@@ -102,55 +149,123 @@ class InboxTab(private val host: MainActivity) : Tab {
         sheet?.dismiss()
     }
 
-    override fun textSizeChanged() { last?.let { render(it) } }
+    override fun textSizeChanged() { detailFor = null; last?.let { render(it) } }
 
     fun reload() = poller.now()
-    fun back(): Boolean = false
     fun destroy() = poller.stop()
 
+    /** Back closes the open question page first. */
+    fun back(): Boolean {
+        if (page == null) return false
+        closePage()
+        return true
+    }
+
     private val scale get() = host.prefs.textPercent / 100f
+    private val v8 get() = last?.has("counts") == true
 
     // --- list ----------------------------------------------------------------------------------------------------
 
-    private fun items(json: JSONObject): List<JSONObject> {
+    private fun arr(json: JSONObject, vararg names: String): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
-        for (name in listOf("asks", "steps")) {
+        for (name in names) {
             val a = json.optJSONArray(name) ?: continue
             for (i in 0 until a.length()) out.add(a.getJSONObject(i))
         }
         return out
     }
 
+    private fun needs(json: JSONObject) = arr(json, "asks", "steps")
+    private fun allItems(json: JSONObject) = arr(json, "asks", "steps", "done", "dismissed")
+    private fun current(key: String): JSONObject? = last?.let { j -> allItems(j).firstOrNull { it.optString("key") == key } }
+
     /** A list straight from the laptop: the only thing that clears the stale banner. */
     private fun fresh(json: JSONObject) {
         stale = false
         lastOkAt = System.currentTimeMillis()
+        sweepDrafts(json)
         render(json)
+        wanted?.let { w -> wanted = null; fromNotification(json, w) }
     }
 
-    private fun laterItems(json: JSONObject): List<JSONObject> {
-        val a = json.optJSONArray("later") ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }
+    /** A saved draft whose question left the Inbox (answered elsewhere, or settled) is cleared (1.4). Only on a list
+     *  straight from the laptop, and never for a question with an answer still on its way from here. */
+    private fun sweepDrafts(json: JSONObject) {
+        val keys = (allItems(json) + arr(json, "later")).map { it.optString("key") }.toSet()
+        for (k in host.prefs.draftKeys("inbox:")) {
+            val key = k.removePrefix("inbox:")
+            if (key in keys || key in pending || key == pageKey || key == selected || key in pageNotes) continue
+            host.prefs.setDraft(k, "")
+            composers.remove(key)
+        }
+    }
+
+    /** A tap on the ongoing notification's Open, Later 3h or Choose (1.4). It runs only after the app is unlocked
+     *  (MainActivity routes it), against the live list, and a pick takes the same 4 s Undo as one made in the app. */
+    class FromNotification(val action: String, val key: String, val letter: String)
+    private var wanted: FromNotification? = null
+
+    fun fromNotification(n: FromNotification) {
+        wanted = n
+        if (section != "needs") { section = "needs"; last?.let { render(it) } }
+        poller.now()
+    }
+
+    private fun fromNotification(json: JSONObject, n: FromNotification) {
+        if (n.key.isBlank()) return
+        val item = allItems(json).firstOrNull { it.optString("key") == n.key }
+        if (item == null || n.key in pending) {
+            host.snack(frame, "That question has left the Inbox: it was answered or settled elsewhere.")
+            return
+        }
+        when (n.action) {
+            "later" -> swipeAct(item, "later")
+            "choose" -> {
+                val o = options(item).firstOrNull { it.optString("letter") == n.letter }
+                if (o == null) { host.snack(frame, "That option changed. Look again."); open(item) } else sendOption(item, o)
+            }
+            else -> open(item)
+        }
     }
 
     private fun render(json: JSONObject) {
         last = json
         if (!stale) problem = ""
         swipe.isRefreshing = false
-        val later = laterItems(json)
-        val live = items(json).filter { it.optString("key") !in deferred }
-        val liveKeys = live.map { it.optString("key") }.toSet()
-        deferred.retainAll { k -> later.none { it.optString("key") == k } && items(json).any { it.optString("key") == k } }
-        // A local line stays until the laptop's own answer row takes over (same client id, or the ask's key) or the
-        // ask has gone; a line still checking a lost reply stays until that check ends.
+        val later = arr(json, "later")
+        val laterKeys = later.map { it.optString("key") }.toSet()
+        val inPlace = arr(json, "asks", "steps", "done").map { it.optString("key") }.toSet()
+        // A card hidden here stays hidden until the laptop's list moves it (or the swipe is undone).
+        hiddenHere.retainAll { it in inPlace && it !in laterKeys }
+        val allKeys = allItems(json).map { it.optString("key") }.toSet()
         val jobs = json.optJSONArray("answers") ?: JSONArray()
         val jobKeys = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("key") }.toSet()
         jobClients = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("client_id") }.filter { it.isNotEmpty() }.toSet()
-        pending.entries.retainAll { (k, p) -> p.clientId !in jobClients && (p.checking || (k in liveKeys && k !in jobKeys)) }
+        // A local line stays until the laptop's own answer row takes over (same client id, or the ask's key) or the
+        // ask has gone; a line still in its Undo window or checking a lost reply stays.
+        pending.entries.retainAll { (k, p) -> p.held || (p.clientId !in jobClients && (p.checking || (k in allKeys && k !in jobKeys))) }
+
+        val visible = { items: List<JSONObject> -> items.filter { val k = it.optString("key"); k !in pending && k !in hiddenHere } }
+        val needs = visible(needs(json))
+        val done = visible(arr(json, "done"))
+        val dismissed = visible(arr(json, "dismissed"))
+        // The count is the laptop's counts.needs_you, less what this device has just sent or swiped.
+        val goneHere = needs(json).count { val k = it.optString("key"); k in pending || k in hiddenHere }
+        val needsN = json.optJSONObject("counts")?.optInt("needs_you", -1)?.takeIf { it >= 0 }
+            ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.size
+        host.setBadge(MainActivity.TAB_INBOX, needsN)
+
+        header.visibility = if (v8) View.VISIBLE else View.GONE
+        if (!v8) section = "needs"
+        segNeeds.text = "Needs you · $needsN"
+        segDone.text = "Done for you · ${done.size}"
+        segDismissed.text = "Dismissed · ${dismissed.size}"
+        segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
+        if (section == "dismissed" && dismissed.isEmpty() && !segDismissed.isChecked) section = "needs"
+        toggle.check(when (section) { "done" -> segDone.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
+
         list.removeAllViews()
         cards.clear()
-        host.setBadge(MainActivity.TAB_INBOX, live.size)
-
         if (stale) list.addView(staleBanner())
 
         // Answers in flight or just sent from here: one quiet line each.
@@ -160,36 +275,40 @@ class InboxTab(private val host: MainActivity) : Tab {
             val j = jobs.getJSONObject(i)
             val state = j.optString("state")
             val ours = j.optString("id") in mine || j.optString("client_id") in mine
-            if (state == "sending" || state == "failed" || (state == "sent" && ours)) {
-                list.addView(statusLine(j.optString("text"), state))
+            if (state == "sending" || state == "failed" || (state == "sent" && ours)) list.addView(statusLine(j.optString("text"), state))
+        }
+        pending.values.forEach { list.addView(statusLine(it.text(), "sending")) }
+
+        val shown = when (section) { "done" -> done; "dismissed" -> dismissed; else -> needs }
+        if (shown.isEmpty()) list.addView(empty())
+        else if (section == "needs" && v8) groups(shown)
+        else shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+        if (section == "needs") {
+            if (later.isNotEmpty()) list.addView(laterRow(json.optString("later_line"), later))
+            val folded = json.optString("folded")
+            if (folded.isNotBlank()) {
+                list.addView(Ui.text(host, "Older: $folded. These stay in CoS.", 13f * scale, pal.muted).apply {
+                    setPadding(Ui.dp(host, 6), Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 24))
+                })
             }
         }
-        pending.values.forEach {
-            list.addView(statusLine(it.text(), "sending"))
-        }
-
-        val shown = live.filter { it.optString("key") !in pending }
-        if (shown.isEmpty()) {
-            list.addView(empty())
-        } else {
-            shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
-        }
-        if (later.isNotEmpty()) list.addView(laterRow(json.optString("later_line"), later))
-        val folded = json.optString("folded")
-        if (folded.isNotBlank()) {
-            list.addView(Ui.text(host, "Older: $folded. These stay in CoS.", 13f * scale, pal.muted).apply {
-                setPadding(Ui.dp(host, 6), Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 24))
-            })
-        }
+        // Never take away a page the owner has open or is typing on (1.4): when its question leaves the list, the page
+        // and the draft stay, with a line saying it settled. A send from it still reaches the worker.
         if (tablet) {
-            val pick = shown.firstOrNull { it.optString("key") == selected } ?: shown.firstOrNull()
-            selected = pick?.optString("key")
-            showDetailPane(pick)
+            val sel = selected
+            val keep = sel != null && detailFor?.substringBeforeLast('@') == sel && sel !in pending && sel !in hiddenHere &&
+                shown.none { it.optString("key") == sel }
+            if (keep) {
+                if (allItems(json).none { it.optString("key") == sel }) settled(sel!!)
+            } else {
+                val pick = shown.firstOrNull { it.optString("key") == selected } ?: shown.firstOrNull()
+                selected = pick?.optString("key")
+                showDetailPane(pick)
+            }
             highlight()
         } else {
-            // An open sheet for an ask that has gone (answered elsewhere) closes.
-            val open = selected
-            if (open != null && shown.none { it.optString("key") == open }) sheet?.dismiss()
+            val open = pageKey
+            if (open != null && open !in pending && open !in hiddenHere && allItems(json).none { it.optString("key") == open }) settled(open)
         }
     }
 
@@ -254,9 +373,11 @@ class InboxTab(private val host: MainActivity) : Tab {
         for (item in later) {
             val c = Ui.card(host, pal).apply { setCardBackgroundColor(pal.cardHigh) }
             val col = Ui.vbox(host, 16, 12)
-            col.addView(Ui.text(host, "${item.optString("emoji")} ${item.optString("workstream_name")}".trim(), 13f * scale, pal.muted, bold = true))
-            col.addView(Ui.text(host, item.optString("ask"), 15f * scale, pal.ink).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4)) })
-            col.addView(Ui.button(host, "Done", "outlined", R.drawable.ic_check, compact = true) { d.dismiss(); confirmDismiss(item) },
+            col.addView(Ui.text(host, who(item), 13f * scale, pal.muted, bold = true))
+            col.addView(Ui.text(host, item.optString("situation").ifBlank { item.optString("ask") }, 15f * scale, pal.ink).apply {
+                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
+            })
+            col.addView(Ui.button(host, "Done", "outlined", R.drawable.ic_check, compact = true) { d.dismiss(); done(item) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
             c.addView(col)
             box.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -271,14 +392,19 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun empty(): View = Ui.vbox(host, 8, 48).apply {
         gravity = Gravity.CENTER_HORIZONTAL
+        val (title, line) = when (section) {
+            "done" -> "Nothing new done for you" to "Finished reports to read show up here."
+            "dismissed" -> "Nothing dismissed" to "Questions you swipe away wait here, still answerable."
+            else -> "Nothing waiting on you" to "New asks show up here and as a notification."
+        }
         addView(android.widget.ImageView(host).apply {
             setImageResource(R.drawable.ic_done_all)
             imageTintList = Ui.tint(pal.accent)
         }, LinearLayout.LayoutParams(Ui.dp(host, 48), Ui.dp(host, 48)))
-        addView(Ui.text(host, "Nothing waiting on you", 18f * scale, pal.ink, bold = true).apply {
+        addView(Ui.text(host, title, 18f * scale, pal.ink, bold = true).apply {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 12), 0, Ui.dp(host, 4))
         })
-        addView(Ui.text(host, "New asks show up here and as a notification.", 14f * scale, pal.muted).apply { gravity = Gravity.CENTER })
+        addView(Ui.text(host, line, 14f * scale, pal.muted).apply { gravity = Gravity.CENTER })
     }
 
     private fun statusLine(text: String, state: String): View {
@@ -298,32 +424,83 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private val cards = HashMap<String, View>()
 
+    private fun who(item: JSONObject) = "${item.optString("emoji")} ${item.optString("workstream_name")}".trim()
+    private fun isDone(item: JSONObject) = item.optString("section") == "done_for_you"
+    private fun swipes(item: JSONObject): Pair<Boolean, Boolean> {
+        val s = item.optJSONObject("swipe") ?: return false to false
+        return s.optBoolean("dismiss", true) to s.optBoolean("later", true)
+    }
+    private fun canSwipe(item: JSONObject) = v8 && section != "dismissed" && swipes(item).let { it.first || it.second }
+
     private fun card(item: JSONObject): View {
         val key = item.optString("key")
         val c = Ui.card(host, pal)
         val body = Ui.vbox(host, 16, 14)
         val top = Ui.hbox(host)
-        val who = "${item.optString("emoji")} ${item.optString("workstream_name")}".trim()
-        top.addView(Ui.text(host, who, 13f * scale, pal.muted, bold = true, maxLines = 1),
+        top.addView(Ui.text(host, who(item), 13f * scale, pal.muted, bold = true, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val age = item.optString("age")
         if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, pal.muted))
-        body.addView(top)
-        body.addView(Ui.text(host, item.optString("ask"), 16f * scale, pal.ink, maxLines = 3).apply {
-            setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 10)); setLineSpacing(0f, 1.15f)
+        if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }.apply {
+            iconTint = Ui.tint(pal.muted)
         })
-        body.addView(optionButtons(item, compact = true))
-        c.addView(body)
-        c.contentDescription = "${item.optString("workstream_name")}. ${item.optString("ask")}"
-        c.setOnClickListener { open(item) }
-        androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
-            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK, "Open details", null)
-        cards[key] = c
-        return FrameLayout(host).apply {
-            setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6))
-            addView(c)
+        body.addView(top)
+        if (isDone(item)) {
+            body.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 16f * scale, pal.ink, bold = true, maxLines = 2).apply {
+                setPadding(0, Ui.dp(host, 6), 0, 0)
+            })
+            situation(item)?.let { body.addView(Ui.text(host, it, 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }) }
+            body.addView(links(item))
+        } else {
+            body.addView(Ui.text(host, situation(item) ?: item.optString("ask"), 16f * scale, pal.ink, maxLines = 4).apply {
+                setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
+            })
+            if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
+                body.addView(Ui.text(host, it, 13f * scale, pal.muted, maxLines = 3).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) })
+            }
+            item.optString("dismissed_at").takeIf { it.isNotBlank() }?.let {
+                body.addView(Ui.text(host, "Dismissed ${stamp(it)}. Still answerable.", 12f * scale, pal.muted))
+            }
+            val opts = options(item)
+            for (o in opts) body.addView(optionRow(item, o, opts, compact = true), rowLp())
         }
+        body.addView(actionRow(item))
+        c.addView(body)
+        val desc = if (isDone(item)) "Done for you, ${item.optString("workstream_name")}. ${item.optString("title")}"
+            else "${item.optString("workstream_name")}. ${situation(item) ?: item.optString("ask")}"
+        c.contentDescription = desc
+        c.setOnClickListener { open(item) }
+        ViewCompat.replaceAccessibilityAction(c, AccessibilityActionCompat.ACTION_CLICK, "Open", null)
+        cards[key] = c
+        if (!canSwipe(item)) return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); addView(c) }
+        val (canDismiss, canLater) = swipes(item)
+        if (canDismiss) ViewCompat.addAccessibilityAction(c, "Dismiss") { _, _ -> swipeAct(item, "dismiss"); true }
+        if (canLater) ViewCompat.addAccessibilityAction(c, "Later, 3 hours") { _, _ -> swipeAct(item, "later"); true }
+        val row = SwipeRow(host, c,
+            if (isDone(item)) "Read" else "Dismiss", R.drawable.ic_close, pal.cardHigh to pal.ink,
+            "Later · 3 h", R.drawable.ic_schedule, pal.goldContainer to pal.onGoldContainer,
+            onLeft = { swipeAct(item, "dismiss") }, onRight = { swipeAct(item, "later") }, allowLeft = canDismiss, allowRight = canLater)
+        return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); addView(row, SwipeRow.lp()) }
     }
+
+    private fun rowLp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        topMargin = Ui.dp(host, 8)
+    }
+
+    private fun overflow(anchor: View, item: JSONObject) {
+        val p = android.widget.PopupMenu(host, anchor)
+        val (canDismiss, canLater) = swipes(item)
+        if (canDismiss) p.menu.add(0, 1, 0, if (isDone(item)) "Dismiss (mark read)" else "Dismiss")
+        if (canLater) p.menu.add(0, 2, 1, "Later, 3 hours")
+        p.setOnMenuItemClickListener { mi -> swipeAct(item, if (mi.itemId == 1) "dismiss" else "later"); true }
+        host.track(p).show()
+    }
+
+    private fun situation(item: JSONObject): String? = item.optString("situation").takeIf { it.isNotBlank() }
+
+    private fun stamp(iso: String): String = try {
+        java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.parse(iso))
+    } catch (e: Exception) { "" }
 
     private fun highlight() {
         cards.forEach { (k, v) ->
@@ -334,31 +511,122 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** The option buttons: one per option (the lean filled), wrapping, plus Done on a follow-up step. */
-    private fun optionButtons(item: JSONObject, compact: Boolean): View {
-        val flow = Ui.FlowRow(host, Ui.dp(host, 8))
-        val opts = item.optJSONArray("options") ?: JSONArray()
-        for (i in 0 until opts.length()) {
-            val o = opts.getJSONObject(i)
-            val lean = o.optBoolean("lean") || (o.optBoolean("default") && (0 until opts.length()).none { opts.getJSONObject(it).optBoolean("lean") })
-            val label = "${o.optString("letter")} · ${o.optString("label")}"
-            val b = Ui.button(host, label, if (lean) "filled" else "outlined", compact = true) { confirmOption(item, o) }
-            b.textSize = 14f * scale
-            b.maxLines = 2
-            if (compact) b.maxWidth = Ui.dp(host, 320)
-            b.contentDescription = "Option ${o.optString("letter")}: ${o.optString("label")}" + if (lean) ", recommended" else ""
-            flow.addView(b)
+    private fun options(item: JSONObject): List<JSONObject> {
+        val a = item.optJSONArray("options") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }
+    }
+
+    /** One option as a full-width row: bold label and tags, the body, the lean's reason. A tap sends it. */
+    private fun optionRow(item: JSONObject, o: JSONObject, all: List<JSONObject>, compact: Boolean): View {
+        val anyLean = all.any { it.optBoolean("lean") }
+        val tags = mutableListOf<String>()
+        // On a defaulted card the worker already went on with the default: that option reads "Already done" (1.4).
+        val wentWith = item.optString("group") == "defaulted" && o.optBoolean("default")
+        if (o.optBoolean("lean") && !wentWith) tags.add("Recommended")
+        if (wentWith) tags.add("Already done")
+        else if (!anyLean && o.optBoolean("default")) tags.add("Default")
+        if (o.optBoolean("owner_only")) tags.add("Your step")
+        val lean = o.optBoolean("lean") && !wentWith
+        val row = Ui.vbox(host, 14, 12).apply {
+            background = pal.rounded(if (lean) pal.accentContainer else pal.cardHigh, Ui.dpf(host, 14f),
+                if (lean) Ui.dp(host, 1) else 0, pal.accent)
+            isClickable = true
+            isFocusable = true
+            val ta = host.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            foreground = ta.getDrawable(0)
+            ta.recycle()
         }
-        if (item.optBoolean("dismissable")) {
-            flow.addView(Ui.button(host, "Done", if (opts.length() == 0) "filled" else "outlined", R.drawable.ic_check, compact = true) { confirmDismiss(item) })
-            flow.addView(Ui.button(host, "Later", "text", R.drawable.ic_schedule, compact = true) { putOff(item) }.apply {
-                contentDescription = "Later: keep it on the to-do list only"
+        val ink = if (lean) pal.onAccentContainer else pal.ink
+        val head = Ui.hbox(host)
+        val label = o.optString("label").ifBlank { o.optString("letter") }
+        head.addView(Ui.text(host, label, 15f * scale, ink, bold = true, maxLines = 3), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (t in tags) head.addView(Ui.pill(host, t, if (t == "Your step") pal.goldContainer else pal.accent,
+            if (t == "Your step") pal.onGoldContainer else pal.onAccent), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(host, 6) })
+        row.addView(head)
+        val text = o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
+        if (text.isNotBlank()) {
+            val lines = if (compact) 2 else 4
+            val body = TextView(host).apply {
+                this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
+                textSize = 14f * scale
+                setTextColor(ink)
+                setLineSpacing(0f, 1.15f)
+                maxLines = lines
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, Ui.dp(host, 4), 0, 0)
+            }
+            row.addView(body)
+            if (text.length > (if (compact) 110 else 260) || text.count { it == '\n' } >= lines) {
+                val more = Ui.button(host, "More", "text", compact = true) {}
+                more.setOnClickListener {
+                    val open = body.maxLines == lines
+                    body.maxLines = if (open) Int.MAX_VALUE else lines
+                    more.text = if (open) "Less" else "More"
+                }
+                more.setTextColor(ink)
+                row.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        val reason = o.optString("reason")
+        if (lean && reason.isNotBlank()) row.addView(Ui.text(host, "Why: $reason", 13f * scale, ink).apply {
+            setPadding(0, Ui.dp(host, 4), 0, 0); alpha = 0.85f
+        })
+        row.contentDescription = listOf("Option: $label", tags.joinToString(", "), text.take(200), if (lean) "Why: $reason" else "")
+            .filter { it.isNotBlank() }.joinToString(". ")
+        ViewCompat.replaceAccessibilityAction(row, AccessibilityActionCompat.ACTION_CLICK, "Send this option", null)
+        row.setOnClickListener { sendOption(item, o) }
+        return row
+    }
+
+    /** Buttons that are not choices. A laptop on protocol 7 sends none: Done and Later come from `dismissable`. */
+    private fun actions(item: JSONObject): List<JSONObject> {
+        item.optJSONArray("actions")?.let { a -> return (0 until a.length()).map { a.getJSONObject(it) } }
+        if (!item.optBoolean("dismissable")) return emptyList()
+        val noOpts = options(item).isEmpty()
+        return listOf(JSONObject().put("id", "done").put("label", "Done").put("style", if (noOpts) "filled" else "outlined"),
+            JSONObject().put("id", "later_v7").put("label", "Later").put("style", "text"))
+    }
+
+    private fun actionRow(item: JSONObject): View {
+        val flow = Ui.FlowRow(host, Ui.dp(host, 8))
+        flow.setPadding(0, Ui.dp(host, 8), 0, 0)
+        for (a in actions(item)) {
+            val id = a.optString("id")
+            val icon = when (id) { "done", "mark_read" -> R.drawable.ic_check; "snooze", "later_v7" -> R.drawable.ic_schedule; "do_it" -> R.drawable.ic_workers; else -> 0 }
+            val style = when (a.optString("style")) { "filled" -> "filled"; "text" -> "text"; else -> "outlined" }
+            flow.addView(Ui.button(host, a.optString("label"), style, icon, compact = true) { act(item, a) }.apply {
+                textSize = 14f * scale
+                val body = a.optString("body")
+                if (body.isNotBlank()) contentDescription = "${a.optString("label")}: $body"
             })
         }
+        if (flow.childCount == 0) flow.visibility = View.GONE
         return flow
     }
 
-    // --- detail --------------------------------------------------------------------------------------------------
+    private fun links(item: JSONObject): View {
+        val flow = Ui.FlowRow(host, Ui.dp(host, 8))
+        flow.setPadding(0, Ui.dp(host, 8), 0, 0)
+        val a = item.optJSONArray("links") ?: JSONArray()
+        for (i in 0 until a.length()) {
+            val l = a.optJSONObject(i) ?: continue
+            val url = l.optString("url")
+            if (url.isBlank()) continue
+            flow.addView(Chip(host).apply {
+                text = l.optString("label").ifBlank { "Open" }
+                setChipIconResource(R.drawable.ic_link)
+                isChipIconVisible = true
+                chipIconTint = Ui.tint(pal.accent)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = Ui.dp(host, 300)
+                setOnClickListener { host.openLink(url) }
+            })
+        }
+        if (flow.childCount == 0) flow.visibility = View.GONE
+        return flow
+    }
+
+    // --- the question page -----------------------------------------------------------------------------------------
 
     private fun open(item: JSONObject) {
         selected = item.optString("key")
@@ -367,122 +635,104 @@ class InboxTab(private val host: MainActivity) : Tab {
             highlight()
             return
         }
-        sheet?.dismiss()
-        val d = BottomSheetDialog(host)
-        // Room for the gesture bar: the sheet draws edge to edge.
-        val scroll = ScrollView(host).apply { addView(detail(item)); setPadding(0, 0, 0, Ui.dp(host, 56)); clipToPadding = false }
-        d.setContentView(scroll)
-        d.behavior.peekHeight = (host.resources.displayMetrics.heightPixels * 0.7).toInt()
-        sheet = d
-        host.track(d) { if (sheet === d) { sheet = null; selected = null } }
-        d.show()
+        closePage()
+        val p = FrameLayout(host).apply { setBackgroundColor(pal.bg); isClickable = true; addView(pageView(item, withBack = true)) }
+        frame.addView(p)
+        page = p
+        pageKey = item.optString("key")
+    }
+
+    private fun closePage() {
+        pageKey?.let { pageNotes.remove(it) }
+        page?.let { frame.removeView(it) }
+        page = null
+        pageKey = null
+        if (!tablet) selected = null
     }
 
     private var detailFor: String? = null
-    private val answerDrafts = mutableMapOf<String, String>()
-    /** Images attached to a typed answer, per ask, kept while the sheet closes (rt-b7265fdc4a3d). */
-    private val answerImages = HashMap<String, Attachments>()
-    private val answerStrips = HashMap<String, () -> Unit>()
 
-    /** Rebuilt only when the selected ask or its version changes, so a feed change from the other device never wipes
-     *  a half-typed answer or the scroll (code review). */
+    /** Rebuilt only when the selected ask or its version changes, so a feed change never wipes the page. */
     private fun showDetailPane(item: JSONObject?) {
         val id = item?.let { it.optString("key") + "@" + it.optString("version") }
         if (id != null && id == detailFor && detailPane.childCount > 0) return
         detailFor = id
         detailPane.removeAllViews()
         if (item == null) return
-        detailPane.addView(ScrollView(host).apply { addView(detail(item)) })
+        detailPane.addView(pageView(item, withBack = false))
     }
 
-    private fun detail(item: JSONObject): View {
-        val box = Ui.vbox(host, 24, 20)
-        val who = "${item.optString("emoji")} ${item.optString("workstream_name")}".trim()
-        box.addView(Ui.text(host, who, 13f * scale, pal.muted, bold = true).apply { contentDescription = item.optString("workstream_name") })
-        val meta = item.optString("age")
-        box.addView(Ui.text(host, item.optString("summary").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
-            setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4)); setLineSpacing(0f, 1.15f)
-        })
-        if (meta.isNotBlank()) box.addView(Ui.text(host, meta, 13f * scale, pal.muted))
-        val context = item.optString("context")
-        if (context.isNotBlank()) box.addView(md(context, 15f))
-        val note = item.optString("note")
-        if (note.isNotBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
+    private fun composerOn(item: JSONObject): Boolean {
+        item.optJSONObject("composer")?.let { return it.optBoolean("enabled") }
+        if (isDone(item)) return false
+        // Protocol 7: a reminder takes Done or Snooze only; the laptop refuses a typed answer to one.
+        return item.optString("kind") != "reminder" && (item.optString("kind") != "followup" || options(item).isNotEmpty())
+    }
 
-        val opts = item.optJSONArray("options") ?: JSONArray()
-        if (opts.length() > 0) box.addView(section("Options"))
-        for (i in 0 until opts.length()) {
-            val o = opts.getJSONObject(i)
-            val c = Ui.card(host, pal).apply { setCardBackgroundColor(pal.cardHigh) }
-            val col = Ui.vbox(host, 16, 12)
-            val head = Ui.hbox(host)
-            head.addView(Ui.text(host, "${o.optString("letter")} · ${o.optString("label")}", 16f * scale, pal.ink, bold = true),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (o.optBoolean("lean")) head.addView(Ui.pill(host, "Lean", pal.accentContainer, pal.onAccentContainer).apply { contentDescription = "Recommended" })
-            else if (o.optBoolean("default")) head.addView(Ui.pill(host, "Default", pal.accentContainer, pal.onAccentContainer))
-            col.addView(head)
-            val sentence = o.optString("sentence")
-            if (sentence.isNotBlank() && sentence != o.optString("label")) col.addView(md(sentence, 15f))
-            val effect = o.optString("effect")
-            if (effect.isNotBlank()) col.addView(Ui.text(host, effect.replaceFirstChar { it.uppercase() }, 13f * scale, pal.muted).apply {
-                setPadding(0, Ui.dp(host, 4), 0, 0)
-            })
-            col.addView(Ui.button(host, "Choose ${o.optString("letter")}", if (o.optBoolean("lean")) "filled" else "outlined", compact = true) {
-                confirmOption(item, o)
-            }.apply { textSize = 14f * scale }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Ui.dp(host, 8)
-                gravity = Gravity.END
-            })
-            c.addView(col)
-            box.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Ui.dp(host, 8)
-            })
+    private fun pageView(item: JSONObject, withBack: Boolean): View {
+        val key = item.optString("key")
+        val root = Ui.vbox(host).apply { setBackgroundColor(pal.bg) }
+        val top = Ui.hbox(host).apply { setPadding(Ui.dp(host, if (withBack) 4 else 20), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4)) }
+        if (withBack) top.addView(Ui.iconButton(host, R.drawable.ic_back, "Back to the inbox") { closePage() })
+        top.addView(Ui.text(host, who(item), 16f * scale, pal.ink, bold = true, maxLines = 1).apply {
+            contentDescription = item.optString("workstream_name"); isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val age = item.optString("age")
+        if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, pal.muted))
+        root.addView(top)
+        val banner = Ui.text(host, pageNotes[key].orEmpty(), 14f * scale, pal.onGoldContainer).apply {
+            background = pal.rounded(pal.goldContainer, Ui.dpf(host, 12f))
+            setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
+            visibility = if (pageNotes[key].isNullOrBlank()) View.GONE else View.VISIBLE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        if (item.optBoolean("dismissable")) {
-            box.addView(section("Done already?"))
-            box.addView(Ui.button(host, "Mark this step done", "outlined", R.drawable.ic_check, compact = true) { confirmDismiss(item) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(banner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(Ui.dp(host, 16), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4))
+        })
+        pageBanner = banner
+        pageBannerKey = key
+
+        val box = Ui.vbox(host, 20, 8)
+        if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
+            box.addView(Ui.text(host, it, 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 8)) })
         }
-        // A reminder (1.3) takes Done or Snooze only; the laptop refuses a typed answer to one.
-        if (item.optString("kind") != "reminder" && (item.optString("kind") != "followup" || opts.length() > 0)) {
-            box.addView(section("Or answer in your own words"))
-            val field = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedStyle).apply {
-                hint = "Your answer"
+        if (isDone(item)) box.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
+            setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
+        })
+        val sit = situation(item) ?: item.optString("summary").ifBlank { item.optString("ask") }
+        box.addView(Ui.text(host, sit, (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {
+            setLineSpacing(0f, 1.15f); setTextIsSelectable(true)
+        })
+        val body = item.optString("body").ifBlank { item.optString("context") }
+        if (body.isNotBlank()) box.addView(md(body, 15f))
+        val note = item.optString("note")
+        if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
+        if (isDone(item)) box.addView(links(item))
+        val opts = options(item)
+        if (opts.isNotEmpty()) box.addView(section("Your options"))
+        for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
+        box.addView(actionRow(item))
+        box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 16)))
+        root.addView(ScrollView(host).apply { addView(box) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        if (composerOn(item)) {
+            val hint = item.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Answer in your own words"
+            val comp = composers.getOrPut(key) {
+                Composer(host, hint, "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
             }
-            val edit = TextInputEditText(field.context).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                minLines = 2
-                maxLines = 6
-            }
-            field.addView(edit)
-            val key = item.optString("key")
-            edit.setText(answerDrafts[key] ?: "")   // what was typed before the sheet closed or the app went away
-            edit.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) { answerDrafts[key] = s?.toString() ?: "" }
+            (comp.view.parent as? ViewGroup)?.removeView(comp.view)
+            val anyLean = opts.any { it.optBoolean("lean") }
+            comp.setChips(opts.map { o ->
+                Triple(o.optString("label").ifBlank { o.optString("letter") },
+                    o.optBoolean("lean") || (!anyLean && o.optBoolean("default"))) { sendOption(current(key) ?: item, o) }
             })
-            box.addView(field)
-            val att = answerImages.getOrPut(key) { Attachments(host) { answerStrips[key]?.invoke() } }
-            val holder = android.widget.FrameLayout(host)
-            answerStrips[key] = { holder.removeAllViews(); holder.addView(att.strip()) }
-            answerStrips[key]?.invoke()
-            box.addView(holder)
-            val row = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 8), 0, 0) }
-            row.addView(att.button().apply { iconTint = Ui.tint(pal.muted) })
-            row.addView(Ui.button(host, "Send answer", "tonal", R.drawable.ic_send, compact = true) {
-                val text = edit.text?.toString()?.trim() ?: ""
-                if (text.isNotEmpty() || !att.isEmpty) confirmText(item, text, att)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = Ui.dp(host, 4)
-            })
-            box.addView(row)
+            root.addView(comp.view)
         }
-        return box
+        return root
     }
 
     private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
-        setPadding(0, Ui.dp(host, 22), 0, Ui.dp(host, 4))
+        setPadding(0, Ui.dp(host, 22), 0, Ui.dp(host, 0))
         isAccessibilityHeading = true
     }
 
@@ -493,84 +743,102 @@ class InboxTab(private val host: MainActivity) : Tab {
         setLineSpacing(0f, 1.2f)
         setTextIsSelectable(true)
         movementMethod = LinkMovementMethod.getInstance()
-        setPadding(0, Ui.dp(host, 10), 0, 0)
+        setPadding(0, Ui.dp(host, 12), 0, 0)
     }
 
     // --- sending -------------------------------------------------------------------------------------------------
 
-    private fun confirmOption(item: JSONObject, o: JSONObject) {
+    private fun sendOption(item: JSONObject, o: JSONObject) {
+        val label = o.optString("label").ifBlank { o.optString("letter") }
+        val line = if (item.optString("kind") == "reminder") "$label…" else "Sending to ${item.optString("workstream_name")}: $label"
+        send(item, JSONObject().put("letter", o.optString("letter")), line, "/api/inbox/answer")
+    }
+
+    private fun sendText(item: JSONObject, text: String, images: List<Attachments.Item>) {
+        val key = item.optString("key")
+        val comp = composers[key]
         val who = item.optString("workstream_name")
-        if (item.optString("kind") == "reminder") {   // Done or Snooze on a reminder: the to-do list, no worker
-            confirm("${o.optString("label")}?", o.optString("sentence"), o.optString("label")) {
-                send(item, JSONObject().put("letter", o.optString("letter")), "${o.optString("label")}…", "/api/inbox/answer")
-            }
-            return
-        }
-        val msg = "Sends to $who:\n\n${o.optString("reply")}" +
-            (o.optString("effect").takeIf { it.isNotBlank() }?.let { "\n\nThen: $it" } ?: "")
-        confirm("Choose ${o.optString("letter")} · ${o.optString("label")}?", msg, "Send") {
-            send(item, JSONObject().put("letter", o.optString("letter")), "Sending to $who: ${o.optString("letter")} · ${o.optString("label")}", "/api/inbox/answer")
+        val n = images.size
+        val line = "Sending your answer" + (if (n > 0) " and $n image${if (n > 1) "s" else ""}" else "") + " to $who"
+        send(item, JSONObject().put("text", text), line, "/api/inbox/answer", images = images,
+            restore = { comp?.restore(text, images) }, accepted = { composers.remove(key) })
+    }
+
+    /** Done on an owner step: protocol 8 through /act (it may carry a continuation), protocol 7 through /dismiss. */
+    private fun done(item: JSONObject) {
+        val line = "Closing the step for ${item.optString("workstream_name")}"
+        if (v8) send(item, JSONObject().put("action", "done"), line, "/api/inbox/act")
+        else send(item, JSONObject(), line, "/api/inbox/dismiss")
+    }
+
+    private fun act(item: JSONObject, a: JSONObject) {
+        val who = item.optString("workstream_name")
+        when (val id = a.optString("id")) {
+            "done" -> done(item)
+            "snooze" -> swipeAct(item, "later")
+            "later_v7" -> putOff(item)
+            "do_it" -> send(item, JSONObject().put("action", id), "Sending to $who: do it for me", "/api/inbox/act")
+            "not_needed" -> send(item, JSONObject().put("action", id), "Closing for $who: not needed", "/api/inbox/act")
+            "mark_read" -> send(item, JSONObject().put("action", id), "Marking read: $who", "/api/inbox/act")
+            else -> send(item, JSONObject().put("action", id), "Sending to $who: ${a.optString("label")}", "/api/inbox/act")
         }
     }
 
-    private fun confirmText(item: JSONObject, text: String, att: Attachments) {
-        val who = item.optString("workstream_name")
-        val n = att.items.size
-        val pics = if (n == 0) "" else "\n\n+ $n image${if (n > 1) "s" else ""}, saved on the laptop for the worker to read."
-        confirm("Send your answer?", "Sends to $who:\n\n${text.ifBlank { "(the image)" }}$pics", "Send") {
-            val key = item.optString("key")
-            if (att.isEmpty) {
-                answerDrafts.remove(key)
-                send(item, JSONObject().put("text", text), "Sending your answer to $who", "/api/inbox/answer")
-                return@confirm
-            }
-            // Images go up first; the answer then names them by id. A failed upload keeps the draft and the images.
-            val images = att.items.toList()
-            sheet?.dismiss()
-            host.snack(frame, "Uploading ${images.size} image${if (images.size > 1) "s" else ""} for $who…", long = false)
-            Thread {
-                val result = try { Result.success(att.upload(images)) } catch (e: Exception) { Result.failure(e) }
-                host.runOnUiThread {
-                    result.onSuccess { ids ->
-                        // The draft and its images stay until the laptop takes the answer: a refusal keeps both.
-                        send(item, JSONObject().put("text", text).put("images", JSONArray(ids)),
-                            "Sending your answer and ${ids.size} image${if (ids.size > 1) "s" else ""} to $who", "/api/inbox/answer") {
-                            answerDrafts.remove(key)
-                            answerImages.remove(key)?.clear()
-                            answerStrips.remove(key)
-                        }
-                    }.onFailure { e ->
-                        host.snack(frame, when (e) {
-                            is Api.Unpaired -> "Not paired. Open the menu and pair again."
-                            is Api.Failed -> e.message ?: "The image did not upload."
-                            else -> "Not sent: cannot reach the laptop. Is Tailscale on?"
-                        })
+    /** Swipe left (dismiss) or right (later, 3 hours): the card leaves at once, with Undo. */
+    private fun swipeAct(item: JSONObject, action: String) {
+        val key = item.optString("key")
+        hiddenHere.add(key)
+        if (pageKey == key) closePage()
+        if (selected == key) selected = null
+        last?.let { render(it) }
+        val body = JSONObject().put("key", key).put("version", item.optString("version")).put("action", action)
+        Thread {
+            val (code, json) = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 20) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                if (code !in 200..299) {
+                    hiddenHere.remove(key)
+                    last?.let { render(it) }
+                    host.snack(frame, json.optString("text").ifBlank {
+                        if (code == 0) "Could not reach the laptop. The card is still here." else "That card changed. Look again."
+                    })
+                } else {
+                    val text = json.optString("text").ifBlank {
+                        if (action == "dismiss") (if (isDone(item)) "Marked read." else "Dismissed. The worker keeps its default; it waits under Dismissed.")
+                        else "Back in 3 hours, with a new notification."
                     }
+                    host.snackAction(frame, text, "Undo", 6000) { undoSwipe(item) }
                 }
-            }.start()
-        }
+                poller.now()
+            }
+        }.start()
     }
 
-    private fun confirmDismiss(item: JSONObject) {
-        val who = item.optString("workstream_name")
-        confirm("Mark this step done?", "Closes the step for $who. Nothing is sent to a worker.", "Mark done") {
-            send(item, JSONObject(), "Closing the step for $who", "/api/inbox/dismiss")
-        }
+    private fun undoSwipe(item: JSONObject) {
+        val key = item.optString("key")
+        val body = JSONObject().put("key", key).put("version", item.optString("version")).put("action", "undo")
+        Thread {
+            val code = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 20).first } catch (e: Exception) { 0 }
+            host.runOnUiThread {
+                if (code in 200..299) { hiddenHere.remove(key); last?.let { render(it) } }
+                else host.snack(frame, if (code == 0) "Could not reach the laptop to undo." else "Could not undo: that card changed.")
+                poller.now()
+            }
+        }.start()
     }
 
-    /** Later: the step leaves the cards for the quiet Later row at once; nothing closes and nothing is sent. */
+    /** Protocol 7 Later: the step leaves the cards for the quiet Later row at once; nothing closes and nothing is sent. */
     private fun putOff(item: JSONObject) {
         val key = item.optString("key")
         val body = JSONObject().put("key", key).put("version", item.optString("version"))
-        sheet?.dismiss()
-        deferred.add(key)
+        hiddenHere.add(key)
+        if (pageKey == key) closePage()
         if (selected == key) selected = null
         last?.let { render(it) }
         Thread {
             val code = try { host.api.postJson("/api/inbox/later", body, timeoutS = 20).first } catch (e: Exception) { 0 }
             host.runOnUiThread {
                 if (code !in 200..299) {
-                    deferred.remove(key)
+                    hiddenHere.remove(key)
                     last?.let { render(it) }
                     host.snack(frame, if (code == 0) "Could not reach the laptop. The step is still here." else "That step changed. Look again.")
                 }
@@ -579,27 +847,62 @@ class InboxTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    private fun confirm(title: String, message: String, yes: String, action: () -> Unit) {
-        host.track(MaterialAlertDialogBuilder(host)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(yes) { _, _ -> action() }
-            .setNegativeButton("Cancel", null)
-            .show())
-    }
-
-    private fun send(item: JSONObject, body: JSONObject, line: String, path: String, accepted: (() -> Unit)? = null) {
+    /**
+     * Sends an answer or action. The card leaves at once and its line shows with Undo for 4 seconds (the safety net
+     * that replaced the confirm dialogs); then images upload and the POST goes, retried with the same client id
+     * while the reply is lost.
+     */
+    private fun send(item: JSONObject, body: JSONObject, line: String, path: String, images: List<Attachments.Item> = emptyList(),
+                     restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null) {
         val key = item.optString("key")
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
         frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
-        sheet?.dismiss()
-        val mark = Pending(line, clientId)
+        val mark = Pending(line, clientId).apply { held = true }
         pending[key] = mark
         mine[clientId] = System.currentTimeMillis()
         if (selected == key) selected = null
+        if (pageKey == key) closePage()
         last?.let { render(it) }
+        val fire = Runnable {
+            mark.held = false
+            last?.let { render(it) }
+            post(item, body, path, mark, images, restore, accepted)
+        }
+        handler.postDelayed(fire, UNDO_MS)
+        host.snackAction(frame, line, "Undo", UNDO_MS.toInt()) {
+            if (!mark.held) { host.snack(frame, "Already sent."); return@snackAction }
+            handler.removeCallbacks(fire)
+            if (pending[key] === mark) pending.remove(key)
+            mine.remove(clientId)
+            restore?.invoke()
+            last?.let { render(it) }
+        }
+    }
+
+    private fun post(item: JSONObject, body: JSONObject, path: String, mark: Pending, images: List<Attachments.Item>,
+                     restore: (() -> Unit)?, accepted: (() -> Unit)?) {
+        val key = item.optString("key")
         Thread {
+            if (images.isNotEmpty()) {
+                // Images go up first; the answer then names them by id. A failed upload gives back the draft and images.
+                val ids = try {
+                    Attachments(host) {}.upload(images)
+                } catch (e: Exception) {
+                    host.runOnUiThread {
+                        if (pending[key] === mark) pending.remove(key)
+                        restore?.invoke()
+                        last?.let { render(it) }
+                        host.snack(frame, when (e) {
+                            is Api.Unpaired -> "Not paired. Open the menu and pair again."
+                            is Api.Failed -> e.message ?: "The image did not upload."
+                            else -> "Not sent: cannot reach the laptop. Is Tailscale on?"
+                        })
+                    }
+                    return@Thread
+                }
+                body.put("images", JSONArray(ids))
+            }
             // A reply that never came may still have been accepted: ask again with the same client id, which the
             // laptop answers with the first job (never a second send). Only a definite answer ends the loop.
             val waits = longArrayOf(2_000, 5_000, 10_000, 20_000)
@@ -625,14 +928,25 @@ class InboxTab(private val host: MainActivity) : Tab {
             host.runOnUiThread {
                 mark.checking = false
                 when {
-                    code == 202 -> {
+                    code in 200..299 -> {
                         accepted?.invoke()
                         mark.accepted = true
-                        mine[json.optString("id")] = System.currentTimeMillis()
+                        json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
                         last?.let { render(it) }
                     }
                     // The laptop's own answer row already showed up: that is the outcome, no extra line.
                     mark.clientId in jobClients -> accepted?.invoke()
+                    // Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so.
+                    code == 409 -> {
+                        if (pending[key] === mark) pending.remove(key)
+                        restore?.invoke()
+                        last?.let { render(it) }
+                        pageNotes[key] = ANSWERED
+                        detailFor = null
+                        open(item)
+                        pageNotes[key] = ANSWERED   // open() on the phone clears the old page's note first
+                        pageBanner?.takeIf { pageBannerKey == key }?.apply { text = ANSWERED; visibility = View.VISIBLE }
+                    }
                     code == 0 || (lost && code >= 500) -> {
                         if (pending[key] === mark) pending.remove(key)
                         last?.let { render(it) }
@@ -640,6 +954,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                     }
                     else -> {
                         if (pending[key] === mark) pending.remove(key)
+                        restore?.invoke()
                         last?.let { render(it) }
                         host.snack(frame, json.optString("text").ifBlank { why.ifBlank { "Not sent (HTTP $code)." } })
                     }
@@ -647,5 +962,57 @@ class InboxTab(private val host: MainActivity) : Tab {
                 poller.now()
             }
         }.start()
+    }
+
+    /** The open question left the list: the page stays, with a line saying so. */
+    private fun settled(key: String) {
+        if (pageNotes[key] == null) pageNotes[key] = SETTLED
+        pageBanner?.takeIf { pageBannerKey == key }?.apply { text = pageNotes[key]; visibility = View.VISIBLE }
+    }
+
+    /** Needs you in groups (1.4): worker questions and steps, then CoS asked in chat, Due today, and Went with
+     *  default, each under a sub-header with its count. Went with default is one row until tapped. */
+    private fun groups(shown: List<JSONObject>) {
+        val known = listOf("", "cos", "todo", "defaulted")
+        val order = known + shown.map { it.optString("group") }.filter { it !in known }.distinct()
+        val fallback = mapOf("" to "From your workers", "cos" to "CoS asked in chat", "todo" to "Due today", "defaulted" to "Went with default: change?")
+        for (g in order) {
+            val items = shown.filter { it.optString("group") == g }
+            if (items.isEmpty()) continue
+            val title = items.first().optString("group_title").ifBlank { fallback[g] ?: g }
+            if (g == "defaulted") {
+                list.addView(groupHeader("$title (${items.size})", collapsible = true, open = defaultedOpen))
+                if (!defaultedOpen) continue
+            } else {
+                list.addView(groupHeader("$title · ${items.size}", collapsible = false, open = true))
+            }
+            items.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+        }
+    }
+
+    private fun groupHeader(text: String, collapsible: Boolean, open: Boolean): View = Ui.hbox(host).apply {
+        setPadding(Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 4))
+        addView(Ui.text(host, text, 13f * scale, if (collapsible) pal.muted else pal.accent, bold = true).apply {
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (collapsible) {
+            minimumHeight = Ui.dp(host, 48)
+            addView(android.widget.ImageView(host).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                imageTintList = Ui.tint(pal.muted)
+                rotation = if (open) 90f else 0f
+            }, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$text. " + if (open) "Collapse" else "Expand"
+            setOnClickListener { defaultedOpen = !defaultedOpen; last?.let { render(it) } }
+        }
+    }
+
+    companion object {
+        const val SETTLED = "This settled while you were typing: the worker went on with its default. Your answer will still reach it."
+        const val ANSWERED = "This was answered elsewhere. Nothing was sent."
+        /** How long a send waits with Undo before it goes. */
+        const val UNDO_MS = 4_000L
     }
 }

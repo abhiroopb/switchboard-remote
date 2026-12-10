@@ -59,10 +59,10 @@ class MainActivity : LockedActivity() {
     // camera permission: the camera app takes the photo and writes it to a FileProvider file the app reads once).
     private var attachTo: Attachments? = null
     private var cameraFile: java.io.File? = null
-    private val picker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+    private val picker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(Attachments.MAX)) { uris ->
         val to = attachTo
         attachTo = null
-        if (uri != null && to != null) to.add(uri)
+        if (uris.isNotEmpty() && to != null) to.addAll(uris)
     }
     private val camera = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
         val to = attachTo
@@ -154,6 +154,7 @@ class MainActivity : LockedActivity() {
     @Deprecated("Back goes back inside the open tab first")
     override fun onBackPressed() {
         val handled = when (tabs.getOrNull(current)) {
+            inbox -> inbox.back()
             workers -> workers.back()
             wmux -> wmux.back()
             else -> false
@@ -179,7 +180,12 @@ class MainActivity : LockedActivity() {
         if (i.getBooleanExtra(EXTRA_OPEN_INBOX, false) && prefs.paired) {
             showHome()
             select(TAB_INBOX)
-            inbox.reload()
+            // From the ongoing notification (1.4): open one question, or Later 3h / Choose on it. This runs only here,
+            // after the lock, and acts on the live list with the in-app Undo.
+            val key = i.getStringExtra(EXTRA_INBOX_KEY).orEmpty()
+            if (key.isNotBlank()) inbox.fromNotification(InboxTab.FromNotification(
+                i.getStringExtra(EXTRA_INBOX_ACTION) ?: "open", key, i.getStringExtra(EXTRA_INBOX_LETTER).orEmpty()))
+            else inbox.reload()
             return true
         }
         return false
@@ -525,6 +531,14 @@ class MainActivity : LockedActivity() {
         bar.show()
     }
 
+    /** A snackbar with one action (1.4: Undo after a send, a swipe or an action), shown for `ms`. */
+    fun snackAction(on: View, text: String, action: String, ms: Int, onAction: () -> Unit) {
+        val bar = com.google.android.material.snackbar.Snackbar.make(on, text, ms)
+        bar.setAction(action) { onAction() }
+        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
+        bar.show()
+    }
+
     private fun pairedNow() {
         val first = !prefs.paired
         prefs.paired = true
@@ -579,6 +593,9 @@ class MainActivity : LockedActivity() {
 
     companion object {
         const val EXTRA_OPEN_INBOX = "open_inbox"
+        const val EXTRA_INBOX_KEY = "inbox_key"
+        const val EXTRA_INBOX_ACTION = "inbox_action"
+        const val EXTRA_INBOX_LETTER = "inbox_letter"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
         const val TAB_WMUX = 3

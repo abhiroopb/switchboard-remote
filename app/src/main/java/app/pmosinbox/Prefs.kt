@@ -54,6 +54,16 @@ class Prefs(context: Context) {
         get() = sp.getInt("wmux_text_percent", 100)
         set(v) = sp.edit().putInt("wmux_text_percent", v.coerceIn(50, 250)).apply()
 
+    /** A composer's unsent text (1.4): kept across refreshes, tab reloads and app restarts, per composer. */
+    fun draft(key: String): String = sp.getString("draft_$key", "") ?: ""
+    fun setDraft(key: String, value: String) {
+        if (value.isEmpty()) sp.edit().remove("draft_$key").apply() else sp.edit().putString("draft_$key", value.take(8000)).apply()
+    }
+
+    /** Composer keys with a saved draft under `prefix` ("inbox:"), for the sweep of answered items. */
+    fun draftKeys(prefix: String): List<String> =
+        sp.all.keys.filter { it.startsWith("draft_$prefix") }.map { it.removePrefix("draft_") }
+
     val base: String? get() = host?.let { "https://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }

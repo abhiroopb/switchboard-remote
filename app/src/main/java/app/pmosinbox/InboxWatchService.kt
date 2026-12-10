@@ -141,7 +141,7 @@ class InboxWatchService : Service() {
                 is Result.Ok -> {
                     backoff = 5_000L
                     prefs.lastOkAt = System.currentTimeMillis()
-                    updateOngoing(result.asks)
+                    updateOngoing(result.asks, result.waiting)
                 }
                 Result.Unpaired -> {
                     prefs.paired = false
@@ -162,7 +162,7 @@ class InboxWatchService : Service() {
     }
 
     private sealed class Result {
-        class Ok(val asks: Int) : Result()
+        class Ok(val asks: Int, val waiting: Ongoing.Waiting?) : Result()
         object Unpaired : Result()
         class Error(val why: String) : Result()
     }
@@ -219,7 +219,7 @@ class InboxWatchService : Service() {
             prefs.lastEventId = json.optLong("latest", after)
             val asks = json.optInt("asks", -1)
             prefs.asks = asks
-            return Result.Ok(asks)
+            return Result.Ok(asks, waiting(json.optJSONObject("waiting")))
         } finally {
             conn.disconnect()
         }
@@ -329,7 +329,66 @@ class InboxWatchService : Service() {
         post(ONGOING_ID, ongoing(text))
     }
 
-    private fun updateOngoing(asks: Int) {
+    /** The laptop's `waiting` summary (protocol 8); null on protocol 7 or when it is empty, which keeps the 1.3 text. */
+    private fun waiting(o: JSONObject?): Ongoing.Waiting? {
+        if (o == null || !o.has("count")) return null
+        val lines = o.optJSONArray("lines")
+        val rec = o.optJSONObject("recommended")
+        return Ongoing.Waiting(o.optInt("count"), o.optString("title").take(120), o.optString("text").take(600),
+            if (lines == null) emptyList() else (0 until lines.length()).map { lines.optString(it).take(120) },
+            o.optString("key"), o.optString("version"), rec?.optString("letter").orEmpty(), rec?.optString("label").orEmpty())
+    }
+
+    /** Opens the Inbox (behind the lock) and, for one question, hands MainActivity what to do on it once unlocked. */
+    private fun inboxAction(code: Int, action: String, key: String, letter: String = ""): PendingIntent = PendingIntent.getActivity(
+        this, code,
+        Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
+            .putExtra(MainActivity.EXTRA_INBOX_KEY, key)
+            .putExtra(MainActivity.EXTRA_INBOX_ACTION, action)
+            .putExtra(MainActivity.EXTRA_INBOX_LETTER, letter),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun action(icon: Int, label: String, pi: PendingIntent) =
+        Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, pi).build()
+
+    /** The descriptive ongoing notification (1.4): one question in full with Open, Later 3h and the recommended
+     *  pick; several as one line each; all clear, quietly. Every action opens the app first, behind its lock. */
+    private fun waitingNotification(w: Ongoing.Waiting): Notification {
+        val v = Ongoing.shown(w)
+        val b = Notification.Builder(this, CH_WATCH)
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
+            .setContentTitle(v.title)
+            .setContentIntent(if (v.actions) inboxAction(20, "open", v.openKey) else openApp())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(this, CH_WATCH).setSmallIcon(R.drawable.ic_stat_switchboard)
+                .setContentTitle(v.publicTitle).build())
+        v.text?.let { b.setContentText(it).setStyle(Notification.BigTextStyle().bigText(it)) }
+        if (v.lines.isNotEmpty()) {
+            val style = Notification.InboxStyle()
+            v.lines.forEach { style.addLine(it) }
+            v.summary?.let { style.setSummaryText(it) }
+            b.setContentText(v.lines.first()).setStyle(style)
+        }
+        if (v.actions) b.addAction(action(R.drawable.ic_inbox, "Open", inboxAction(20, "open", v.openKey)))
+        if (v.later) b.addAction(action(R.drawable.ic_schedule, "Later 3h", inboxAction(21, "later", w.key)))
+        v.choose?.let { b.addAction(action(R.drawable.ic_check, it, inboxAction(22, "choose", w.key, w.letter))) }
+        return b.build()
+    }
+
+    private fun updateOngoing(asks: Int, waiting: Ongoing.Waiting?) {
+        if (waiting != null) {
+            val sig = Ongoing.signature(waiting)
+            if (sig == lastOngoing) return
+            lastOngoing = sig
+            post(ONGOING_ID, waitingNotification(waiting))
+            return
+        }
         setOngoing(when {
             asks < 0 -> "Connected over Tailscale"
             asks == 0 -> "Connected over Tailscale · nothing waiting"

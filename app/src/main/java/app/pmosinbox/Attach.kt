@@ -60,7 +60,7 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
             return
         }
         val p = host.track(PopupMenu(host, anchor))
-        p.menu.add(0, 1, 0, "Choose a photo")
+        p.menu.add(0, 1, 0, "Choose photos (up to ${MAX - items.size})")
         p.menu.add(0, 2, 1, "Take a photo")
         // The preview build only (Api.preview is null in a release APK): an invented picture, so screenshots never
         // open the phone's real photo library.
@@ -79,6 +79,21 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
             true
         }
         p.show()
+    }
+
+    /** Several picked images (1.4: the photo picker takes up to 10 at a time), in the order picked. Past MAX, the
+     *  rest are left out and the owner is told. */
+    fun addAll(uris: List<Uri>) {
+        val room = MAX - items.size
+        if (uris.size > room) host.snack(host.window.decorView, "At most $MAX images go with one message. Added ${room.coerceAtLeast(0)}.")
+        Thread {
+            val got = uris.take(room.coerceAtLeast(0)).mapNotNull { try { encode(host, it) } catch (e: Throwable) { null } }
+            host.runOnUiThread {
+                if (got.size < uris.take(room.coerceAtLeast(0)).size) host.snack(host.window.decorView, "Some images could not be read.")
+                for (item in got) if (items.size < MAX) items.add(item)
+                onChange()
+            }
+        }.start()
     }
 
     /** A picked or captured image: re-encoded off the main thread, then shown in the strip. */
@@ -152,7 +167,8 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
     }
 
     companion object {
-        const val MAX = 4
+        /** Images with one message (1.4, the owner, Dec 10 2026: "Allow attaching multiple photos at a time"). */
+        const val MAX = 10
         private const val LONG_SIDE = 2560
         private const val THUMB_SIDE = 240
 

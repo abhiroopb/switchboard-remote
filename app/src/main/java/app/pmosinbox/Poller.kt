@@ -13,6 +13,9 @@ class Poller(
     private val path: String,
     private val onData: (JSONObject) -> Unit,
     private val onProblem: (String) -> Unit,
+    /** When set, a 404 means the feed is gone for good (a worker tab that closed): polling stops and this runs once,
+     *  instead of an error line that retries forever (1.4). */
+    private val onGone: (() -> Unit)? = null,
 ) {
     @Volatile private var active = false
     @Volatile private var gen = 0
@@ -61,6 +64,11 @@ class Poller(
             } catch (e: InterruptedException) {
                 return
             } catch (e: Api.Failed) {
+                if (e.code == 404 && onGone != null) {
+                    active = false
+                    host.runOnUiThread { if (g == gen) onGone.invoke() }
+                    return
+                }
                 val why = e.plain()
                 host.runOnUiThread { if (g == gen) onProblem(why) }
                 pause(backoff)

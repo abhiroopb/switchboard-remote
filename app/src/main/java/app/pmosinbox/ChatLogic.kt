@@ -1,0 +1,74 @@
+package app.pmosinbox
+
+/**
+ * Pure list logic for the chat views (Switchboard 1.4, rt-9b8284b7ed62), unit-tested on the JVM.
+ *
+ * The owner, Dec 10 2026: "The CoS input box loses focus sometimes", and "I need the CoS and workers tab to replicate
+ * the outputs from Wmux ... Right now it's very slow and far behind". Every refresh used to remove and rebuild all 80
+ * bubbles and jump to the end with fullScroll, which moves focus to the last selectable bubble and closes the
+ * keyboard. Now a refresh appends only the new turns and replaces only the turns whose text changed (the last one,
+ * while CoS is still writing it).
+ */
+object ChatLogic {
+
+    data class Entry(val id: String, val hash: Int)
+
+    sealed class Plan {
+        /** Nothing changed. */
+        object Same : Plan()
+
+        /** Remove the shown views from index `dropFrom` on, then add fresh[addFrom until fresh.size]. */
+        data class Append(val dropFrom: Int, val addFrom: Int) : Plan()
+
+        /** The lists do not line up: clear and show `fresh`. */
+        object Rebuild : Plan()
+    }
+
+    /** How to turn the shown turns into the fresh window the laptop sent (its last N turns). */
+    fun plan(shown: List<Entry>, fresh: List<Entry>): Plan {
+        if (fresh.isEmpty()) return if (shown.isEmpty()) Plan.Same else Plan.Rebuild
+        if (shown.isEmpty()) return Plan.Append(0, 0)
+        val k = shown.indexOfFirst { it.id == fresh[0].id }
+        if (k < 0) return Plan.Rebuild
+        val overlap = shown.size - k
+        if (overlap > fresh.size) return Plan.Rebuild   // turns vanished from the end: start again
+        for (i in 0 until overlap) if (shown[k + i].id != fresh[i].id) return Plan.Rebuild
+        val changed = (0 until overlap).firstOrNull { shown[k + it].hash != fresh[it].hash }
+        return when {
+            changed != null -> Plan.Append(k + changed, changed)
+            overlap == fresh.size -> Plan.Same
+            else -> Plan.Append(shown.size, overlap)
+        }
+    }
+
+    /** Indices of `older` to put before the shown turns: the ones not already shown, in order. */
+    fun olderToAdd(shownIds: List<String>, older: List<String>): List<Int> {
+        val seen = shownIds.toHashSet()
+        return older.indices.filter { older[it] !in seen }
+    }
+
+    /** "thinking" or "responding" while the laptop says a turn is open (`typing` "1"); null otherwise. */
+    fun typingWord(typing: String, activity: String): String? {
+        if (typing != "1" && typing != "true") return null
+        return when (activity) { "responding" -> "responding"; else -> "thinking" }
+    }
+
+    /** An Inbox echo turn reads "From Inbox · <name>: <title>"; the caption already says From Inbox. */
+    fun inboxEchoText(text: String): String {
+        val t = text.trimStart()
+        for (lead in listOf("From Inbox · ", "From Inbox: ", "From Inbox ")) if (t.startsWith(lead)) return t.removePrefix(lead)
+        return t
+    }
+
+    /** The CoS header: "CoS · Working"; plain "CoS" when the state is unknown, never the word "unknown". */
+    fun statusLine(name: String, state: String, label: String): String {
+        val word = when (state) {
+            "working" -> "Working"
+            "idle" -> "Idle"
+            "blocked" -> "Waiting on a prompt"
+            else -> label.takeIf { it.isNotBlank() && it != "unknown" && state != "none" }?.replaceFirstChar { it.uppercase() }
+        }
+        return if (word.isNullOrBlank()) name else "$name · $word"
+    }
+}
+

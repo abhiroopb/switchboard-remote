@@ -92,13 +92,15 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }
     }
 
-    override fun shown() = poller.start()
-    override fun hidden() = poller.stop()
+    override fun shown() { poller.start(); chat?.start() }
+    override fun hidden() { poller.stop(); chat?.stop() }
     override fun textSizeChanged() { last?.let { render(it) } }
 
     /** Back closes an open worker first (phone). */
     fun back(): Boolean {
         val d = phoneDetail ?: return false
+        chat?.stop()
+        chat = null
         frame.removeView(d)
         phoneDetail = null
         detailRef = null
@@ -181,52 +183,95 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     // --- detail --------------------------------------------------------------------------------------------------
 
+    /** The open worker's chat (1.4): its session transcript, live, with a composer that steers it. */
+    private var chat: ChatView? = null
+
+    private class Steer(val text: String, val at: String, val images: List<Attachments.Item>, var state: String)
+    private val steers = mutableListOf<Steer>()
+
+    /** A worker opens as the same chat view as CoS (the owner, Dec 10 2026: "Then on the workers tab, when you click
+     *  into a worker, it should show the same thing"): its turns from the session transcript, live, older turns on
+     *  scroll up, and a composer that steers its task when the laptop allows it. */
     private fun openDetail(ref: String, title: String) {
         detailRef = ref
-        val body = Ui.vbox(host, 20, 12)
-        body.addView(Ui.text(host, "Loading…", 15f, pal.muted))
-        val scroll = ScrollView(host).apply { addView(body) }
+        chat?.stop()
+        steers.clear()
+        val enc = java.net.URLEncoder.encode(ref, "UTF-8")
+        val top = Ui.hbox(host).apply { setPadding(Ui.dp(host, if (tablet) 16 else 4), Ui.dp(host, 4), Ui.dp(host, 12), 0) }
+        if (!tablet) top.addView(Ui.iconButton(host, R.drawable.ic_back, "Back to workers") { back() })
+        val titleView = Ui.text(host, title, 18f, pal.ink, bold = true, maxLines = 1)
+        top.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(Ui.button(host, "Latest report", "text", compact = true) { latestReport(ref, title) })
+        val c = ChatView(host, title.ifBlank { "Worker" }, "/api/session?ref=$enc&n=50&activity=1",
+            { "/api/session/older?ref=$enc&before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50" }, null,
+            "Message this worker", "worker:$ref", top, "This worker's tab has closed.") { cv, text, images -> steer(cv, ref, text, images) }
+        c.onFeed = { json ->
+            json.optString("title").takeIf { it.isNotBlank() }?.let { titleView.text = it; c.name = it }
+            c.composer.setVisible(json.optBoolean("can_send", false))
+        }
+        c.tailViews = { steers.map { c.bubble("user", it.text, it.at, it.state, local = it.images, sending = it.state == "Sending…") } }
+        c.composer.setVisible(false)
+        chat = c
         if (tablet) {
             highlight()
             detailPane.removeAllViews()
-            val page = Ui.vbox(host)
-            page.addView(Ui.text(host, title, 20f, pal.ink, bold = true, maxLines = 2).apply { setPadding(Ui.dp(host, 20), Ui.dp(host, 16), Ui.dp(host, 20), 0) })
-            page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            detailPane.addView(page)
+            detailPane.addView(c.view)
         } else {
             phoneDetail?.let { frame.removeView(it) }
-            val page = Ui.vbox(host).apply { setBackgroundColor(pal.bg); isClickable = true }
-            val top = Ui.hbox(host).apply { setPadding(Ui.dp(host, 4), 0, Ui.dp(host, 12), 0) }
-            top.addView(Ui.iconButton(host, R.drawable.ic_back, "Back to workers") { back() })
-            top.addView(Ui.text(host, title, 18f, pal.ink, bold = true, maxLines = 1), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            page.addView(top)
-            page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            frame.addView(Ui.column(page, 820).apply { setBackgroundColor(pal.bg) })
+            frame.addView(FrameLayout(host).apply { setBackgroundColor(pal.bg); isClickable = true; addView(c.view) })
             phoneDetail = frame.getChildAt(frame.childCount - 1)
         }
+        c.start()
+    }
+
+    private fun steer(c: ChatView, ref: String, text: String, images: List<Attachments.Item>) {
+        val m = Steer(text, c.time(java.time.Instant.now().toString()), images, "Sending…")
+        steers.add(m)
+        c.refreshTail()
+        c.toEnd()
+        val clientId = java.util.UUID.randomUUID().toString()
+        Thread {
+            val (ok, why) = try {
+                val ids = c.composer.attach.upload(images)
+                val body = JSONObject().put("ref", ref).put("text", text).put("client_id", clientId)
+                if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
+                val (code, json) = host.api.postJson("/api/session/send", body, 20)
+                if (code in 200..299) true to "" else false to json.optString("text").ifBlank { "Not sent (HTTP $code)." }
+            } catch (e: Api.Unpaired) {
+                false to "Not paired. Open the menu and pair again."
+            } catch (e: Api.Failed) {
+                false to (e.message ?: "The image did not upload.")
+            } catch (e: Exception) {
+                false to "Not sent: cannot reach the laptop. Is Tailscale on?"
+            }
+            host.runOnUiThread {
+                if (ok) {
+                    m.state = "Delivered"
+                } else {
+                    steers.remove(m)
+                    c.composer.restore(text, images)
+                    host.snack(view, why)
+                }
+                c.refreshTail()
+                c.now()
+            }
+        }.start()
+    }
+
+    /** The worker's latest report card (the 1.3 detail), on request. */
+    private fun latestReport(ref: String, title: String) {
         Thread {
             val result = try { host.api.getJson("/api/worker?ref=" + java.net.URLEncoder.encode(ref, "UTF-8")) } catch (e: Exception) { null }
             host.runOnUiThread {
-                if (detailRef != ref) return@runOnUiThread
-                body.removeAllViews()
-                if (result == null) {
-                    body.addView(Ui.text(host, "This tab could not be read. It may have closed.", 15f, pal.muted))
-                    return@runOnUiThread
-                }
-                val status = result.optString("status")
-                if (status.isNotBlank()) body.addView(Ui.text(host, status, 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
-                val report = result.optString("report")
-                if (report.isNotBlank()) {
-                    body.addView(section("Latest report"))
-                    body.addView(block(report, pal.report))
-                }
-                val msgs = result.optJSONArray("messages")
-                if (msgs != null && msgs.length() > 0) {
-                    body.addView(section("Recent messages"))
-                    for (i in msgs.length() - 1 downTo 0) body.addView(block(msgs.getJSONObject(i).optString("text"), pal.card))
-                } else if (report.isBlank()) {
-                    body.addView(Ui.text(host, "Nothing visible yet.", 15f, pal.muted))
-                }
+                val report = result?.optString("report").orEmpty()
+                if (report.isBlank()) { host.snack(view, if (result == null) "The report could not be read." else "No report yet."); return@runOnUiThread }
+                val body = Ui.vbox(host, 20, 16)
+                body.addView(Ui.text(host, title, 18f, pal.ink, bold = true, maxLines = 2))
+                body.addView(section("Latest report"))
+                body.addView(block(report, pal.report))
+                val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(host)
+                sheet.setContentView(ScrollView(host).apply { addView(body) })
+                host.track(sheet).show()
             }
         }.start()
     }
