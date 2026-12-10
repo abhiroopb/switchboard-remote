@@ -32,6 +32,7 @@ class Api(private val prefs: Prefs) {
         conn.instanceFollowRedirects = false
         conn.useCaches = false
         conn.setRequestProperty("Cookie", "${CookieMove.NAME}=$cookie")
+        DeviceZone.addTo(conn)
         return conn to base
     }
 

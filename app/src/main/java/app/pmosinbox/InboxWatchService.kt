@@ -202,6 +202,7 @@ class InboxWatchService : Service() {
             conn.useCaches = false
             conn.setRequestProperty("Cookie", "${CookieMove.NAME}=$cookie")
             conn.setRequestProperty("Accept", "application/json")
+            DeviceZone.addTo(conn)   // the laptop follows where the owner is (1.3)
             val code = conn.responseCode
             if (code == 401) return Result.Unpaired
             if (code != HttpURLConnection.HTTP_OK) return Result.Error("HTTP $code")

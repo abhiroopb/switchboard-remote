@@ -440,7 +440,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             box.addView(Ui.button(host, "Mark this step done", "outlined", R.drawable.ic_check, compact = true) { confirmDismiss(item) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        if (item.optString("kind") != "followup" || opts.length() > 0) {
+        // A reminder (1.3) takes Done or Snooze only; the laptop refuses a typed answer to one.
+        if (item.optString("kind") != "reminder" && (item.optString("kind") != "followup" || opts.length() > 0)) {
             box.addView(section("Or answer in your own words"))
             val field = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedStyle).apply {
                 hint = "Your answer"
@@ -488,6 +489,12 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun confirmOption(item: JSONObject, o: JSONObject) {
         val who = item.optString("workstream_name")
+        if (item.optString("kind") == "reminder") {   // Done or Snooze on a reminder: the to-do list, no worker
+            confirm("${o.optString("label")}?", o.optString("sentence"), o.optString("label")) {
+                send(item, JSONObject().put("letter", o.optString("letter")), "${o.optString("label")}…", "/api/inbox/answer")
+            }
+            return
+        }
         val msg = "Sends to $who:\n\n${o.optString("reply")}" +
             (o.optString("effect").takeIf { it.isNotBlank() }?.let { "\n\nThen: $it" } ?: "")
         confirm("Choose ${o.optString("letter")} · ${o.optString("label")}?", msg, "Send") {
