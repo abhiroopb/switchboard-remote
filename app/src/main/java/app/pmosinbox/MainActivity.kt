@@ -323,7 +323,7 @@ class MainActivity : LockedActivity() {
             addOnChangeListener { _, v, _ -> sizeLabel.text = "Text size: ${v.toInt()}%" }
         }
         box.addView(slider)
-        box.addView(Ui.text(this, if (deviceSecure()) "With the lock on, notifications say only that something needs you."
+        box.addView(Ui.text(this, if (deviceSecure()) "Opening the app asks for the unlock. Notifications name the workstream and the ask. Android's lock-screen setting can hide their text."
             else "Lock unavailable: this device has no screen lock. Set one in Android settings first.", 13f, pal.muted).apply {
             setPadding(0, dp(12), 0, 0)
         })

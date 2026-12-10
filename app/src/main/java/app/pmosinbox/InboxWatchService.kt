@@ -35,6 +35,8 @@ class InboxWatchService : Service() {
         const val CH_WATCH = "watch"
         const val CH_ASKS = "asks"
         const val CH_DONE = "done"
+        const val GROUP_ASKS = "app.pmosinbox.asks"
+        const val GROUP_DONE = "app.pmosinbox.done"
         private const val ONGOING_ID = 1
         private const val WAIT_S = 50
 
@@ -233,30 +235,60 @@ class InboxWatchService : Service() {
 
     private fun show(id: Long, kind: String, title: String, body: String, priority: String) {
         val channel = if (priority == "high") CH_ASKS else CH_DONE
-        // With the app lock on (the owner, Dec 9 2026) a notification says only that something is there: no ask text on
-        // the lock screen or in the shade. Opening it shows the lock first, then the inbox.
-        val locked = prefs.lockEnabled
-        val safeTitle = if (locked) (if (priority == "high") "Something needs you" else "A task finished")
-                        else title.take(80).ifBlank { "Switchboard" }
-        val safeBody = if (locked) "Open Switchboard to read it." else body.take(400)
+        // Descriptive (the owner, Dec 9 2026 ~8:35 PM: "make the notifications more descriptive"), also with the app
+        // lock on. The laptop decides what is safe to say: a private workstream or text naming money, accounts,
+        // identifiers or secrets arrives as "<emoji> <workstream> needs you" with no body. On the lock screen,
+        // Android's own "hide sensitive content" setting shows the public version, which has the title only.
+        val safeTitle = title.take(120).ifBlank { if (priority == "high") "Something needs you" else "A task finished" }
+        val safeBody = body.take(400)
+        val group = if (priority == "high") GROUP_ASKS else GROUP_DONE
         val public = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
-            .setContentTitle(if (priority == "high") "Switchboard: something needs you" else "Switchboard: an update")
+            .setContentTitle(safeTitle)
             .build()
-        val n = Notification.Builder(this, channel)
+        val b = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
-            .setContentText(safeBody.lineSequence().firstOrNull() ?: "")
-            .setStyle(Notification.BigTextStyle().bigText(safeBody))
             .setContentIntent(openApp(inbox = priority == "high"))
             .setAutoCancel(true)
             .setCategory(if (priority == "high") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
+            .setGroup(group)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
+        if (safeBody.isNotBlank()) {
+            b.setContentText(safeBody.lineSequence().first()).setStyle(Notification.BigTextStyle().bigText(safeBody))
+        }
+        post(100 + (id % 2_000_000_000L).toInt(), b.build())
+        summarize(channel, group, safeTitle)
+    }
+
+    private val recent = mutableMapOf(GROUP_ASKS to ArrayDeque<String>(), GROUP_DONE to ArrayDeque<String>())
+
+    /** Several notifications fold under one summary per group: the latest titles, newest first. */
+    private fun summarize(channel: String, group: String, title: String) {
+        val lines = recent.getValue(group)
+        lines.addFirst(title)
+        while (lines.size > 6) lines.removeLast()
+        val head = if (group == GROUP_ASKS) "${lines.size} need you" else "${lines.size} finished"
+        val style = Notification.InboxStyle().setSummaryText(head)
+        lines.forEach { style.addLine(it) }
+        val n = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
+            .setContentTitle("Switchboard")
+            .setContentText(head)
+            .setStyle(style)
+            .setGroup(group)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setContentIntent(openApp(inbox = group == GROUP_ASKS))
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_stat_switchboard)
+                .setContentTitle("Switchboard: $head").build())
             .build()
-        post(100 + (id % 2_000_000_000L).toInt(), n)   // ids are milliseconds: distinct for weeks
+        post(if (group == GROUP_ASKS) 10 else 11, n)
     }
 
     private fun notifyPlain(channel: String, id: Int, title: String, body: String) {
