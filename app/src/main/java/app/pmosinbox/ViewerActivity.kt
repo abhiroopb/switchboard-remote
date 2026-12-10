@@ -92,6 +92,7 @@ class ViewerActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backInPage)
         api = Api(prefs)
         val pal = Palette(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
@@ -131,10 +132,15 @@ class ViewerActivity : LockedActivity() {
         super.onDestroy()
     }
 
-    @Deprecated("Back goes back inside the viewer first")
-    override fun onBackPressed() {
-        val w = web
-        if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
+    /** Back goes back inside the viewer first (through the dispatcher: target SDK 36 skips onBackPressed). */
+    private val backInPage = object : androidx.activity.OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val w = web
+            if (w != null && w.canGoBack()) { w.goBack(); return }
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+        }
     }
 
     private fun showPage(url: String) {

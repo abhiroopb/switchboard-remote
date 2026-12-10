@@ -113,6 +113,7 @@ class MainActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backInTab)
         api = Api(prefs)
         CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
@@ -151,15 +152,22 @@ class MainActivity : LockedActivity() {
         super.onDestroy()
     }
 
-    @Deprecated("Back goes back inside the open tab first")
-    override fun onBackPressed() {
-        val handled = when (tabs.getOrNull(current)) {
-            inbox -> inbox.back()
-            workers -> workers.back()
-            wmux -> wmux.back()
-            else -> false
+    /** Back goes back inside the open tab first (a question page, a worker chat, a wmux page). Target SDK 36 routes
+     *  Back through the dispatcher, so the old onBackPressed override never ran and Back left the app. */
+    private val backInTab = object : androidx.activity.OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val handled = when (tabs.getOrNull(current)) {
+                inbox -> inbox.back()
+                workers -> workers.back()
+                wmux -> wmux.back()
+                else -> false
+            }
+            if (!handled) {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
         }
-        if (!handled) @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     /** A pairing link, a wmux pairing the laptop handed over, or a tap on a notification. True when it showed something. */
