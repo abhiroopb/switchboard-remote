@@ -97,6 +97,14 @@ object DictationLogic {
         granted == false && !rationaleAfter && (rationaleBefore || deniedForGood) -> Asked.SETTINGS
         else -> Asked.DENIED
     }
+
+    /** The saved "denied for good" after an answer: set by a final refusal, cleared by a grant or by a rationale
+     *  (Android will ask again: "Ask every time" in Settings, or its own permission reset), kept otherwise. */
+    fun deniedForGoodAfter(asked: Asked, rationaleAfter: Boolean, before: Boolean): Boolean = when {
+        asked == Asked.SETTINGS -> true
+        asked == Asked.GRANTED || rationaleAfter -> false
+        else -> before
+    }
 }
 
 /**

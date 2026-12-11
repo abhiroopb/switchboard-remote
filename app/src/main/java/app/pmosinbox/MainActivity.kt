@@ -157,6 +157,7 @@ class MainActivity : LockedActivity() {
     fun askMic(then: () -> Unit) {
         micThen = then
         micRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        if (micRationaleBefore && prefs.micDeniedForGood) prefs.micDeniedForGood = false   // Android will ask again
         keepDialogsWhileAway()   // the new-worker sheet stays open behind Android's prompt
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
     }
@@ -183,9 +184,13 @@ class MainActivity : LockedActivity() {
         micThen = null
         val granted = grantResults.firstOrNull()?.let { it == PackageManager.PERMISSION_GRANTED }
         val after = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
-        when (DictationLogic.afterAsk(granted, micRationaleBefore, after, prefs.micDeniedForGood)) {
-            DictationLogic.Asked.GRANTED -> { prefs.micDeniedForGood = false; then?.invoke() }
-            DictationLogic.Asked.SETTINGS -> { prefs.micDeniedForGood = true; micSettings() }
+        val forGood = prefs.micDeniedForGood
+        val asked = DictationLogic.afterAsk(granted, micRationaleBefore, after, forGood)
+        val next = DictationLogic.deniedForGoodAfter(asked, after, forGood)
+        if (next != forGood) prefs.micDeniedForGood = next
+        when (asked) {
+            DictationLogic.Asked.GRANTED -> then?.invoke()
+            DictationLogic.Asked.SETTINGS -> micSettings()
             DictationLogic.Asked.DENIED -> snack(window.decorView, DictationLogic.PERMISSION)
         }
     }
@@ -253,6 +258,8 @@ class MainActivity : LockedActivity() {
         super.onResume()
         window.decorView.removeCallbacks(statusTick)
         window.decorView.postDelayed(statusTick, 30_000)
+        // Back from Settings with the microphone allowed: a later refusal starts over, never a stale "for good".
+        if (prefs.micDeniedForGood && micAllowed()) prefs.micDeniedForGood = false
     }
 
     override fun onPause() {

@@ -79,4 +79,15 @@ class DictationLogicTest {
         // Later taps: Android answers no at once, known final.
         assertEquals(DictationLogic.Asked.SETTINGS, a(false, false, false, true))
     }
+
+    @Test fun deniedForGoodNeverGoesStale() {
+        val d = DictationLogic::deniedForGoodAfter
+        assertTrue(d(DictationLogic.Asked.SETTINGS, false, false))
+        assertFalse(d(DictationLogic.Asked.GRANTED, false, true))
+        // "Ask every time" in Settings or Android's own reset: a rationale again, so the next dismiss is not final.
+        assertFalse(d(DictationLogic.Asked.DENIED, true, true))
+        assertEquals(DictationLogic.Asked.DENIED, DictationLogic.afterAsk(false, false, false, d(DictationLogic.Asked.DENIED, true, true)))
+        assertTrue(d(DictationLogic.Asked.DENIED, false, true))
+        assertFalse(d(DictationLogic.Asked.DENIED, false, false))
+    }
 }
