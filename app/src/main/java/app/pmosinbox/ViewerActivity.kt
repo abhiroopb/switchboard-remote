@@ -42,10 +42,18 @@ object Opener {
         }
     }
 
+    private val inFlight = HashSet<String>()
+
     private fun resolve(activity: Activity, api: Api, ref: String) {
+        // A second tap on the same row while the laptop is still answering does nothing (rt-001308af7ada).
+        if (!OpenerLogic.claim(inFlight, ref)) return
+        Toast.makeText(activity, OpenerLogic.OPENING, Toast.LENGTH_SHORT).show()
         Thread {
-            val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Exception) { null }
+            var failure: Throwable? = null
+            val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Exception) { failure = e; null }
             activity.runOnUiThread {
+                inFlight.remove(ref)
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 when (val kind = got?.optString("kind") ?: "") {
                     "note", "compare", "image", "pdf" -> activity.startActivity(Intent(activity, ViewerActivity::class.java)
                         .putExtra(ViewerActivity.EXTRA_PATH, got!!.optString("url"))
@@ -53,12 +61,37 @@ object Opener {
                         .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name")))
                     "browser" -> if (ref.startsWith("https://")) try {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ref)).addCategory(Intent.CATEGORY_BROWSABLE))
-                    } catch (e: Exception) { }
-                    "" -> Toast.makeText(activity, "Cannot reach the laptop to open it.", Toast.LENGTH_SHORT).show()
-                    else -> Toast.makeText(activity, "Not available on the phone", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(activity, "No browser to open it.", Toast.LENGTH_SHORT).show()
+                    } else Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
+                    "" -> Toast.makeText(activity, OpenerLogic.failMessage(failure), Toast.LENGTH_SHORT).show()
+                    else -> Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
                 }
             }
         }.start()
+    }
+}
+
+/** The pure parts of Opener, kept apart for unit tests. */
+object OpenerLogic {
+    const val OPENING = "Opening…"
+    const val NOT_ON_PHONE = "Not available on the phone"
+    const val TIMED_OUT = "The laptop didn't answer in time. Try again."
+    const val UNREACHABLE = "Cannot reach the laptop to open it."
+
+    /** True when this ref was not already being resolved; it is then marked in flight. */
+    fun claim(inFlight: MutableSet<String>, ref: String): Boolean = inFlight.add(ref)
+
+    /** The timeout wording only for a timeout, anywhere in the cause chain; the old wording otherwise. */
+    fun failMessage(e: Throwable?): String {
+        var t = e
+        var depth = 0
+        while (t != null && depth < 8) {
+            if (t is java.net.SocketTimeoutException) return TIMED_OUT
+            t = t.cause
+            depth++
+        }
+        return UNREACHABLE
     }
 }
 
