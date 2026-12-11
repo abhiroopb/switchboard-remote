@@ -92,6 +92,8 @@ public struct InboxItem: Decodable, Equatable, Identifiable, Sendable {
     public var composerHint: String
     public var canDismiss: Bool
     public var canLater: Bool
+    /// The card's version, sent back with every answer so a card that changed on the laptop is never answered blind.
+    public var version: String
     public var id: String { key }
 
     /// The line a card leads with: a report's title, else the situation.
@@ -120,6 +122,7 @@ public struct InboxItem: Decodable, Equatable, Identifiable, Sendable {
         let swipe = (try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("swipe")))
         canDismiss = swipe?.get(AnyKey("dismiss"), false) ?? false
         canLater = swipe?.get(AnyKey("later"), false) ?? false
+        version = c.get(AnyKey("version"), "")
     }
 }
 
@@ -194,6 +197,7 @@ public struct ChatStatus: Decodable, Equatable, Sendable {
 
 /// `/api/cos` or `/api/session`: the last turns of a session and what it is doing now.
 public struct Chat: Decodable, Equatable, Sendable {
+    public var version: String
     public var title: String
     public var status: ChatStatus
     public var turns: [Turn]
@@ -202,6 +206,7 @@ public struct Chat: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
+        version = c.get(AnyKey("version"), "")
         title = c.get(AnyKey("title"), "")
         status = c.get(AnyKey("status"), ChatStatus())
         turns = c.get(AnyKey("turns"), [])
@@ -234,6 +239,78 @@ public struct Worker: Decodable, Equatable, Identifiable, Sendable {
         summary = c.get(AnyKey("summary"), "")
         age = c.get(AnyKey("age"), "")
         isCos = c.get(AnyKey("is_cos"), false)
+    }
+}
+
+/// A worker the laptop is still starting, from `/api/workers` `launches`.
+public struct Launch: Decodable, Equatable, Identifiable, Sendable {
+    public var emoji: String
+    public var name: String
+    public var state: String
+    public var text: String
+    public var id: String { name + "|" + text }
+
+    public init(emoji: String, name: String, state: String = "", text: String) {
+        self.emoji = emoji
+        self.name = name
+        self.state = state
+        self.text = text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        emoji = c.get(AnyKey("emoji"), "")
+        name = c.get(AnyKey("name"), "")
+        state = c.get(AnyKey("state"), "")
+        text = c.get(AnyKey("text"), "")
+    }
+}
+
+/// `/api/workers`: every agent tab, plus the workers still starting.
+public struct WorkerFeed: Decodable, Equatable, Sendable {
+    public var version: String
+    public var workers: [Worker]
+    public var launches: [Launch]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        version = c.get(AnyKey("version"), "")
+        workers = c.get(AnyKey("workers"), [])
+        launches = c.get(AnyKey("launches"), [])
+    }
+}
+
+/// `/api/workstreams`.
+public struct WorkstreamList: Decodable, Equatable, Sendable {
+    public var workstreams: [Workstream]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        workstreams = c.get(AnyKey("workstreams"), [])
+    }
+}
+
+/// A short answer from the laptop: `/api/worker` (`report`) or a write's `text`, `state` and `id`.
+public struct LaptopReply: Decodable, Equatable, Sendable {
+    public var version: String
+    public var report: String
+    public var text: String
+    public var state: String
+    public var id: String
+    public var why: String
+
+    public init() {
+        version = ""; report = ""; text = ""; state = ""; id = ""; why = ""
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        version = c.get(AnyKey("version"), "")
+        report = c.get(AnyKey("report"), "")
+        text = c.get(AnyKey("text"), "")
+        state = c.get(AnyKey("state"), "")
+        id = c.get(AnyKey("id"), "")
+        why = c.get(AnyKey("why"), "")
     }
 }
 

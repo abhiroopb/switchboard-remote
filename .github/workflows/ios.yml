@@ -59,10 +59,14 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
           XCODEGEN=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
           (cd ios && "$XCODEGEN" generate)
-          # The committed project must match project.yml.
-          git diff --exit-code -- ios || { echo "::error::The Xcode project is out of date. Run xcodegen generate in ios/ and commit it."; exit 1; }
+          # The committed project must match project.yml. A mismatch fails the run at the end, after the build and tests
+          # have run on the fresh project, so one run gives both the results and the project to commit.
           NEW=$(git ls-files --others --exclude-standard -- ios)
-          if [ -n "$NEW" ]; then echo "::warning::Generated but not committed: $NEW"; fi
+          if ! git diff --quiet -- ios || [ -n "$NEW" ]; then
+            git status --short -- ios
+            echo "::error::The Xcode project is out of date. Run xcodegen generate in ios/ and commit it."
+            echo "PROJECT_DRIFT=1" >> "$GITHUB_ENV"
+          fi
 
       - name: Logic package tests (macOS)
         run: cd "ios/$KIT" && swift test 2>&1 | xcbeautify
@@ -160,6 +164,10 @@ jobs:
             ios/*.xcodeproj
             ios/*/Info.plist
           if-no-files-found: ignore
+
+      - name: Fail when the committed project is out of date
+        if: env.PROJECT_DRIFT == '1'
+        run: exit 1
 
       - name: Upload test results
         if: failure()

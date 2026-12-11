@@ -30,11 +30,13 @@ struct WorkerChat: View {
     let worker: Worker
     @State private var words = ""
     @State private var showReport = false
+    @State private var report: String?
 
     var body: some View {
-        let status = ChatStatus(state: worker.state, label: worker.stateLabel,
+        let status = model.sessionStatus[worker.ref] ?? ChatStatus(state: worker.state, label: worker.stateLabel,
                                 activity: worker.state == "working" ? "responding" : "", typing: worker.state == "working" ? "1" : "")
         ChatList(turns: model.session(for: worker), status: status, delivery: [:], hasOlder: false, onOlder: {})
+            .task { await model.followSession(worker) }
             .safeAreaInset(edge: .bottom) {
                 Composer(text: $words, hint: "Steer \(worker.name)") {
                     model.steer(worker, words)
@@ -45,11 +47,19 @@ struct WorkerChat: View {
             .navigationBarTitleDisplayMode(.inline)
             .background(Palette.background)
             .toolbar {
-                ToolbarItem { Button("Latest report", systemImage: "doc.text") { showReport = true } }
+                ToolbarItem {
+                    Button("Latest report", systemImage: "doc.text") {
+                        report = nil
+                        showReport = true
+                        Task { report = await model.latestReport(worker) }
+                    }
+                }
             }
             .sheet(isPresented: $showReport) {
                 NavigationStack {
-                    ScrollView { RichText(text: Sample.report).padding() }
+                    ScrollView {
+                        if let report { RichText(text: report).padding() } else { ProgressView().padding() }
+                    }
                         .navigationTitle("Latest report")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showReport = false } } }

@@ -13,16 +13,19 @@ struct WorkersView: View {
                 Header(title: "Workers")
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                if !model.extraWorkers.isEmpty {
+                if !model.starting.isEmpty {
                     Section("Starting") {
-                        ForEach(model.extraWorkers) { w in
+                        ForEach(model.starting) { w in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("\(w.emoji) \(w.name)").font(.headline)
                                 Text(w.brief).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(2)
-                                Text("Demo build: the laptop would start this worker now.").font(.caption).foregroundStyle(Palette.muted)
+                                if !w.note.isEmpty { Text(w.note).font(.caption).foregroundStyle(Palette.muted) }
                             }
                         }
                     }
+                }
+                if model.isLive && model.workers.isEmpty {
+                    Text("No agent tabs yet.").foregroundStyle(Palette.muted)
                 }
                 Section {
                     ForEach(model.workers) { w in
@@ -50,7 +53,7 @@ struct WorkersView: View {
                         Button("Open CoS") { model.tab = .cos }.buttonStyle(.borderedProminent).tint(Palette.primary)
                     }
                 } else {
-                    NavigationStack { WorkerChat(worker: w) }
+                    NavigationStack { WorkerChat(worker: w).id(w.ref) }
                 }
             } else {
                 ContentUnavailableView("Pick a worker", systemImage: "person.2", description: Text("Its session shows here."))
@@ -135,15 +138,33 @@ struct NewWorkerSheet: View {
     }
 }
 
-/// The wmux tab. The real app shows the laptop's wmux remote console page; the demo shows a made-up pane with the same
-/// text-size control and compose bar.
+/// The wmux tab. With a laptop paired it opens the laptop's wmux Remote Console, which has its own sign-in; the demo
+/// shows a made-up pane with the same text-size control and compose bar.
 struct WmuxView: View {
     @Environment(AppModel.self) private var model
     @State private var line = ""
 
     var body: some View {
+        if let laptop = model.laptop, let url = URL(string: laptop.wmuxBase) {
+            NavigationStack {
+                ContentUnavailableView {
+                    Label("wmux Remote Console", systemImage: "terminal")
+                } description: {
+                    Text("The console runs on the laptop at \(laptop.host). It opens in Safari and pairs on its own the first time.")
+                } actions: {
+                    Link("Open the console", destination: url).buttonStyle(.borderedProminent).tint(Palette.primary)
+                }
+                .navigationTitle("wmux")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        } else {
+            demoPane
+        }
+    }
+
+    private var demoPane: some View {
         @Bindable var model = model
-        NavigationStack {
+        return NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {

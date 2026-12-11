@@ -1,6 +1,6 @@
 import XCTest
 
-/// The demo runs on made-up sample data and talks to no laptop.
+/// With no laptop paired the app runs on made-up sample data and talks to no laptop.
 final class SwitchboardUITests: XCTestCase {
 
     /// Any element whose label starts with the text; list rows can join their texts into one label.
@@ -38,6 +38,22 @@ final class SwitchboardUITests: XCTestCase {
         app.buttons["Workers"].firstMatch.tap()
         XCTAssertTrue(Self.find(app, "Trip Planning").waitForExistence(timeout: 10))
     }
+
+    func testPairingRefusesALinkOffTheTailnet() {
+        let app = XCUIApplication()
+        app.launch()
+        let gear = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 20))
+        gear.tap()
+        XCTAssertTrue(app.buttons["Pair"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Pair"].isEnabled, "nothing to pair yet")
+        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+        field.tap()
+        field.typeText("pmosinbox://pair?host=evil.example.com&port=8443&code=ABCD2345")
+        app.buttons["Pair"].tap()
+        XCTAssertTrue(Self.find(app, "That is not a pairing link").waitForExistence(timeout: 10))
+        XCTAssertTrue(Self.find(app, "Sample data").exists || Self.find(app, "Data").exists)
+    }
 }
 
 /// Saves README screenshots from the sample data. It runs only when CI sets TEST_RUNNER_SHOTS_DIR and
@@ -52,7 +68,8 @@ final class ScreenshotTests: XCTestCase {
         let screens: [(name: String, args: [String], wait: String)] = prefix == "ipad"
             ? [("inbox", ["-open", "a1"], "Fares checked"), ("cos", ["-tab", "cos"], "Started")]
             : [("inbox", [], "a · You book the 9:40 AM"), ("ask", ["-open", "a1"], "Fares checked"),
-               ("cos", ["-tab", "cos"], "Started"), ("workers", ["-tab", "workers"], "Trip Planning")]
+               ("cos", ["-tab", "cos"], "Started"), ("workers", ["-tab", "workers"], "Trip Planning"),
+               ("pairing", ["-settings"], "Paste")]
         for screen in screens {
             let app = XCUIApplication()
             app.launchArguments = screen.args

@@ -74,18 +74,25 @@ struct Header: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image("Logo")
-                .resizable()
-                .frame(width: 38, height: 38)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.bold())
-                Text(model.status).font(.caption).foregroundStyle(Palette.muted)
+            HStack(spacing: 12) {
+                Image("Logo")
+                    .resizable()
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.title3.bold())
+                    Text(model.status).font(.caption).foregroundStyle(Palette.muted)
+                }
             }
+            .accessibilityElement(children: .combine)
             Spacer()
+            Button("Settings", systemImage: "gearshape") { model.showSettings = true }
+                .labelStyle(.iconOnly)
+                .font(.title3)
+                .buttonStyle(.borderless)
+                .tint(Palette.primary)
         }
-        .accessibilityElement(children: .combine)
     }
 }
 

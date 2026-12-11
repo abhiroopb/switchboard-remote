@@ -24,6 +24,12 @@ targets:
       - path: Switchboard
     dependencies:
       - package: SwitchboardKit
+    info:
+      path: Switchboard/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: app.pmosinbox.pair
+            CFBundleURLSchemes: [pmosinbox]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pmosinbox.ios
