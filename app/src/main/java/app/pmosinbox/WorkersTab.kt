@@ -74,7 +74,10 @@ class WorkersTab(private val host: MainActivity) : Tab {
     /** 1.5.6: which segment shows, hidden rows, and the time labels a one-minute tick refreshes in place. */
     private var segment = "running"
     private var showHidden = false
-    private val hiddenHere = HashSet<String>()
+    // Hides and unhides sent from this device that the laptop's lists do not show yet. Each entry drops out once a
+    // render sees the laptop agree, so a later hide or unhide on the other device shows here too.
+    private val hidePending = HashSet<String>()
+    private val showPending = HashSet<String>()
     private val clocks = mutableListOf<Pair<TextView, () -> String>>()
     private val tick = object : Runnable {
         override fun run() { clocks.forEach { (v, f) -> v.text = f() }; frame.postDelayed(this, 60_000) }
@@ -176,8 +179,16 @@ class WorkersTab(private val host: MainActivity) : Tab {
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
     }
 
-    private fun isHidden(o: JSONObject) = o.optBoolean("dismissed") || o.optString("id") in hiddenHere
-    private fun shows(o: JSONObject) = WorkersLogic.shows(o.optBoolean("dismissed"), o.optString("id") in hiddenHere, showHidden)
+    private fun laptopHidden(o: JSONObject) = o.optBoolean("dismissed") && o.optString("id") !in showPending
+    private fun isHidden(o: JSONObject) = laptopHidden(o) || o.optString("id") in hidePending
+    private fun shows(o: JSONObject) = WorkersLogic.shows(laptopHidden(o), o.optString("id") in hidePending, showHidden)
+
+    private fun settlePending(json: JSONObject) {
+        for (key in listOf("running", "finished", "queue")) for (o in arr(json, key)) {
+            val id = o.optString("id")
+            if (o.optBoolean("dismissed")) hidePending.remove(id) else showPending.remove(id)
+        }
+    }
 
     private fun render(json: JSONObject) {
         last = json
@@ -186,6 +197,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         cards.clear()
         clocks.clear()
         if (!json.has("running")) { renderTabs(json); return }   // a laptop before protocol 11: the 1.5.5 list
+        settlePending(json)
         header.visibility = View.VISIBLE
         val running = arr(json, "running")
         val finished = arr(json, "finished")
@@ -395,20 +407,21 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private fun hide(o: JSONObject) {
         val id = o.optString("id")
-        hiddenHere.add(id)
+        showPending.remove(id)
+        hidePending.add(id)
         last?.let { render(it) }
         dismissCall(id, "dismiss") { ok, text ->
-            if (!ok) { hiddenHere.remove(id); last?.let { render(it) }; host.snack(frame, text) }
+            if (!ok) { hidePending.remove(id); last?.let { render(it) }; host.snack(frame, text) }
             else host.snackAction(frame, if (segment == "running") "Hidden. The worker keeps running." else "Hidden.", "Undo", 6000) { unhide(o) }
         }
     }
 
     private fun unhide(o: JSONObject) {
         val id = o.optString("id")
-        hiddenHere.remove(id)
-        try { o.put("dismissed", false) } catch (e: Exception) { }
+        hidePending.remove(id)
+        showPending.add(id)
         last?.let { render(it) }
-        dismissCall(id, "undo") { ok, text -> if (!ok) host.snack(frame, text) }
+        dismissCall(id, "undo") { ok, text -> if (!ok) { showPending.remove(id); last?.let { render(it) }; host.snack(frame, text) } }
     }
 
     private fun dismissCall(id: String, action: String, done: (Boolean, String) -> Unit) {
