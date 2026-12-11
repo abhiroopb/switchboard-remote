@@ -105,25 +105,13 @@ object PreviewData {
                     .put(opt("b", "You skip tonight", "The worker skips tonight and checks the rain gauge at 7 AM.", lean = true,
                         reason = "The forecast gives a 70% chance of 10 mm")),
                 body = "> The back beds were last watered two days ago."))
-            .put(item("c1", "cos_ask", "🧭", "CoS", "You choose which errand CoS plans first tomorrow.", "20 min ago",
-                JSONArray().put(opt("1", "You start with the bike shop", "CoS plans the bike drop-off for 9 AM.", lean = true, reason = "The shop closes early on Thursday"))
-                    .put(opt("2", "You start with the library", "CoS plans the library return for 9 AM.")),
-                group = "cos", groupTitle = "CoS asked in chat"))
-            .put(item("t1", "reminder", "📚", "Reading List", "You renew the library card today.", "due today",
-                JSONArray().put(opt("a", "Done", "Marks the to-do done.", work = false)),
-                group = "todo", groupTitle = "Due today", composer = false))
-            .put(item("g1", "question", "🌱", "Garden Watering", "You confirm the new drip schedule.", "3 h ago",
-                JSONArray().put(opt("a", "You keep 6 AM", "The timer stays at 6 AM daily.").put("default", true))
-                    .put(opt("b", "You move it to 8 PM", "The worker moves the timer to 8 PM daily.")),
-                group = "defaulted", groupTitle = "Went with default: change?", later = false,
-                note = "The worker went on with its default (a) after 2 hours. You can still change it."))
-        val steps = JSONArray()
-            .put(item("s1", "followup", "🛠️", "Bike Repair", "You drop the bike at the shop before Thursday noon.", "2 h ago",
-                body = "The shop opens at 9 AM. Bring the spare tube from the garage shelf.",
-                actions = JSONArray().put(action("done", "Done", "Closes the step.", "filled"))
-                    .put(action("snooze", "Snooze 3 hours", "Brings it back in 3 hours.", "outlined"))
-                    .put(action("do_it", "Do it for me", "A worker books a pickup instead.", "text")),
+            .put(item("t1", "reminder", "⏰", "Reminder", "You renew the library card today. The reminder went out at 4 PM.", "5 min ago",
+                JSONArray().put(opt("a", "Done", "Marks the to-do done.", work = false))
+                    .put(opt("b", "Snooze 1 hour", "Reminds you again in an hour.", work = false)),
                 composer = false))
+        // 1.5 (rt-13c48172fe6d): Needs you holds only live asks. Worker callbacks and questions that went with their
+        // default are in Done for you; follow-up steps, due to-dos and CoS chat asks are counted in the folded line.
+        val steps = JSONArray()
         val done = JSONArray()
             .put(item("d1", "report", "📚", "Reading List", "Three saved articles are summarised, one page each.", "1 h ago",
                 section = "done_for_you", title = "Summaries ready",
@@ -132,6 +120,16 @@ object PreviewData {
                     .put(JSONObject().put("label", "Reading list").put("url", "https://example.com/reading")),
                 actions = JSONArray().put(action("mark_read", "Mark read", "Moves it out of Done for you.", "outlined")),
                 composer = false))
+            .put(item("d2", "report", "🛠️", "Bike Repair", "The shop can take the bike Thursday. Your step: drop it off before noon.", "2 h ago",
+                section = "done_for_you", title = "Bike shop booked",
+                body = "**Done.** Thursday slot held. The shop opens at 9 AM.",
+                actions = JSONArray().put(action("mark_read", "Mark read", "Moves it out of Done for you.", "outlined")),
+                composer = false))
+            .put(item("g1", "question", "🌱", "Garden Watering", "You confirm the new drip schedule.", "3 h ago",
+                JSONArray().put(opt("a", "You keep 6 AM", "The timer stays at 6 AM daily.").put("default", true))
+                    .put(opt("b", "You move it to 8 PM", "The worker moves the timer to 8 PM daily.")),
+                group = "defaulted", groupTitle = "Went with default", later = false,
+                note = "The worker went on with its default (a) after 2 hours. You can still change it."))
         val dismissed = JSONArray()
             .put(item("x1", "question", "🧳", "Trip Planning", "You choose a window or aisle seat for the return train.", "1 day ago",
                 JSONArray().put(opt("a", "You take window seats", "The worker asks for windows when it books.", lean = true, reason = "Better views on the coast"))
@@ -139,14 +137,11 @@ object PreviewData {
                 .put("dismissed_at", java.time.Instant.now().minusSeconds(3600).toString()))
         return JSONObject().put("version", "p1").put("protocol", 8)
             .put("asks", asks).put("steps", steps).put("done", done).put("dismissed", dismissed)
-            .put("counts", JSONObject().put("needs_you", 6).put("done_for_you", 1).put("dismissed", 1))
-            .put("later", JSONArray()
-                .put(item("s2", "followup", "📚", "Reading List", "You return the two library books by Saturday.", "1 day ago"))
-                .put(item("s3", "followup", "🌱", "Garden Watering", "You check the drip timer battery.", "2 days ago")))
-            .put("later_line", "2 steps for later, on your to-do list")
+            .put("counts", JSONObject().put("needs_you", 3).put("done_for_you", 3).put("dismissed", 1))
+            .put("later", JSONArray()).put("later_line", "")
             .put("answers", JSONArray().put(JSONObject().put("id", "j0").put("key", "x0").put("state", "sent").put("client_id", "")
                 .put("text", "Delivered to Trip Planning: a · 9:40 AM train.").put("workstream_name", "Trip Planning").put("label", "a")))
-            .put("folded", "4 older than 3 days, 2 already settled by a later answer or task").put("sent", JSONArray())
+            .put("folded", "2 follow-up steps on your to-do list, 1 CoS chat ask in the CoS tab, 4 older than 3 days, 2 already settled by a later answer or task").put("sent", JSONArray())
     }
 
     private fun turn(role: String, text: String, min: Int) = JSONObject().put("role", role).put("text", text)

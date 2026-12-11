@@ -49,7 +49,10 @@ class InboxTab(private val host: MainActivity) : Tab {
     private val tablet = Ui.twoPane(host)
     private val frame = FrameLayout(host)
     private val swipe = SwipeRefreshLayout(host)
-    private val list = Ui.vbox(host, 12, 8)
+    // 1.5 alignment (rt-13c48172fe6d, the owner: "the alignment is a little off for needs you and done for you compared
+    // to the column on the right"): the header and the cards share one left and right edge, and on the tablet the
+    // list's header band and first card line up with the detail pane's title row and first line.
+    private val list = Ui.vbox(host, if (tablet) 16 else 12, 0).apply { setPadding(paddingLeft, Ui.dp(host, 2), paddingRight, Ui.dp(host, 8)) }
     private val detailPane = FrameLayout(host)
     private val handler = Handler(Looper.getMainLooper())
     override val view: View get() = frame
@@ -98,7 +101,9 @@ class InboxTab(private val host: MainActivity) : Tab {
     private val segDone = seg("Done for you", "done")
     private val segDismissed = seg("Dismissed", "dismissed")
     private val header = Ui.hbox(host).apply {
-        setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12), Ui.dp(host, 2))
+        val side = Ui.dp(host, if (tablet) 16 else 12)
+        setPadding(side, Ui.dp(host, 8), side, Ui.dp(host, 8))
+        minimumHeight = Ui.dp(host, HEADER_DP)
         visibility = View.GONE
     }
 
@@ -107,7 +112,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         toggle.addView(segDone)
         toggle.addView(segDismissed)
         toggle.check(segNeeds.id)
-        header.addView(android.widget.HorizontalScrollView(host).apply { isHorizontalScrollBarEnabled = false; addView(toggle) })
+        // The three segments share the header's width, so its right edge is the cards' right edge (1.4.1 scrolled it
+        // sideways and cut "Dismissed" off on the Pixel).
+        header.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (b in listOf(segNeeds, segDone, segDismissed)) b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         val scroll = ScrollView(host).apply { isFillViewport = true; addView(list) }
         swipe.addView(scroll)
         swipe.setOnRefreshListener { poller.now() }
@@ -117,7 +125,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         left.addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         if (tablet) {
             val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(Ui.column(left, 520), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
+            row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
             row.addView(View(host).apply { setBackgroundColor(pal.line) }, LinearLayout.LayoutParams(Ui.dp(host, 1), ViewGroup.LayoutParams.MATCH_PARENT))
             row.addView(detailPane, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f))
             frame.addView(row)
@@ -136,6 +144,10 @@ class InboxTab(private val host: MainActivity) : Tab {
             minHeight = Ui.dp(host, 40)
             insetTop = 0
             insetBottom = 0
+            maxLines = 1
+            setPaddingRelative(Ui.dp(host, 6), 0, Ui.dp(host, 6), 0)
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1,
+                android.util.TypedValue.COMPLEX_UNIT_SP)
             setOnClickListener { if (section != id) { section = id; selected = null; last?.let { render(it) } } }
         }
 
@@ -287,7 +299,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             if (later.isNotEmpty()) list.addView(laterRow(json.optString("later_line"), later))
             val folded = json.optString("folded")
             if (folded.isNotBlank()) {
-                list.addView(Ui.text(host, "Older: $folded. These stay in CoS.", 13f * scale, pal.muted).apply {
+                list.addView(Ui.text(host, "Not in this list: $folded.", 13f * scale, pal.muted).apply {
                     setPadding(Ui.dp(host, 6), Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 24))
                 })
             }
@@ -672,7 +684,10 @@ class InboxTab(private val host: MainActivity) : Tab {
     private fun pageView(item: JSONObject, withBack: Boolean): View {
         val key = item.optString("key")
         val root = Ui.vbox(host).apply { setBackgroundColor(pal.bg) }
-        val top = Ui.hbox(host).apply { setPadding(Ui.dp(host, if (withBack) 4 else 20), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4)) }
+        val top = Ui.hbox(host).apply {
+            setPadding(Ui.dp(host, if (withBack) 4 else 20), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4))
+            if (!withBack) minimumHeight = Ui.dp(host, HEADER_DP)   // the tablet pane: level with the list's header band
+        }
         if (withBack) top.addView(Ui.iconButton(host, R.drawable.ic_back, "Back to the inbox") { closePage() })
         top.addView(Ui.text(host, who(item), 16f * scale, pal.ink, bold = true, maxLines = 1).apply {
             contentDescription = item.optString("workstream_name"); isAccessibilityHeading = true
@@ -973,6 +988,12 @@ class InboxTab(private val host: MainActivity) : Tab {
     /** Needs you in groups (1.4): worker questions and steps, then CoS asked in chat, Due today, and Went with
      *  default, each under a sub-header with its count. Went with default is one row until tapped. */
     private fun groups(shown: List<JSONObject>) {
+        // 1.5: a laptop from Dec 10 2026 sends only live asks here, all in one group. One group needs no sub-header:
+        // the Needs you tab already names it and counts it, and the first card then lines up with the detail pane.
+        if (shown.map { it.optString("group") }.distinct().size == 1 && shown.first().optString("group") != "defaulted") {
+            shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+            return
+        }
         val known = listOf("", "cos", "todo", "defaulted")
         val order = known + shown.map { it.optString("group") }.filter { it !in known }.distinct()
         val fallback = mapOf("" to "From your workers", "cos" to "CoS asked in chat", "todo" to "Due today", "defaulted" to "Went with default: change?")
@@ -991,7 +1012,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private fun groupHeader(text: String, collapsible: Boolean, open: Boolean): View = Ui.hbox(host).apply {
-        setPadding(Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 4))
+        setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 4))   // on the cards' left edge
         addView(Ui.text(host, text, 13f * scale, if (collapsible) pal.muted else pal.accent, bold = true).apply {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1014,5 +1035,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         const val ANSWERED = "This was answered elsewhere. Nothing was sent."
         /** How long a send waits with Undo before it goes. */
         const val UNDO_MS = 4_000L
+        /** The header band on both tablet panes: the list's section switch and the detail pane's title row. */
+        const val HEADER_DP = 56
     }
 }
