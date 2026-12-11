@@ -58,8 +58,8 @@ object ChatLogic {
         "queued" -> "Waiting, CoS is busy"
         "sending" -> "Typing into CoS…"
         "typed", "checking" -> "Checking CoS got it…"
-        "unconfirmed" -> "Not in CoS. Send it again if you still need it."
-        "expired" -> "Not delivered, CoS stayed busy"
+        "unconfirmed" -> "Not in CoS. Hold it to send again or delete"
+        "expired" -> "Not delivered, CoS stayed busy. Hold it to send again or delete"
         else -> ""
     }
 
@@ -71,9 +71,33 @@ object ChatLogic {
     fun localStillNeeded(localId: String?, feedOutboxIds: Set<String>, rowState: String?): Boolean = when {
         localId == null -> true
         localId in feedOutboxIds -> false
-        rowState == "delivered" || rowState == "superseded" -> false
+        rowState == "delivered" || rowState == "superseded" || rowState == "deleted" -> false
         else -> true
     }
+
+    /**
+     * 1.5.4 (rt-97a6f5354f6b; Abhi, Dec 10 2026: "Can you get rid of the unsent messages from CoS. Or give me like a
+     * delete option"). What a long-press on one of your own messages offers. A message that never reached CoS (it
+     * carries an outbox id and a pending state) can be deleted; one the transcript shows missing, or that expired,
+     * can also be sent again. A delivered message is CoS's own turn, part of its history: it can't be deleted.
+     */
+    data class OwnActions(val delete: Boolean, val retry: Boolean, val note: String)
+
+    val DELETABLE = setOf("queued", "sending", "typed", "checking", "unconfirmed", "expired")
+    val RETRYABLE = setOf("unconfirmed", "expired")
+    const val DELIVERED_NOTE = "Delivered messages are part of CoS history and can't be deleted."
+
+    fun ownActions(outboxId: String, pending: String): OwnActions = when {
+        outboxId.isBlank() || pending.isBlank() || pending == "delivered" -> OwnActions(false, false, DELIVERED_NOTE)
+        pending in RETRYABLE -> OwnActions(true, true, "")
+        pending in DELETABLE -> OwnActions(true, false,
+            if (pending == "queued") "" else "It may already be typed into CoS.")
+        else -> OwnActions(false, false, "")
+    }
+
+    /** Outbox ids of the turns "Clear unsent" deletes: every message of yours that never reached CoS. */
+    fun unsentIds(turns: List<Pair<String, String>>): List<String> =
+        turns.filter { (id, pending) -> id.isNotBlank() && pending in DELETABLE }.map { it.first }
 
     /** "thinking" or "responding" while the laptop says a turn is open (`typing` "1"); null otherwise. */
     fun typingWord(typing: String, activity: String): String? {

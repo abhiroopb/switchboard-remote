@@ -99,4 +99,44 @@ class ChatLogicTest {
         val shown = listOf(e("a"), e("ob-x"), e("b"))
         assertEquals(Plan.Rebuild, ChatLogic.plan(shown, listOf(e("a"), e("b"), e("x-real"))))
     }
+
+    // 1.5.4 (rt-97a6f5354f6b): delete a message that never reached CoS, send a missing one again, never a delivered one.
+
+    @Test fun onlyMessagesThatNeverReachedCosCanBeDeleted() {
+        for (state in listOf("queued", "sending", "typed", "checking", "unconfirmed", "expired")) {
+            org.junit.Assert.assertTrue(state, ChatLogic.ownActions("abc123def456", state).delete)
+        }
+        val delivered = ChatLogic.ownActions("", "")
+        assertEquals(false, delivered.delete)
+        assertEquals(false, delivered.retry)
+        assertEquals(ChatLogic.DELIVERED_NOTE, delivered.note)
+        assertEquals(false, ChatLogic.ownActions("abc123def456", "delivered").delete)
+        assertEquals(false, ChatLogic.ownActions("abc123def456", "deleted").delete)
+    }
+
+    @Test fun retryOnlyWhereItCannotSendTwice() {
+        assertEquals(true, ChatLogic.ownActions("abc123def456", "unconfirmed").retry)
+        assertEquals(true, ChatLogic.ownActions("abc123def456", "expired").retry)
+        for (state in listOf("queued", "sending", "typed", "checking")) {
+            assertEquals(state, false, ChatLogic.ownActions("abc123def456", state).retry)
+        }
+        assertEquals("It may already be typed into CoS.", ChatLogic.ownActions("abc123def456", "checking").note)
+        assertEquals("", ChatLogic.ownActions("abc123def456", "queued").note)
+    }
+
+    @Test fun clearUnsentTakesEveryUnsentMessageAndNothingElse() {
+        val turns = listOf("" to "", "a1" to "unconfirmed", "a2" to "queued", "" to "delivered", "a3" to "expired",
+            "a4" to "checking", "a5" to "deleted")
+        assertEquals(listOf("a1", "a2", "a3", "a4"), ChatLogic.unsentIds(turns))
+    }
+
+    @Test fun missingNotesSayHowToDeleteAndStayWarnings() {
+        org.junit.Assert.assertTrue(ChatLogic.pendingNote("unconfirmed").contains("Hold it"))
+        org.junit.Assert.assertTrue(ChatLogic.isWarning(ChatLogic.pendingNote("unconfirmed")))
+        org.junit.Assert.assertTrue(ChatLogic.isWarning(ChatLogic.pendingNote("expired")))
+    }
+
+    @Test fun aDeletedLocalMessageGoes() {
+        assertEquals(false, ChatLogic.localStillNeeded("a", emptySet(), "deleted"))
+    }
 }

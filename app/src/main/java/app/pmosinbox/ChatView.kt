@@ -75,6 +75,9 @@ class ChatView(
     var tailViews: () -> List<View> = { emptyList() }
     /** Called with each fresh feed before it is drawn (CoS uses it to move its local messages along). */
     var onFeed: (JSONObject) -> Unit = {}
+    /** 1.5.4 (rt-97a6f5354f6b): a long-press on one of your own turns (CoS: Delete, Send again, Copy). Null keeps the
+     *  plain text selection. */
+    var onOwnLongPress: ((JSONObject, View) -> Unit)? = null
 
     private var gone = false
 
@@ -290,7 +293,8 @@ class ChatView(
         "report" -> reportCard(t.optString("text"), time(t.optString("at")))
         // 1.5.3: a phone message CoS has not shown yet, at the time it was sent, with its state.
         else -> bubble(t.optString("role"), t.optString("text"), time(t.optString("at")),
-            ChatLogic.pendingNote(t.optString("pending")), ids(t), sending = t.optString("pending") in setOf("queued", "sending"))
+            ChatLogic.pendingNote(t.optString("pending")), ids(t), sending = t.optString("pending") in setOf("queued", "sending"),
+            onLong = onOwnLongPress?.takeIf { t.optString("role") == "user" }?.let { f -> { v: View -> f(t, v) } })
     }
 
     fun ids(o: JSONObject): List<String> {
@@ -328,7 +332,8 @@ class ChatView(
     }
 
     fun bubble(role: String, text: String, at: String, note: String, images: List<String> = emptyList(),
-               local: List<Attachments.Item> = emptyList(), sending: Boolean = false, caption: String = ""): View {
+               local: List<Attachments.Item> = emptyList(), sending: Boolean = false, caption: String = "",
+               onLong: ((View) -> Unit)? = null): View {
         val mine = role == "user"
         val wrap = Ui.vbox(host).apply {
             gravity = if (mine) Gravity.END else Gravity.START
@@ -348,6 +353,12 @@ class ChatView(
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         if (mine) lp.marginStart = Ui.dp(host, 48) else lp.marginEnd = Ui.dp(host, 24)
+        if (onLong != null) {
+            // A long-press opens the message's menu (Copy is in it), in place of the text selection.
+            body.setOnLongClickListener { onLong(it); true }
+            wrap.setOnLongClickListener { onLong(it); true }
+            wrap.isLongClickable = true
+        }
         if (text.isNotBlank() || (images.isEmpty() && local.isEmpty())) wrap.addView(body, lp)
         if (local.isNotEmpty()) wrap.addView(Thumbs.localRow(host, local.map { it.thumb }).apply { if (sending) alpha = 0.75f })
         else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))

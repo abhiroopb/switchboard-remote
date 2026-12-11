@@ -325,6 +325,7 @@ class MainActivity : LockedActivity() {
         popup.menu.add(0, 3, 5, "Notification settings")
         if (prefs.lockEnabled) popup.menu.add(0, 8, 6, "Lock now")
         if (prefs.host != null) popup.menu.add(0, 4, 7, "Forget this laptop")
+        if (prefs.paired && tabs.getOrNull(current) === cos) popup.menu.add(0, 10, 1, "Clear unsent messages")   // 1.5.4
         popup.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> scan()
@@ -336,6 +337,7 @@ class MainActivity : LockedActivity() {
                 6 -> refreshTab()
                 7 -> scanWmuxPairing()
                 8 -> lockNow()
+                10 -> cos.clearUnsent()
             }
             true
         }

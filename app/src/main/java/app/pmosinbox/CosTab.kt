@@ -1,6 +1,7 @@
 package app.pmosinbox
 
 import android.view.View
+import android.widget.PopupMenu
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -16,6 +17,11 @@ import java.time.Instant
  * the turns at the time it was sent, with its state ("Waiting, CoS is busy", "Checking CoS got it…", "Not in CoS"),
  * and says a message is in CoS only once it finds the text in the CoS transcript. This tab draws a message below the
  * turns only between Send and the laptop's next feed.
+ *
+ * 1.5.4 (rt-97a6f5354f6b; Abhi, Dec 10 2026: "Can you get rid of the unsent messages from CoS. Or give me like a delete
+ * option"): hold one of your messages for its menu. One that never reached CoS can be deleted (the laptop then never
+ * sends it), and one that is missing or expired can be sent again. "Clear unsent messages" in the menu deletes them
+ * all. A delivered message is part of CoS history: holding it says so, and offers Copy.
  */
 class CosTab(private val host: MainActivity) : Tab {
 
@@ -38,6 +44,9 @@ class CosTab(private val host: MainActivity) : Tab {
     init {
         chat.onFeed = { json -> reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray()) }
         chat.tailViews = { tail() }
+        chat.onOwnLongPress = { turn, anchor ->
+            ownMenu(anchor, turn.optString("outbox_id"), turn.optString("pending"), turn.optString("text"), null)
+        }
     }
 
     override fun shown() = chat.start()
@@ -47,7 +56,101 @@ class CosTab(private val host: MainActivity) : Tab {
     /** This device's messages the laptop's feed does not carry yet. Everything else, waiting or missing, is a turn
      *  at its own time (1.5.3): never a row pinned under every later CoS reply. */
     private fun tail(): List<View> =
-        locals.map { chat.bubble("user", it.text, it.at, label(it.state), local = it.images, sending = it.state == "sending") }
+        locals.map { m ->
+            chat.bubble("user", m.text, m.at, label(m.state), local = m.images, sending = m.state == "sending",
+                onLong = { v -> ownMenu(v, m.id.orEmpty(), if (m.id == null) "" else localPending(m.state), m.text, m) })
+        }
+
+    /** A local message's state as the laptop names it: "accepted" is a queued row on the laptop. */
+    private fun localPending(state: String) = if (state == "accepted") "queued" else state
+
+    // --- delete, send again, clear (1.5.4) -------------------------------------------------------------------------
+
+    private fun ownMenu(anchor: View, outboxId: String, pending: String, text: String, local: Local?) {
+        if (local != null && local.id == null) {
+            host.snack(view, "Still sending. Hold it again in a moment.")
+            return
+        }
+        val can = ChatLogic.ownActions(outboxId, pending)
+        val p = host.track(PopupMenu(host, anchor))
+        if (can.delete) p.menu.add(0, 1, 0, "Delete")
+        if (can.retry) p.menu.add(0, 2, 1, "Send again")
+        p.menu.add(0, 3, 2, "Copy text")
+        if (can.note == ChatLogic.DELIVERED_NOTE) p.menu.add(0, 4, 3, "Delivered: can't be deleted").isEnabled = false
+        else if (can.note.isNotEmpty()) p.menu.add(0, 5, 3, can.note).isEnabled = false   // before a delete, not after
+        p.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> act("delete", outboxId, local)
+                2 -> act("retry", outboxId, local)
+                3 -> copy(text)
+                4 -> host.snack(view, ChatLogic.DELIVERED_NOTE)
+            }
+            true
+        }
+        p.show()
+    }
+
+    private fun copy(text: String) {
+        val cm = host.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Message", text))
+        host.snack(view, "Copied", long = false)
+    }
+
+    /** "Clear unsent messages" in the menu while the CoS tab shows: every message of yours not in CoS, after a confirm. */
+    fun clearUnsent() {
+        val turns = chat.last?.optJSONArray("turns") ?: JSONArray()
+        val inFeed = (0 until turns.length()).map { turns.getJSONObject(it) }
+            .map { it.optString("outbox_id") to it.optString("pending") }
+        val ids = (ChatLogic.unsentIds(inFeed) + locals.mapNotNull { m -> m.id?.takeIf { localPending(m.state) in ChatLogic.DELETABLE } }).toSet()
+        if (ids.isEmpty()) {
+            host.snack(view, "Nothing unsent. Every message you sent is in CoS.")
+            return
+        }
+        val n = ids.size
+        host.track(com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
+            .setTitle(if (n == 1) "Delete 1 unsent message?" else "Delete $n unsent messages?")
+            .setMessage("They are not in CoS and will never be sent. Messages CoS already has stay in its history.")
+            .setPositiveButton("Delete") { _, _ -> act("clear", "", null, ids.toList()) }
+            .setNegativeButton("Cancel", null)
+            .show())
+    }
+
+    /** One delete, retry or clear on the laptop; the chat redraws from its answer. */
+    private fun act(action: String, outboxId: String, local: Local?, ids: List<String> = emptyList()) {
+        Thread {
+            val (ok, msg) = try {
+                val body = JSONObject().put("action", action)
+                if (outboxId.isNotBlank()) body.put("id", outboxId)
+                // Clear names the messages its dialog counted: the laptop never deletes more than that.
+                if (action == "clear") body.put("ids", JSONArray(ids))
+                val (code, json) = host.api.postJson("/api/cos/outbox", body, 15)
+                val laptop = json.optString("text")
+                when {
+                    code == 404 -> false to "Update the laptop first: it doesn't know how to delete yet."
+                    json.optString("state") == "deleted" && action == "clear" -> true to
+                        (laptop.ifBlank { json.optInt("count").let { if (it == 1) "Deleted 1 message." else "Deleted $it messages." } })
+                    json.optString("state") == "deleted" -> true to laptop.ifBlank { "Deleted. It won't be sent." }
+                    json.optString("state") == "accepted" -> true to "Sending again."
+                    else -> false to laptop.ifBlank { "Not done (HTTP $code)." }
+                }
+            } catch (e: Api.Unpaired) {
+                false to "Not paired. Open the menu and pair again."
+            } catch (e: Exception) {
+                false to "Cannot reach the laptop. Is Tailscale on?"
+            }
+            host.runOnUiThread {
+                if (ok) {
+                    when (action) {
+                        "clear" -> locals.removeAll { it.id != null && it.id in ids }
+                        else -> local?.let { locals.remove(it) }
+                    }
+                    chat.refreshTail()
+                }
+                host.snack(view, msg)
+                chat.now()
+            }
+        }.start()
+    }
 
     /** Drops each local message once the feed carries it: as a turn of its own (outbox_id), or delivered, which means
      *  the laptop found it in the CoS transcript and CoS's own turn shows it. A message whose row is gone for 30 s
