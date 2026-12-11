@@ -11,7 +11,7 @@ An Android phone and tablet console for a self-hosted assistant setup on a lapto
 
 Phones get a bottom navigation bar. Tablets get a navigation rail with the list and the detail side by side. Dark and light themes follow the system.
 
-An iPhone and iPad demo is in `ios/` (see [iPhone and iPad](#iphone-and-ipad)).
+An iPhone and iPad version is in `ios/` (see [iPhone and iPad](#iphone-and-ipad)).
 
 <p>
 <img src="docs/phone-inbox.png" height="420" alt="The Inbox on a phone: three cards with option buttons">
@@ -88,14 +88,24 @@ Install over adb with `scripts/device.sh`, never a plain `adb install`: that ins
 
 ## iPhone and iPad
 
-The `ios/` folder holds a SwiftUI version of Switchboard for iPhone and iPad, as a demo on made-up sample data. It is source only: there is no App Store or TestFlight build, so build it yourself with Xcode. It has the same four tabs:
+The `ios/` folder holds a SwiftUI version of Switchboard for iPhone and iPad. It is source only: there is no App Store or TestFlight build, so build it yourself with Xcode. Until it is paired with a laptop it runs on made-up sample data. It has the same four tabs:
 
 - **Inbox.** Option rows, Undo, swipe to dismiss or for later, and each card's full page.
 - **CoS.** The chat with report cards, Inbox echoes, and Sending, Delivered, In CoS under your messages.
 - **Workers.** Each worker's session with a steer box, and New worker.
-- **wmux.** A sample pane with a text-size control and a compose bar.
+- **wmux.** A sample pane with a text-size control and a compose bar. This tab stays a demo on iOS.
 
-Nothing in the demo talks to a laptop. Sends are acted out on the device, and each one says so. Two Android features would work differently on iOS, which is why this stays a demo for now. iOS closes a request held open in the background, so alerts with the screen off would need Apple's push service, which needs a paid developer account. And iOS cannot block screenshots the way Android does. It can only blur the app in the app switcher.
+### Pair it with the laptop
+
+1. On the laptop, run `python system/scripts/inbox_server.py pair --label iPhone`. It prints a one-time `pmosinbox://pair?...` link, good for 10 minutes and 5 tries.
+2. Open that link on the iPhone or iPad, or copy it and tap **Paste** then **Pair** in the app's Settings. Tailscale must be on, on both.
+
+Once paired, the Inbox, CoS and Workers tabs follow the laptop live while the app is open, and answers, swipes, CoS messages, steers and new workers go to the laptop. The same rules as Android hold:
+
+- **Tailnet only.** The app talks only to the paired `.ts.net` name over HTTPS and never follows a redirect.
+- **The cookie stays in the Keychain.** It is kept for this device only and goes only on the app's own requests, never into a web view.
+
+Two Android features work differently on iOS. iOS closes a request held open in the background, so the app updates only while it is open: alerts with the screen off would need Apple's push service, which needs a paid developer account. And iOS cannot block screenshots the way Android does. It can only blur the app in the app switcher.
 
 <p>
   <img src="docs/ios/iphone-inbox.png" width="23%" alt="iPhone demo: the Inbox with option rows">
@@ -105,6 +115,7 @@ Nothing in the demo talks to a laptop. Sends are acted out on the device, and ea
 </p>
 <p>
   <img src="docs/ios/ipad-inbox.png" width="60%" alt="iPad demo: the Inbox and a question side by side">
+  <img src="docs/ios/iphone-pairing.png" width="23%" alt="iPhone: pairing with the laptop in Settings">
 </p>
 
 Every name and ask in the screenshots is made up.
@@ -112,9 +123,9 @@ Every name and ask in the screenshots is made up.
 ### Build it yourself
 
 1. On a Mac, install Xcode 26 (from the Mac App Store). The app runs on iOS 17 or later.
-2. Open `ios/Switchboard.xcodeproj`, pick an iPhone or iPad simulator, and press Run. The simulator needs no Apple account.
+2. Open `ios/Switchboard.xcodeproj`, pick an iPhone or iPad simulator, and press Run. The simulator needs no Apple account. It shows sample data until you pair it.
 
-The project is generated from `ios/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen). Edit that file and run `xcodegen generate` in `ios/`, rather than changing the project in Xcode. The laptop's JSON, the sample data and the list logic (which chat turns to redraw, what an answer or swipe does to the Inbox, the reachability line) live in the `ios/SwitchboardKit` Swift package, which also builds and tests on Linux (`swift test` in `ios/SwitchboardKit`). GitHub Actions builds the app and runs its tests on an iPhone and an iPad simulator on every change to `ios/`.
+The project is generated from `ios/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen). Edit that file and run `xcodegen generate` in `ios/`, rather than changing the project in Xcode. The laptop's JSON, pairing links, the sample data and the list logic (which chat turns to redraw, what an answer or swipe does to the Inbox, the reachability line) live in the `ios/SwitchboardKit` Swift package, which also builds and tests on Linux (`swift test` in `ios/SwitchboardKit`). GitHub Actions builds the app and runs its tests on an iPhone and an iPad simulator on every change to `ios/`.
 
 ## License
 

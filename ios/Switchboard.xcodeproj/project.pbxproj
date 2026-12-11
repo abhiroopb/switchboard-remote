@@ -7,8 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A7610C7E5D9A608527D8A9E /* LaptopClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6C205D62DA933F738DC87B /* LaptopClient.swift */; };
 		0EF4A6B121610485810992C8 /* WorkersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A754AF744572D968DA09282E /* WorkersView.swift */; };
 		75F72B9339D64B91F6A15492 /* InboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0886566ACA5D64BE0498C74C /* InboxView.swift */; };
+		763379EC08548C958BFB6FFE /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 854BCBE93B3076D1008AF956 /* SettingsSheet.swift */; };
 		7DF75B1C7B7E60C66EA1CB4E /* ChatViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E1C75A0F571A4A3E926280 /* ChatViews.swift */; };
 		8910D5EF150CCD7D92C01844 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90B3019355379C7F47B5F308 /* AppModel.swift */; };
 		A0530F227BAFF1FD1F89A18A /* SwitchboardKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7F11B9A03A2B5DD343A99D1A /* SwitchboardKit */; };
@@ -32,14 +34,17 @@
 		0886566ACA5D64BE0498C74C /* InboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxView.swift; sourceTree = "<group>"; };
 		2F9C485BCF03F02E2906CDB8 /* SwitchboardKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SwitchboardKit; path = SwitchboardKit; sourceTree = SOURCE_ROOT; };
 		4004C53F482006BE156FAA88 /* Switchboard.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Switchboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		854BCBE93B3076D1008AF956 /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
 		90B3019355379C7F47B5F308 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		90E6556C95718A4512486AF9 /* SwitchboardApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchboardApp.swift; sourceTree = "<group>"; };
+		91EA732BBFDE52F306868A9C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9E6509EF642BB23BCFF236E7 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A22EDE96E1CA40CB722F5385 /* SwitchboardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchboardUITests.swift; sourceTree = "<group>"; };
 		A754AF744572D968DA09282E /* WorkersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkersView.swift; sourceTree = "<group>"; };
 		CC62221EBF4FDBF60F680DC3 /* SwitchboardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SwitchboardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D5E1C75A0F571A4A3E926280 /* ChatViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViews.swift; sourceTree = "<group>"; };
 		F5AEA8ABFB9E4FB7596DA695 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		FD6C205D62DA933F738DC87B /* LaptopClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaptopClient.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,6 +66,9 @@
 				F5AEA8ABFB9E4FB7596DA695 /* Assets.xcassets */,
 				D5E1C75A0F571A4A3E926280 /* ChatViews.swift */,
 				0886566ACA5D64BE0498C74C /* InboxView.swift */,
+				91EA732BBFDE52F306868A9C /* Info.plist */,
+				FD6C205D62DA933F738DC87B /* LaptopClient.swift */,
+				854BCBE93B3076D1008AF956 /* SettingsSheet.swift */,
 				90E6556C95718A4512486AF9 /* SwitchboardApp.swift */,
 				9E6509EF642BB23BCFF236E7 /* Theme.swift */,
 				A754AF744572D968DA09282E /* WorkersView.swift */,
@@ -210,6 +218,8 @@
 				8910D5EF150CCD7D92C01844 /* AppModel.swift in Sources */,
 				7DF75B1C7B7E60C66EA1CB4E /* ChatViews.swift in Sources */,
 				75F72B9339D64B91F6A15492 /* InboxView.swift in Sources */,
+				0A7610C7E5D9A608527D8A9E /* LaptopClient.swift in Sources */,
+				763379EC08548C958BFB6FFE /* SettingsSheet.swift in Sources */,
 				AF9B893A02D10DE61143B58C /* SwitchboardApp.swift in Sources */,
 				BC9F9BA7F4CD8E37057B770E /* Theme.swift in Sources */,
 				0EF4A6B121610485810992C8 /* WorkersView.swift in Sources */,
@@ -234,6 +244,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Switchboard/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Switchboard;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -334,6 +345,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Switchboard/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Switchboard;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
