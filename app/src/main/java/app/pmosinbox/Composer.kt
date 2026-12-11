@@ -69,6 +69,7 @@ class Composer(
         }
         bar.addView(attach.button().apply { iconTint = Ui.tint(pal.muted) })
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(host.dictation.micButton(box))   // 1.5.5: dictate instead of typing (rt-001308af7ada)
         bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send") { send() }.apply { iconTint = Ui.tint(pal.accent) })
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         attach.key = draftKey
@@ -113,6 +114,7 @@ class Composer(
     }
 
     private fun send() {
+        host.dictation.stopIf(box)   // never sends on its own; a send ends the dictation first
         val text = box.text.toString().trim()
         if (text.isEmpty() && attach.isEmpty) return
         box.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM

@@ -62,6 +62,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
         val col = Ui.vbox(host)
         note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
         note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        // The first /api/workers answer took 15 to 25 s on the Tab (rt-001308af7ada): say so instead of a blank tab.
+        note.text = LOADING
         col.addView(note)
         list.setPadding(Ui.dp(host, 12), Ui.dp(host, 4), Ui.dp(host, 12), Ui.dp(host, 96))   // room for the + button
         col.addView(list)
@@ -92,7 +94,10 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }
     }
 
-    override fun shown() { poller.start(); chat?.start() }
+    override fun shown() {
+        if (last == null && note.text.isNullOrBlank()) note.text = LOADING
+        poller.start(); chat?.start()
+    }
     override fun hidden() { poller.stop(); chat?.stop() }
     override fun textSizeChanged() { last?.let { render(it) } }
 
@@ -349,9 +354,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }.start()
         val actions = Ui.hbox(host).apply { gravity = Gravity.END; setPadding(0, Ui.dp(host, 16), 0, 0) }
         actions.addView(draftImages.button().apply { iconTint = Ui.tint(pal.muted) })
+        actions.addView(host.dictation.micButton(brief))   // 1.5.5: dictate the brief (rt-001308af7ada)
         actions.addView(android.widget.Space(host), LinearLayout.LayoutParams(0, 1, 1f))
         actions.addView(Ui.button(host, "Cancel", "text", compact = true) { d.dismiss() })
         actions.addView(Ui.button(host, "Start", "filled", R.drawable.ic_add, compact = true) {
+            host.dictation.stopIf(brief)
             val text = brief.text?.toString()?.trim() ?: ""
             if (text.isEmpty()) { briefLayout.error = "Write what the worker should do."; return@button }
             if (text.length > 4000) { briefLayout.error = "Keep it under 4,000 characters."; return@button }
@@ -402,4 +409,6 @@ class WorkersTab(private val host: MainActivity) : Tab {
             }
         }.start()
     }
+
+    private companion object { const val LOADING = "Loading workers…" }
 }

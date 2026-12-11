@@ -67,6 +67,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
             setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 18), Ui.dp(host, 12))
         }
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(host.dictation.micButton(box))   // 1.5.5 (rt-001308af7ada)
         bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }.apply { iconTint = Ui.tint(pal.accent) })
         root.addView(bar)
     }
@@ -236,6 +237,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
     }
 
     private fun send() {
+        host.dictation.stopIf(box)
         val text = box.text.toString().trim()
         val w = web ?: return
         if (text.isEmpty()) return

@@ -160,8 +160,12 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         super.onDestroy()
     }
 
+    /** Called as the lock cover goes up (rt-001308af7ada: a dictation stops, so the mic never listens behind it). */
+    protected open fun onLocked() {}
+
     private fun showCover() {
         if (cover != null) return
+        onLocked()
         appContent()?.apply {
             visibility = View.INVISIBLE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

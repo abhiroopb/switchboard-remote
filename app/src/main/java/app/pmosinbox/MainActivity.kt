@@ -139,6 +139,47 @@ class MainActivity : LockedActivity() {
         }
     }
 
+    /** Dictation into any composer (rt-001308af7ada), one at a time. */
+    val dictation by lazy { Dictation(this) }
+
+    override fun onLocked() { dictation.stop() }
+
+    fun micAllowed(): Boolean = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private var micThen: (() -> Unit)? = null
+
+    /** RECORD_AUDIO, asked at the first tap on a mic. After "don't ask again" Android shows no prompt, so the app
+     *  offers Settings instead; a refusal is said plainly and never crashes. */
+    fun askMic(then: () -> Unit) {
+        if (prefs.micAsked && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            track(MaterialAlertDialogBuilder(this)
+                .setTitle(DictationLogic.SETTINGS_TITLE)
+                .setMessage(DictationLogic.SETTINGS_BODY)
+                .setPositiveButton("Open settings") { _, _ ->
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                    } catch (e: Exception) { }
+                }
+                .setNegativeButton("Cancel", null)
+                .show())
+            return
+        }
+        micThen = then
+        prefs.micAsked = true
+        keepDialogsWhileAway()   // the new-worker sheet stays open behind Android's prompt
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MIC) return
+        keepDialogsWhileAway(false)
+        val then = micThen
+        micThen = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) then?.invoke()
+        else snack(window.decorView, DictationLogic.PERMISSION)
+    }
+
     private val inbox by lazy { InboxTab(this) }
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
@@ -205,6 +246,7 @@ class MainActivity : LockedActivity() {
 
     override fun onPause() {
         window.decorView.removeCallbacks(statusTick)
+        dictation.stop()   // leaving the screen ends a dictation; the words stay in the box
         super.onPause()
     }
 
@@ -265,6 +307,7 @@ class MainActivity : LockedActivity() {
 
     override fun onDestroy() {
         if (Api.onReached === reachedHook) Api.onReached = null   // never keep a closed screen alive (code review)
+        dictation.stop()
         inbox.destroy()
         wmux.destroy()
         super.onDestroy()
@@ -744,6 +787,7 @@ class MainActivity : LockedActivity() {
         const val EXTRA_INBOX_ACTION = "inbox_action"
         const val EXTRA_INBOX_LETTER = "inbox_letter"
         const val EXTRA_NONCE = "nonce"
+        private const val REQ_MIC = 8
         private const val STATE_CAMERA_FILE = "camera_file"
         private const val STATE_CAMERA_KEY = "camera_key"
         const val EXTRA_WMUX_PAIR = "wmux_pair"

@@ -82,6 +82,12 @@ class Prefs(context: Context) {
             sp.edit().putString("notify_nonce", it).commit()
         }
 
+    /** The microphone was asked for once (rt-001308af7ada): after that, a refusal with no rationale is "don't ask
+     *  again", and the mic offers Settings instead of a prompt Android no longer shows. */
+    var micAsked: Boolean
+        get() = sp.getBoolean("mic_asked", false)
+        set(v) = sp.edit().putBoolean("mic_asked", v).apply()
+
     val base: String? get() = host?.let { "https://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }
