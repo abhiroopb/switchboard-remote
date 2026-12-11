@@ -38,7 +38,8 @@ struct WorkersView: View {
                     Button("New worker", systemImage: "plus") { newWorker = true }
                 }
             }
-            .navigationTitle("Workers")
+            // The Header row already says Workers, so the bar shows only the New worker button.
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
         } detail: {
             if let ref = selected, let w = model.workers.first(where: { $0.ref == ref }) {

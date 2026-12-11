@@ -35,7 +35,7 @@ final class SwitchboardUITests: XCTestCase {
         app.launchArguments = ["-tab", "cos"]
         app.launch()
         XCTAssertTrue(Self.find(app, "Started").waitForExistence(timeout: 20))
-        app.tabBars.buttons["Workers"].tap()
+        app.buttons["Workers"].firstMatch.tap()
         XCTAssertTrue(Self.find(app, "Trip Planning").waitForExistence(timeout: 10))
     }
 }
