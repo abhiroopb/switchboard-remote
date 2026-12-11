@@ -21,7 +21,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HttpsURLConnection
 
 /**
  * Watches the inbox for new push events over Tailscale and shows each as an Android notification.
@@ -34,6 +33,8 @@ import javax.net.ssl.HttpsURLConnection
 class InboxWatchService : Service() {
 
     companion object {
+        /** The Inbox badge while another tab is open (1.5.6, code review: it froze until the Inbox tab rendered). */
+        @Volatile var onWaiting: ((Int) -> Unit)? = null
         const val CH_WATCH = "watch"
         const val CH_ASKS = "asks"
         const val CH_DONE = "done"
@@ -131,7 +132,12 @@ class InboxWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val ongoing = ongoing("Connecting to the inbox…")
+        // 1.5.6 (rt-6fba775f0425; Abhi, Dec 11: "I keep seeing this connecting to the inbox thing"): every app open
+        // calls start again, and this used to put "Connecting to the inbox…" back while the watch kept its last line,
+        // so the next poll's same "Connected" line was skipped as unchanged and Connecting stayed up for good. A running
+        // watch now re-shows its current line; a new one says Reconnecting with the last time it reached the laptop.
+        val ongoing = current ?: ongoing(Reach.watchText(System.currentTimeMillis(), prefs.lastOkAt, 0L, "", ::clock))
+            .also { lastOngoing = "" }
         // rt-001308af7ada: when Android restarts this sticky service from the background (after a low-memory kill),
         // Android 12+ can refuse the foreground start unless the app is exempt from battery optimization
         // (ForegroundServiceStartNotAllowedException). Uncaught, that crashed the app; now the service stops cleanly
@@ -235,9 +241,7 @@ class InboxWatchService : Service() {
                     if (!result.why.startsWith("HTTP ") || serverDown) reach(reached = false, serverDown = serverDown)
                     val since = prefs.reachFailSince
                     val now = System.currentTimeMillis()
-                    setOngoing(if (since > 0 && now - since >= Reach.WARN_AFTER_MS)
-                        "Can't reach the laptop for ${Reach.duration((now - since) / 60_000)} (${result.why})"
-                    else "Waiting for the laptop over Tailscale (${result.why})")
+                    setOngoing(Reach.watchText(now, prefs.lastOkAt, since, result.why, ::clock))
                     failing = true
                     backoff = waitOut(backoff)
                 }
@@ -335,7 +339,7 @@ class InboxWatchService : Service() {
         noCookie = 0
         val after = prefs.lastEventId
         val wait = if (after < 0) 0 else WAIT_S
-        val conn = URL("$base/api/events?after=$after&wait=$wait").openConnection() as HttpsURLConnection
+        val conn = URL("$base/api/events?after=$after&wait=$wait").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 20_000
             conn.readTimeout = (WAIT_S + 25) * 1000
@@ -469,15 +473,23 @@ class InboxWatchService : Service() {
 
     private var lastOngoing = ""
 
+    /** The ongoing notification on screen now, so a repeated start shows the true line (1.5.6). */
+    @Volatile private var current: Notification? = null
+
+    private fun clock(at: Long): String = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(at))
+
     private fun setOngoing(text: String) {
         if (text == lastOngoing) return
         lastOngoing = text
-        post(ONGOING_ID, ongoing(text))
+        val n = ongoing(text)
+        current = n
+        post(ONGOING_ID, n)
     }
 
     /** The laptop's `waiting` summary (protocol 8); null on protocol 7 or when it is empty, which keeps the 1.3 text. */
     private fun waiting(o: JSONObject?): Ongoing.Waiting? {
         if (o == null || !o.has("count")) return null
+        onWaiting?.invoke(o.optInt("count"))
         val lines = o.optJSONArray("lines")
         val rec = o.optJSONObject("recommended")
         return Ongoing.Waiting(o.optInt("count"), o.optString("title").take(120), o.optString("text").take(600),
@@ -533,7 +545,9 @@ class InboxWatchService : Service() {
             val sig = Ongoing.signature(waiting)
             if (sig == lastOngoing) return
             lastOngoing = sig
-            post(ONGOING_ID, waitingNotification(waiting))
+            val n = waitingNotification(waiting)
+            current = n
+            post(ONGOING_ID, n)
             return
         }
         setOngoing(when {

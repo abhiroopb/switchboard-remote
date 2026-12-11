@@ -116,5 +116,20 @@ class ReachTest {
         w.begin(t0 + 81_000); w.end()
         assertTrue(!w.stalled(t0 + 300_000))             // a long wait between tries (backoff) never counts
     }
+
+    // 1.5.6 (rt-6fba775f0425): the ongoing line never says Connecting once the laptop has answered before.
+    private val clock = { _: Long -> "8:05 AM" }
+
+    @Test fun watchTextConnectingOnlyBeforeAnyAnswer() {
+        assertEquals("Connecting to the inbox…", Reach.watchText(t0, 0L, 0L, "", clock))
+        assertEquals("Reconnecting… last connected 8:05 AM", Reach.watchText(t0, t0 - 30 * min, 0L, "", clock))
+    }
+
+    @Test fun watchTextReconnectingThenCantReach() {
+        assertEquals("Reconnecting… last connected 8:05 AM (SocketTimeoutException)",
+            Reach.watchText(t0, t0 - 2 * min, t0 - 2 * min, "SocketTimeoutException", clock))
+        assertEquals("Can't reach the laptop for 12 min · last connected 8:05 AM (HTTP 502)",
+            Reach.watchText(t0, t0 - 12 * min, t0 - 12 * min, "HTTP 502", clock))
+    }
 }
 

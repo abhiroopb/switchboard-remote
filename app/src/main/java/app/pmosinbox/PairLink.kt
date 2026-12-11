@@ -12,7 +12,7 @@ import java.net.URLDecoder
  * only the host and port, never the code.
  */
 data class PairLink(val host: String, val port: Int, val code: String) {
-    val base: String get() = "https://$host:$port"
+    val base: String get() = "${scheme(host)}://$host:$port"
     val pairUrl: String get() = "$base/pair?code=$code"
     val shownCode: String get() = code.substring(0, 4) + "-" + code.substring(4)
 

@@ -40,6 +40,14 @@ import org.json.JSONObject
  *   accessibility actions.
  * - A laptop still on protocol 7 gets the 1.3 list with the new layout: no sections, no swipes.
  *
+ * Switchboard 1.5.6 (rt-6fba775f0425; Abhi, Dec 11 2026: "I need a to do list in my inbox. So it's split between what
+ * needs me, what's been done, and a to do list that would include things that I need to do in the physical world"):
+ * - Three sections, Needs you, Done and To-do (Dismissed shows only when something is dismissed). To-do is his own
+ *   open to-dos from the laptop's list ("todos", protocol 10), grouped Overdue or P0, Today, This week, Later and No
+ *   date, each with its priority and due day. Done on one closes it on the laptop (/api/inbox/act). The box under the
+ *   list adds one, typed or dictated (/api/inbox/todo). A laptop without "todos" shows no To-do section, and the
+ *   quiet Later row it sends to older apps is not drawn here when "todos" is present.
+ *
  * Kept from 1.2.2: every answer carries a client id and a lost reply is retried with it (never sent twice); a list
  * the laptop cannot refresh says so at the top and dims.
  */
@@ -98,8 +106,12 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private val toggle = MaterialButtonToggleGroup(host).apply { isSingleSelection = true; isSelectionRequired = true }
     private val segNeeds = seg("Needs you", "needs")
-    private val segDone = seg("Done for you", "done")
+    private val segDone = seg("Done", "done")
+    private val segTodo = seg("To-do", "todo")
     private val segDismissed = seg("Dismissed", "dismissed")
+    /** Adds one of the owner's own to-dos (1.5.6): words only, typed or dictated. Shown under the To-do list. */
+    private val todoComposer = Composer(host, "Add a to-do: type or tap the mic", "todo:add",
+        withImages = false) { text, _ -> addTodo(text) }
     private val header = Ui.hbox(host).apply {
         val side = Ui.dp(host, if (tablet) 16 else 12)
         setPadding(side, Ui.dp(host, 8), side, Ui.dp(host, 8))
@@ -110,12 +122,13 @@ class InboxTab(private val host: MainActivity) : Tab {
     init {
         toggle.addView(segNeeds)
         toggle.addView(segDone)
+        toggle.addView(segTodo)
         toggle.addView(segDismissed)
         toggle.check(segNeeds.id)
         // The three segments share the header's width, so its right edge is the cards' right edge (1.4.1 scrolled it
         // sideways and cut "Dismissed" off on the Pixel).
         header.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        for (b in listOf(segNeeds, segDone, segDismissed)) b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        for (b in listOf(segNeeds, segDone, segTodo, segDismissed)) b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         val scroll = ScrollView(host).apply { isFillViewport = true; addView(list) }
         swipe.addView(scroll)
         swipe.setOnRefreshListener { poller.now() }
@@ -123,6 +136,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         val left = Ui.vbox(host)
         left.addView(header)
         left.addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        left.addView(todoComposer.view)
+        todoComposer.setVisible(false)
         if (tablet) {
             val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))   // list and detail share the width: 44 / 56
@@ -188,7 +203,9 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private fun needs(json: JSONObject) = arr(json, "asks", "steps")
-    private fun allItems(json: JSONObject) = arr(json, "asks", "steps", "done", "dismissed")
+    private fun allItems(json: JSONObject) = arr(json, "asks", "steps", "done", "dismissed", "todos")
+    /** A laptop with the To-do section (protocol 10). Its `later` row is for older apps only. */
+    private fun hasTodos(json: JSONObject) = json.has("todos")
     private fun current(key: String): JSONObject? = last?.let { j -> allItems(j).firstOrNull { it.optString("key") == key } }
 
     /** A list straight from the laptop: the only thing that clears the stale banner. */
@@ -246,35 +263,49 @@ class InboxTab(private val host: MainActivity) : Tab {
         swipe.isRefreshing = false
         val later = arr(json, "later")
         val laterKeys = later.map { it.optString("key") }.toSet()
-        val inPlace = arr(json, "asks", "steps", "done").map { it.optString("key") }.toSet()
+        val inPlace = arr(json, "asks", "steps", "done", "todos").map { it.optString("key") }.toSet()
         // A card hidden here stays hidden until the laptop's list moves it (or the swipe is undone).
         hiddenHere.retainAll { it in inPlace && it !in laterKeys }
         val allKeys = allItems(json).map { it.optString("key") }.toSet()
         val jobs = json.optJSONArray("answers") ?: JSONArray()
-        val jobKeys = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("key") }.toSet()
         jobClients = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("client_id") }.filter { it.isNotEmpty() }.toSet()
         // A local line stays until the laptop's own answer row takes over (same client id, or the ask's key) or the
         // ask has gone; a line still in its Undo window or checking a lost reply stays.
-        pending.entries.retainAll { (k, p) -> p.held || (p.clientId !in jobClients && (p.checking || (k in allKeys && k !in jobKeys))) }
+        pending.entries.retainAll { (k, p) -> p.held || (p.clientId !in jobClients && (p.checking || k in allKeys)) }
 
-        val visible = { items: List<JSONObject> -> items.filter { val k = it.optString("key"); k !in pending && k !in hiddenHere } }
+        // One section per card (1.5.6, rt-6fba775f0425): the laptop enforces it; a card id that still comes twice
+        // shows once, in the first section that has it (Needs you, Done, Dismissed, To-do).
+        val placed = HashSet<String>()
+        val visible = { items: List<JSONObject> -> items.filter { val k = it.optString("key")
+            k !in pending && k !in hiddenHere && placed.add(it.optString("card_id").ifBlank { k }) } }
         val needs = visible(needs(json))
         val done = visible(arr(json, "done"))
         val dismissed = visible(arr(json, "dismissed"))
-        // The count is the laptop's counts.needs_you, less what this device has just sent or swiped.
-        val goneHere = needs(json).count { val k = it.optString("key"); k in pending || k in hiddenHere }
-        val needsN = json.optJSONObject("counts")?.optInt("needs_you", -1)?.takeIf { it >= 0 }
-            ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.size
-        host.setBadge(MainActivity.TAB_INBOX, needsN)
+        val todos = visible(arr(json, "todos"))
+        val withTodos = hasTodos(json)
+        // The badge is what waits on you: the laptop's counts.waiting (1.5.6; needs_you on older laptops), less what
+        // this device has just sent or swiped. The section label counts the cards it shows, so the two always match
+        // what is on screen ("Going with default" cards sit in Needs you but wait on nobody).
+        val waitsHere = { it: JSONObject -> it.optString("group") != "defaulted" }
+        val goneHere = needs(json).count { val k = it.optString("key"); waitsHere(it) && (k in pending || k in hiddenHere) }
+        val counts = json.optJSONObject("counts")
+        val badgeN = (counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", -1)?.takeIf { it >= 0 })
+            ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.count(waitsHere)
+        host.setBadge(MainActivity.TAB_INBOX, badgeN)
+        val needsN = needs.size
 
         header.visibility = if (v8) View.VISIBLE else View.GONE
         if (!v8) section = "needs"
         segNeeds.text = "Needs you · $needsN"
-        segDone.text = "Done for you · ${done.size}"
+        segDone.text = "Done · ${done.size}"
+        segTodo.text = "To-do · ${todos.size}"
+        segTodo.visibility = if (withTodos) View.VISIBLE else View.GONE
+        if (section == "todo" && !withTodos) section = "needs"
         segDismissed.text = "Dismissed · ${dismissed.size}"
         segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
         if (section == "dismissed" && dismissed.isEmpty() && !segDismissed.isChecked) section = "needs"
-        toggle.check(when (section) { "done" -> segDone.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
+        toggle.check(when (section) { "done" -> segDone.id; "todo" -> segTodo.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
+        todoComposer.setVisible(section == "todo")
 
         list.removeAllViews()
         cards.clear()
@@ -291,12 +322,12 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
         pending.values.forEach { list.addView(statusLine(it.text(), "sending")) }
 
-        val shown = when (section) { "done" -> done; "dismissed" -> dismissed; else -> needs }
+        val shown = when (section) { "done" -> done; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
         if (shown.isEmpty()) list.addView(empty())
-        else if (section == "needs" && v8) groups(shown)
+        else if ((section == "needs" && v8) || section == "todo") groups(shown, single = section == "needs")
         else shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
         if (section == "needs") {
-            if (later.isNotEmpty()) list.addView(laterRow(json.optString("later_line"), later))
+            if (later.isNotEmpty() && !withTodos) list.addView(laterRow(json.optString("later_line"), later))
             val folded = json.optString("folded")
             if (folded.isNotBlank()) {
                 list.addView(Ui.text(host, "Not in this list: $folded.", 13f * scale, pal.muted).apply {
@@ -311,7 +342,9 @@ class InboxTab(private val host: MainActivity) : Tab {
             val keep = sel != null && detailFor?.substringBeforeLast('@') == sel && sel !in pending && sel !in hiddenHere &&
                 shown.none { it.optString("key") == sel }
             if (keep) {
-                if (allItems(json).none { it.optString("key") == sel }) settled(sel!!)
+                // 1.5.6 (code review): a card that moved section says where it went, never sits there unexplained.
+                val moved = sectionOf(json, sel!!)
+                if (moved == null) settled(sel) else noteOnPage(sel, "This card is now in $moved.")
             } else {
                 val pick = shown.firstOrNull { it.optString("key") == selected } ?: shown.firstOrNull()
                 selected = pick?.optString("key")
@@ -407,6 +440,9 @@ class InboxTab(private val host: MainActivity) : Tab {
         val (title, line) = when (section) {
             "done" -> "Nothing new done for you" to "Finished reports to read show up here."
             "dismissed" -> "Nothing dismissed" to "Questions you swipe away wait here, still answerable."
+            "todo" -> if (last?.optBoolean("todos_error") == true)
+                "Could not read your to-do list" to "The laptop could not read it just now. Pull down to try again."
+                else "Nothing on your to-do list" to "Your own steps show here: book, buy, sign, restart. Add one below."
             else -> "Nothing waiting on you" to "New asks show up here and as a notification."
         }
         addView(android.widget.ImageView(host).apply {
@@ -452,7 +488,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         top.addView(Ui.text(host, who(item), 13f * scale, pal.muted, bold = true, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val age = item.optString("age")
-        if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, pal.muted))
+        if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, if (item.optBoolean("overdue")) pal.error else pal.muted,
+            bold = item.optBoolean("overdue")))
         if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }.apply {
             iconTint = Ui.tint(pal.muted)
         })
@@ -467,7 +504,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             body.addView(Ui.text(host, mdText(situation(item) ?: item.optString("ask")), 16f * scale, pal.ink, maxLines = 4).apply {
                 setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
             })
-            if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
+            if (item.optString("group") in NOTE_GROUPS) item.optString("note").takeIf { it.isNotBlank() }?.let {
                 body.addView(Ui.text(host, mdText(it), 13f * scale, pal.muted, maxLines = 3).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) })
             }
             item.optString("dismissed_at").takeIf { it.isNotBlank() }?.let {
@@ -534,8 +571,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         val tags = mutableListOf<String>()
         // On a defaulted card the worker already went on with the default: that option reads "Already done" (1.4).
         val wentWith = item.optString("group") == "defaulted" && o.optBoolean("default")
-        if (o.optBoolean("lean") && !wentWith) tags.add("Recommended")
-        if (wentWith) tags.add("Already done")
+        val chosen = o.optBoolean("chosen")
+        if (o.optBoolean("lean") && !wentWith && !chosen) tags.add("Recommended")
+        if (chosen) tags.add("Your choice")
+        else if (wentWith) tags.add(if (item.optString("section") == "needs_you" || item.optString("group_title").startsWith("Going")) "Going with this" else "Already done")
         else if (!anyLean && o.optBoolean("default")) tags.add("Default")
         if (o.optBoolean("owner_only")) tags.add("Your step")
         val lean = o.optBoolean("lean") && !wentWith
@@ -708,7 +747,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         pageBannerKey = key
 
         val box = Ui.vbox(host, 20, 8)
-        if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
+        if (item.optString("group") in NOTE_GROUPS) item.optString("note").takeIf { it.isNotBlank() }?.let {
             box.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 8)); linksOn() })
         }
         if (isDone(item)) box.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
@@ -796,7 +835,8 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Done on an owner step: protocol 8 through /act (it may carry a continuation), protocol 7 through /dismiss. */
     private fun done(item: JSONObject) {
-        val line = "Closing the step for ${item.optString("workstream_name")}"
+        val line = if (item.optString("kind") == "todo") "Marking done: ${item.optString("title")}"
+            else "Closing the step for ${item.optString("workstream_name")}"
         if (v8) send(item, JSONObject().put("action", "done"), line, "/api/inbox/act")
         else send(item, JSONObject(), line, "/api/inbox/dismiss")
     }
@@ -812,6 +852,36 @@ class InboxTab(private val host: MainActivity) : Tab {
             "mark_read" -> send(item, JSONObject().put("action", id), "Marking read: $who", "/api/inbox/act")
             else -> send(item, JSONObject().put("action", id), "Sending to $who: ${a.optString("label")}", "/api/inbox/act")
         }
+    }
+
+    /** Adds one of the owner's own to-dos (1.5.6). A lost reply is asked again with the same client id, so a slow
+     *  laptop never adds it twice; a refusal gives the words back to the box. */
+    private fun addTodo(text: String) {
+        val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val body = JSONObject().put("text", text).put("client_id", clientId)
+        mine[clientId] = System.currentTimeMillis()
+        host.snack(frame, "Adding: $text")
+        Thread {
+            var code = 0
+            var json = JSONObject()
+            for (wait in longArrayOf(0, 2_000, 5_000, 10_000)) {
+                if (wait > 0) try { Thread.sleep(wait) } catch (e: InterruptedException) { }
+                code = try { host.api.postJson("/api/inbox/todo", body, timeoutS = 20).also { json = it.second }.first }
+                    catch (e: Api.Unpaired) { -1 } catch (e: Exception) { 0 }
+                if (code != 0 && code < 500) break
+            }
+            host.runOnUiThread {
+                when {
+                    code in 200..299 -> json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
+                    code == 0 || code >= 500 -> host.snack(frame, "Not confirmed: the laptop did not answer. Check the list before adding it again.")
+                    else -> {
+                        todoComposer.restore(text, emptyList())
+                        host.snack(frame, json.optString("text").ifBlank { if (code == -1) "Not paired. Open the menu and pair again." else "Not added (HTTP $code)." })
+                    }
+                }
+                poller.now()
+            }
+        }.start()
     }
 
     /** Swipe left (dismiss) or right (later, 3 hours): the card leaves at once, with Undo. */
@@ -967,6 +1037,12 @@ class InboxTab(private val host: MainActivity) : Tab {
                     // The laptop's own answer row already showed up: that is the outcome, no extra line.
                     mark.clientId in jobClients -> accepted?.invoke()
                     // Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so.
+                    // A to-do that changed or was closed elsewhere: the laptop's own words, no answer page (1.5.6).
+                    code == 409 && item.optString("kind") == "todo" -> {
+                        if (pending[key] === mark) pending.remove(key)
+                        last?.let { render(it) }
+                        host.snack(frame, json.optString("text").ifBlank { "That to-do changed or is already done." })
+                    }
                     code == 409 -> {
                         if (pending[key] === mark) pending.remove(key)
                         restore?.invoke()
@@ -995,6 +1071,22 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     /** The open question left the list: the page stays, with a line saying so. */
+    private fun sectionOf(json: JSONObject, key: String): String? {
+        val names = listOf("asks" to "Needs you", "steps" to "Needs you", "done" to "Done", "dismissed" to "Dismissed",
+            "todos" to "To-do")
+        val id = cardId(key)
+        return names.firstOrNull { (name, _) -> arr(json, name).any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id } }?.second
+    }
+
+    /** The laptop's stable card id (protocol 10): one per task and question, whatever its key's prefix. */
+    private fun cardId(key: String): String =
+        Regex("^[qgak]:(rt-[0-9a-f]{12}):(q\\d+)$").find(key)?.let { "c:${it.groupValues[1]}:${it.groupValues[2]}" } ?: key
+
+    private fun noteOnPage(key: String, text: String) {
+        pageNotes[key] = text
+        pageBanner?.takeIf { pageBannerKey == key }?.apply { this.text = text; visibility = View.VISIBLE }
+    }
+
     private fun settled(key: String) {
         if (pageNotes[key] == null) pageNotes[key] = SETTLED
         pageBanner?.takeIf { pageBannerKey == key }?.apply { text = pageNotes[key]; visibility = View.VISIBLE }
@@ -1002,26 +1094,23 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Needs you in groups (1.4): worker questions and steps, then CoS asked in chat, Due today, and Went with
      *  default, each under a sub-header with its count. Went with default is one row until tapped. */
-    private fun groups(shown: List<JSONObject>) {
+    private fun groups(shown: List<JSONObject>, single: Boolean = true) {
         // 1.5: a laptop from Dec 10 2026 sends only live asks here, all in one group. One group needs no sub-header:
         // the Needs you tab already names it and counts it, and the first card then lines up with the detail pane.
-        if (shown.map { it.optString("group") }.distinct().size == 1 && shown.first().optString("group") != "defaulted") {
+        // To-do (1.5.6) always shows its group headers: they carry the due order.
+        if (single && shown.map { it.optString("group") }.distinct().size == 1 && shown.first().optString("group") != "defaulted") {
             shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
             return
         }
         val known = listOf("", "cos", "todo", "defaulted")
         val order = known + shown.map { it.optString("group") }.filter { it !in known }.distinct()
-        val fallback = mapOf("" to "From your workers", "cos" to "CoS asked in chat", "todo" to "Due today", "defaulted" to "Went with default: change?")
+        val fallback = mapOf("" to "From your workers", "cos" to "CoS asked in chat", "todo" to "Due today", "defaulted" to "Going with default")
         for (g in order) {
             val items = shown.filter { it.optString("group") == g }
             if (items.isEmpty()) continue
             val title = items.first().optString("group_title").ifBlank { fallback[g] ?: g }
-            if (g == "defaulted") {
-                list.addView(groupHeader("$title (${items.size})", collapsible = true, open = defaultedOpen))
-                if (!defaultedOpen) continue
-            } else {
-                list.addView(groupHeader("$title · ${items.size}", collapsible = false, open = true))
-            }
+            // 1.5.6: Going with default is always open (Abhi, Dec 11 2026: a folded row hid the Tab question).
+            list.addView(groupHeader("$title · ${items.size}", collapsible = false, open = true))
             items.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
         }
     }
@@ -1046,6 +1135,8 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     companion object {
+        /** Groups whose note says where the card stands: going with its default, what you chose, or why it was kept. */
+        val NOTE_GROUPS = setOf("defaulted", "answered", "kept")
         const val SETTLED = "This settled while you were typing: the worker went on with its default. Your answer will still reach it."
         const val ANSWERED = "This was answered elsewhere. Nothing was sent."
         /** How long a send waits with Undo before it goes. */

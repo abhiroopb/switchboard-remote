@@ -87,6 +87,20 @@ object Reach {
         }
     }
 
+    /**
+     * The ongoing "Watching the inbox" line while the laptop does not answer (1.5.6, rt-6fba775f0425; Abhi, Dec 11:
+     * "I keep seeing this connecting to the inbox thing"): never "Connecting" once it has answered before, always the
+     * last time it answered. `clock` formats a time of day on this device.
+     */
+    fun watchText(now: Long, lastOkAt: Long, failSince: Long, why: String, clock: (Long) -> String): String {
+        val tail = if (why.isBlank()) "" else " ($why)"
+        if (lastOkAt <= 0L) return "Connecting to the inbox…$tail"
+        val seen = "last connected ${clock(lastOkAt)}"
+        return if (failSince > 0 && now - failSince >= WARN_AFTER_MS)
+            "Can't reach the laptop for ${duration((now - failSince) / 60_000)} · $seen$tail"
+        else "Reconnecting… $seen$tail"
+    }
+
     fun duration(mins: Long): String = when {
         mins < 120 -> "$mins min"
         mins < 48 * 60 -> "${mins / 60} h"

@@ -7,6 +7,9 @@ plugins {
 // version. Only ever installed on the Galaxy Tab over adb; the published release is built without it, and
 // scripts/release-check.sh refuses an APK whose version ends in -test.
 val sbTestBuild = (project.findProperty("sbTestBuild") as String?) == "true"
+// The Tab test harness (`-PsbSandbox=true`, debug only): the preview build talks to a sandboxed laptop server on
+// 127.0.0.1 over `adb reverse` instead of showing invented data. Never in a release.
+val sbSandbox = (project.findProperty("sbSandbox") as String?) == "true"
 
 android {
     namespace = "app.pmosinbox"
@@ -16,8 +19,8 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.5.5"
+        versionCode = 16
+        versionName = "1.5.6"
         buildConfigField("boolean", "TEST_NO_LOCK", sbTestBuild.toString())
     }
 
@@ -30,8 +33,10 @@ android {
         debug {
             applicationIdSuffix = ".preview"
             versionNameSuffix = "-preview"
+            buildConfigField("boolean", "SB_SANDBOX", sbSandbox.toString())
         }
         release {
+            buildConfigField("boolean", "SB_SANDBOX", "false")
             isMinifyEnabled = false
             // Sideload build, signed with the build machine's debug keystore (ANDROID_USER_HOME/debug.keystore)
             // so the APK installs directly and Obtainium updates it in place. No key or secret is in the APK.

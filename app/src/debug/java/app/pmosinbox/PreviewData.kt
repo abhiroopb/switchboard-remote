@@ -12,6 +12,10 @@ object PreviewData {
     @JvmStatic
     fun install(context: Context) {
         val prefs = Prefs(context)
+        if (BuildConfig.SB_SANDBOX) {   // the Tab test harness: the real app against a sandboxed laptop, no lock
+            prefs.lockEnabled = false
+            return
+        }
         prefs.host = "laptop.example-tailnet.ts.net"
         prefs.paired = true
         prefs.inboxCookie = "preview"
@@ -140,6 +144,16 @@ object PreviewData {
         .put("actions", actions).put("composer", JSONObject().put("enabled", composer).put("hint", "Answer in your own words"))
         .put("swipe", JSONObject().put("dismiss", true).put("later", later))
 
+    private val todoGroups = mapOf("now" to "Overdue or P0", "today" to "Today", "week" to "This week", "later" to "Later",
+        "undated" to "No date")
+
+    private fun todo(key: String, emoji: String, name: String, title: String, age: String, group: String,
+                     overdue: Boolean = false, body: String = "") =
+        item("t:$key", "todo", emoji, name, title, age, body = body.ifBlank { "**${age.substringAfter(" · ")}** · ${age.substringBefore(" · ")}" },
+            actions = JSONArray().put(action("done", "Done", "Marks the to-do done on your PM OS to-do list.", "outlined")),
+            section = "todo", title = title, composer = false, group = group, groupTitle = todoGroups[group] ?: "",
+            later = false).put("swipe", JSONObject().put("dismiss", false).put("later", false)).put("overdue", overdue)
+
     private fun inbox(): JSONObject {
         val asks = JSONArray()
             .put(item("a1", "question", "🧳", "Trip Planning", "You pick the Saturday train. Both have two seats together.", "8 min ago",
@@ -183,9 +197,19 @@ object PreviewData {
                 JSONArray().put(opt("a", "You take window seats", "The worker asks for windows when it books.", lean = true, reason = "Better views on the coast"))
                     .put(opt("b", "You take aisle seats", "The worker asks for aisles when it books.")))
                 .put("dismissed_at", java.time.Instant.now().minusSeconds(3600).toString()))
-        return JSONObject().put("version", "p1").put("protocol", 8)
-            .put("asks", asks).put("steps", steps).put("done", done).put("dismissed", dismissed)
-            .put("counts", JSONObject().put("needs_you", 3).put("done_for_you", 3).put("dismissed", 1))
+        // 1.5.6 (rt-6fba775f0425): the owner's own to-dos, in the laptop's order and groups.
+        val todos = JSONArray()
+            .put(todo("o1", "🌱", "Garden Watering", "Turn the back tap off before the frost", "P1 · Overdue · Wed Dec 9", "now", true))
+            .put(todo("o2", "📦", "Moving House", "Sign for the storage unit key", "P0 · Due Mon Dec 14", "now"))
+            .put(todo("o3", "🧳", "Trip Planning", "Book the bus from Singapore to Kuala Lumpur for Dec 19, back Dec 22", "P1 · Due today", "today",
+                body = "**Due today** · P1\n\nWorkstream: Trip Planning\n\nNo booking found yet. The hotel check-in is Dec 19, 3 PM."))
+            .put(todo("o4", "🛠️", "Bike Repair", "Drop the bike at the shop before noon", "P2 · Due today", "today"))
+            .put(todo("o5", "🧳", "Trip Planning", "Submit the arrival card for the Dec 19 stay", "P1 · Due Thu Dec 17", "week"))
+            .put(todo("o6", "📚", "Reading List", "Return the two library books", "P2 · Due Thu Dec 31", "later"))
+            .put(todo("o7", "☑️", "To-do", "Photograph the house for insurance", "P3 · No date", "undated"))
+        return JSONObject().put("version", "p1").put("protocol", 10)
+            .put("asks", asks).put("steps", steps).put("done", done).put("dismissed", dismissed).put("todos", todos)
+            .put("counts", JSONObject().put("needs_you", 3).put("done_for_you", 3).put("dismissed", 1).put("todo", 7))
             .put("later", JSONArray()).put("later_line", "")
             .put("answers", JSONArray().put(JSONObject().put("id", "j0").put("key", "x0").put("state", "sent").put("client_id", "")
                 .put("text", "Delivered to Trip Planning: a · 9:40 AM train.").put("workstream_name", "Trip Planning").put("label", "a")))

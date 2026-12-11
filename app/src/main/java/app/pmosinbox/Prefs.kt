@@ -92,7 +92,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("mic_denied_for_good", false)
         set(v) = sp.edit().putBoolean("mic_denied_for_good", v).apply()
 
-    val base: String? get() = host?.let { "https://$it:$port" }
+    val base: String? get() = host?.let { "${scheme(it)}://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }
 
@@ -100,3 +100,8 @@ class Prefs(context: Context) {
         val NONCE_LOCK = Any()
     }
 }
+
+
+/** https, always, except the debug build's Tab test harness on 127.0.0.1 (over `adb reverse`, 1.5.6): a release build
+ *  is https only, and its network security config refuses cleartext anyway. */
+internal fun scheme(host: String): String = if (BuildConfig.DEBUG && host == "127.0.0.1") "http" else "https"

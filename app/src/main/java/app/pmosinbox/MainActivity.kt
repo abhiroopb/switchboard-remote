@@ -260,9 +260,12 @@ class MainActivity : LockedActivity() {
         window.decorView.postDelayed(statusTick, 30_000)
         // Back from Settings with the microphone allowed: a later refusal starts over, never a stale "for good".
         if (prefs.micDeniedForGood && micAllowed()) prefs.micDeniedForGood = false
+        // 1.5.6: the Inbox badge follows the watch service's count while another tab is open.
+        InboxWatchService.onWaiting = { n -> runOnUiThread { if (current != TAB_INBOX) setBadge(TAB_INBOX, n) } }
     }
 
     override fun onPause() {
+        InboxWatchService.onWaiting = null
         window.decorView.removeCallbacks(statusTick)
         dictation.stop()   // leaving the screen ends a dictation; the words stay in the box
         super.onPause()

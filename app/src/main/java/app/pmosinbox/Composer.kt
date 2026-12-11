@@ -24,6 +24,8 @@ class Composer(
     private val host: MainActivity,
     hint: String,
     private val draftKey: String?,
+    /** False for a box that takes words only (1.5.6: adding a to-do): no attach button. */
+    private val withImages: Boolean = true,
     private val onSend: (text: String, images: List<Attachments.Item>) -> Unit,
 ) {
     private val pal = Palette(host)
@@ -67,13 +69,13 @@ class Composer(
             gravity = Gravity.BOTTOM
             setPadding(Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 10))
         }
-        bar.addView(attach.button().apply { iconTint = Ui.tint(pal.muted) })
+        if (withImages) bar.addView(attach.button().apply { iconTint = Ui.tint(pal.muted) })
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(host.dictation.micButton(box))   // 1.5.5: dictate instead of typing (rt-001308af7ada)
         bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send") { send() }.apply { iconTint = Ui.tint(pal.accent) })
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         attach.key = draftKey
-        host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)
+        if (withImages) host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)
         view.addView(chipScroll)
         view.addView(stripHolder)
         view.addView(bar)

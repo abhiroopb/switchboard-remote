@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import javax.net.ssl.HttpsURLConnection
 
 /**
  * Native calls to the paired laptop's inbox port, carrying the pairing cookie from the app's own storage. Only ever
@@ -38,11 +37,11 @@ class Api(private val prefs: Prefs) {
         }
     }
 
-    private fun open(path: String, timeoutS: Int): Pair<HttpsURLConnection, String> {
+    private fun open(path: String, timeoutS: Int): Pair<HttpURLConnection, String> {
         val base = prefs.base ?: throw Unpaired()
         require(path.startsWith("/")) { "path" }
         val cookie = prefs.inboxCookie ?: throw Unpaired()
-        val conn = URL(base + path).openConnection() as HttpsURLConnection
+        val conn = URL(base + path).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = timeoutS * 1000
         conn.instanceFollowRedirects = false
@@ -170,7 +169,7 @@ class Api(private val prefs: Prefs) {
          * back in Set-Cookie. Returns null on success, else the reason to show. The cookie is never put in a WebView.
          */
         fun pair(link: PairLink): Pair<String?, String?> {
-            val conn = URL("${link.base}/pair").openConnection() as HttpsURLConnection
+            val conn = URL("${link.base}/pair").openConnection() as HttpURLConnection
             try {
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 30_000
