@@ -34,3 +34,137 @@ jobs:
       - name: swift test
         run: cd "ios/$KIT" && swift test
 
+  app:
+    name: iPhone and iPad (simulator)
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      XCODEGEN_VERSION: "2.42.0"
+      APP: Switchboard
+      KIT: SwitchboardKit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode_*.app
+          XCODE=/Applications/Xcode_26.2.app
+          [ -d "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          XCODEGEN=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          (cd ios && "$XCODEGEN" generate)
+          # The committed project must match project.yml.
+          git diff --exit-code -- ios || { echo "::error::The Xcode project is out of date. Run xcodegen generate in ios/ and commit it."; exit 1; }
+          NEW=$(git ls-files --others --exclude-standard -- ios)
+          if [ -n "$NEW" ]; then echo "::warning::Generated but not committed: $NEW"; fi
+
+      - name: Logic package tests (macOS)
+        run: cd "ios/$KIT" && swift test 2>&1 | xcbeautify
+
+      - name: Pick simulators
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_ENV"
+          import json, re, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          runtimes = []
+          for key, devices in data["devices"].items():
+              m = re.search(r"iOS-(\d+)-(\d+)", key)
+              if m:
+                  runtimes.append(((int(m.group(1)), int(m.group(2))), devices))
+          sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip()
+          want = tuple(int(x) for x in (sdk.split(".") + ["0"])[:2])
+          # The runtime that matches the Xcode SDK first, then older ones, newest first.
+          runtimes = [r for r in runtimes if r[0] <= want] or runtimes
+          runtimes.sort(key=lambda r: r[0], reverse=True)
+          def pick(devices, kind, preferred):
+              named = {d["name"]: d for d in devices if d["name"].startswith(kind)}
+              for name in preferred:
+                  if name in named:
+                      return named[name]
+              return next(iter(sorted(named.values(), key=lambda d: d["name"])), None)
+          for version, devices in runtimes:
+              phone = pick(devices, "iPhone", ["iPhone 17 Pro", "iPhone 16 Pro", "iPhone 17", "iPhone 16"])
+              pad = pick(devices, "iPad", ["iPad Pro 13-inch (M4)", "iPad Air 13-inch (M2)", "iPad Pro 11-inch (M4)"])
+              if phone and pad:
+                  print(f"IOS_VERSION={version[0]}.{version[1]}")
+                  print(f"IPHONE_ID={phone['udid']}")
+                  print(f"IPHONE_NAME={phone['name']}")
+                  print(f"IPAD_ID={pad['udid']}")
+                  print(f"IPAD_NAME={pad['name']}")
+                  break
+          else:
+              raise SystemExit("No iOS runtime has both an iPhone and an iPad simulator.")
+          EOF
+          grep -E '^(IOS_VERSION|IPHONE_NAME|IPAD_NAME)=' "$GITHUB_ENV"
+
+      - name: Build for testing
+        working-directory: ios
+        timeout-minutes: 15
+        # Slow-to-compile functions show up as warnings, so a type-checking stall is easy to find.
+        run: |
+          xcodebuild build-for-testing -project "$APP.xcodeproj" -scheme "$APP" \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$GITHUB_WORKSPACE/build/dd" \
+            CODE_SIGNING_ALLOWED=NO OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-function-bodies=400 -Xfrontend -warn-long-expression-type-checking=400' \
+            2>&1 | xcbeautify
+
+      - name: Test on iPhone, with screenshots
+        working-directory: ios
+        timeout-minutes: 15
+        # One simulator at a time: the runner has 3 cores and 7 GB of memory.
+        run: |
+          xcrun simctl boot "$IPHONE_ID" || true
+          xcrun simctl bootstatus "$IPHONE_ID" -b
+          xcrun simctl status_bar "$IPHONE_ID" override --time "9:41" --dataNetwork wifi --wifiMode active \
+            --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
+          mkdir -p "$GITHUB_WORKSPACE/shots"
+          TEST_RUNNER_SHOTS_DIR="$GITHUB_WORKSPACE/shots" TEST_RUNNER_SHOTS_PREFIX=iphone \
+          xcodebuild test-without-building -project "$APP.xcodeproj" -scheme "$APP" \
+            -destination "id=$IPHONE_ID" -derivedDataPath "$GITHUB_WORKSPACE/build/dd" \
+            -resultBundlePath "$GITHUB_WORKSPACE/build/iphone.xcresult" 2>&1 | xcbeautify
+
+      - name: Test on iPad, with screenshots
+        working-directory: ios
+        timeout-minutes: 15
+        run: |
+          xcrun simctl shutdown "$IPHONE_ID" || true
+          xcrun simctl boot "$IPAD_ID" || true
+          xcrun simctl bootstatus "$IPAD_ID" -b
+          xcrun simctl status_bar "$IPAD_ID" override --time "9:41" --dataNetwork wifi --wifiMode active \
+            --wifiBars 3 --batteryState charged --batteryLevel 100 || true
+          TEST_RUNNER_SHOTS_DIR="$GITHUB_WORKSPACE/shots" TEST_RUNNER_SHOTS_PREFIX=ipad \
+          xcodebuild test-without-building -project "$APP.xcodeproj" -scheme "$APP" \
+            -destination "id=$IPAD_ID" -derivedDataPath "$GITHUB_WORKSPACE/build/dd" \
+            -resultBundlePath "$GITHUB_WORKSPACE/build/ipad.xcresult" 2>&1 | xcbeautify
+          ls -l "$GITHUB_WORKSPACE/shots"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+          if-no-files-found: ignore
+
+      - name: Upload the generated project
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodeproj
+          path: |
+            ios/*.xcodeproj
+            ios/*/Info.plist
+          if-no-files-found: ignore
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcresults
+          path: build/*.xcresult
+          if-no-files-found: ignore

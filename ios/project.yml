@@ -1,0 +1,61 @@
+# XcodeGen spec for the iPhone and iPad app. CI regenerates Switchboard.xcodeproj from this file and fails if the committed
+# project differs, so edit this file and run `xcodegen generate` in ios/ rather than editing the project by hand.
+name: Switchboard
+options:
+  bundleIdPrefix: app.pmosinbox
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+packages:
+  SwitchboardKit:
+    path: SwitchboardKit
+targets:
+  Switchboard:
+    type: application
+    platform: iOS
+    sources:
+      - path: Switchboard
+    dependencies:
+      - package: SwitchboardKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pmosinbox.ios
+        PRODUCT_NAME: Switchboard
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Switchboard
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+  SwitchboardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SwitchboardUITests
+    dependencies:
+      - target: Switchboard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pmosinbox.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Switchboard
+schemes:
+  Switchboard:
+    build:
+      targets:
+        Switchboard: all
+        SwitchboardUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - SwitchboardUITests
