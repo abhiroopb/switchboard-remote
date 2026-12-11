@@ -150,7 +150,7 @@ struct Card: View {
                     }
                     Spacer(minLength: 0)
                     ForEach(item.actions) { a in
-                        Button(a.label) { model.markRead(item.key) }
+                        Button(a.label) { model.act(item.key, action: a.id) }
                             .buttonStyle(.bordered).tint(Palette.primary).controlSize(.small)
                     }
                 }
