@@ -15,6 +15,8 @@ import android.widget.TextView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
@@ -34,6 +36,17 @@ import org.json.JSONObject
  * request; the laptop runs router-dispatch.sh exactly as CoS does, so the queue, worker cap, guards and report all
  * apply. Grant lines (Browser: owner-named and the like) are refused on the laptop; they need the owner's words in CoS.
  * The new worker shows at the top of the list as Starting, then the router's message line, until its tab appears.
+ *
+ * 1.5.6 (rt-7e620f9acdb4; the owner, Dec 11 2026: "Show each worker that's running and supplement with a brief
+ * description of what it is, roughly how long it's been running for and how long it will take. Also add a tab in
+ * workers to show what finished and the outcome as well as what's in the queue and coming up. ... Clear out workers
+ * older than a week and give me a swipe to dismiss option"): three segments, as in the Inbox.
+ *  - Running: a card per live worker (what it is doing, how long it has run, roughly how long is left), then the other
+ *    wmux tabs (CoS, To Do, owner tabs) as before.
+ *  - Finished: the last 7 days, newest first, with the outcome; a tap opens the full report and its review note.
+ *  - Queue: what waits, in order, why, and roughly when it may start.
+ * A swipe either way hides a card on every paired device, with Undo; it never stops or touches the worker. "Show
+ * hidden" at the end of a list brings hidden cards back. A laptop before protocol 11 gets the 1.5.5 list.
  */
 class WorkersTab(private val host: MainActivity) : Tab {
 
@@ -58,6 +71,27 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private val poller = Poller(host, "workers-poll", "/api/workers", { render(it) }, { swipe.isRefreshing = false; note.text = it })
 
+    /** 1.5.6: which segment shows, hidden rows, and the time labels a one-minute tick refreshes in place. */
+    private var segment = "running"
+    private var showHidden = false
+    // Hides and unhides sent from this device that the laptop's lists do not show yet. Each entry drops out once a
+    // render sees the laptop agree, so a later hide or unhide on the other device shows here too.
+    private val hidePending = HashSet<String>()
+    private val showPending = HashSet<String>()
+    private val clocks = mutableListOf<Pair<TextView, () -> String>>()
+    private val tick = object : Runnable {
+        override fun run() { clocks.forEach { (v, f) -> v.text = f() }; frame.postDelayed(this, 60_000) }
+    }
+    private val toggle = MaterialButtonToggleGroup(host).apply { isSingleSelection = true; isSelectionRequired = true }
+    private val segRunning = seg("Running", "running")
+    private val segFinished = seg("Finished", "finished")
+    private val segQueue = seg("Queue", "queue")
+    private val header = Ui.hbox(host).apply {
+        val side = Ui.dp(host, if (tablet) 16 else 12)
+        setPadding(side, Ui.dp(host, 8), side, Ui.dp(host, 4))
+        visibility = View.GONE
+    }
+
     init {
         val col = Ui.vbox(host)
         note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
@@ -70,8 +104,17 @@ class WorkersTab(private val host: MainActivity) : Tab {
         swipe.addView(ScrollView(host).apply { addView(col) })
         swipe.setOnRefreshListener { poller.now() }
         swipe.setColorSchemeColors(pal.accent)
+        for (b in listOf(segRunning, segFinished, segQueue)) {
+            toggle.addView(b)
+            b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        toggle.check(segRunning.id)
+        header.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val stack = Ui.vbox(host)
+        stack.addView(header)
+        stack.addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val listSide = FrameLayout(host)
-        listSide.addView(swipe)
+        listSide.addView(stack)
         listSide.addView(ExtendedFloatingActionButton(host).apply {
             text = "New worker"
             setIconResource(R.drawable.ic_add)
@@ -97,8 +140,9 @@ class WorkersTab(private val host: MainActivity) : Tab {
     override fun shown() {
         if (last == null && note.text.isNullOrBlank()) note.text = LOADING
         poller.start(); chat?.start()
+        frame.removeCallbacks(tick); frame.postDelayed(tick, 60_000)
     }
-    override fun hidden() { poller.stop(); chat?.stop() }
+    override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick) }
     override fun textSizeChanged() { last?.let { render(it) } }
 
     /** Back closes an open worker first (phone). */
@@ -114,19 +158,338 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private val scale get() = host.prefs.textPercent / 100f
 
+    private fun seg(label: String, id: String): MaterialButton =
+        MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            this.id = View.generateViewId()
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            minHeight = Ui.dp(host, 40)
+            insetTop = 0
+            insetBottom = 0
+            maxLines = 1
+            setPaddingRelative(Ui.dp(host, 6), 0, Ui.dp(host, 6), 0)
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1,
+                android.util.TypedValue.COMPLEX_UNIT_SP)
+            setOnClickListener { if (segment != id) { segment = id; showHidden = false; last?.let { render(it) } } }
+        }
+
+    private fun arr(json: JSONObject, key: String): List<JSONObject> {
+        val a = json.optJSONArray(key) ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+    }
+
+    private fun laptopHidden(o: JSONObject) = o.optBoolean("dismissed") && o.optString("id") !in showPending
+    private fun isHidden(o: JSONObject) = laptopHidden(o) || o.optString("id") in hidePending
+    private fun shows(o: JSONObject) = WorkersLogic.shows(laptopHidden(o), o.optString("id") in hidePending, showHidden)
+
+    private fun settlePending(json: JSONObject) {
+        for (key in listOf("running", "finished", "queue")) for (o in arr(json, key)) {
+            val id = o.optString("id")
+            if (o.optBoolean("dismissed")) hidePending.remove(id) else showPending.remove(id)
+        }
+    }
+
     private fun render(json: JSONObject) {
         last = json
         swipe.isRefreshing = false
+        list.removeAllViews()
+        cards.clear()
+        clocks.clear()
+        if (!json.has("running")) { renderTabs(json); return }   // a laptop before protocol 11: the 1.5.5 list
+        settlePending(json)
+        header.visibility = View.VISIBLE
+        val running = arr(json, "running")
+        val finished = arr(json, "finished")
+        val queue = arr(json, "queue")
+        segRunning.text = "Running · ${running.count { !isHidden(it) }}"
+        segFinished.text = "Finished"
+        segQueue.text = "Queue · ${queue.count { !isHidden(it) }}"
+        val now = java.time.Instant.now()
+        when (segment) {
+            "finished" -> {
+                val shown = finished.filter { shows(it) }
+                note.text = if (finished.isEmpty()) "Nothing finished in the last 7 days." else
+                    "Last 7 days · ${finished.count { !isHidden(it) }} finished. Older ones clear on their own."
+                for (f in shown) list.addView(swipeable(f, finishedCard(f, now)))
+                hiddenFooter(finished)
+            }
+            "queue" -> {
+                val shown = queue.filter { shows(it) }
+                note.text = if (queue.isEmpty()) "Nothing waiting. New work starts right away." else
+                    "${queue.size} waiting · ${json.optInt("cap", 0).takeIf { it > 0 }?.let { "$it workers at a time" } ?: "in order"}"
+                for (q in shown) list.addView(swipeable(q, queueCard(q, now)))
+                hiddenFooter(queue)
+            }
+            else -> {
+                val launches = json.optJSONArray("launches") ?: JSONArray()
+                val waiting = running.count { it.optString("state") == "blocked" }
+                note.text = when {
+                    running.isEmpty() -> "Nothing running right now."
+                    waiting > 0 -> "${running.size} running · $waiting waiting on you"
+                    else -> "${running.size} running"
+                }
+                for (i in 0 until launches.length()) list.addView(launchRow(launches.getJSONObject(i)))
+                for (r in running.filter { shows(it) }) list.addView(swipeable(r, runningCard(r, now)))
+                hiddenFooter(running)
+                val refs = running.map { it.optString("ref") }.filter { it.isNotBlank() }.toSet()
+                val others = arr(json, "workers").filter { it.optString("ref") !in refs }
+                if (others.isNotEmpty()) {
+                    list.addView(section("Other tabs").apply { setPadding(Ui.dp(host, 6), Ui.dp(host, 18), 0, Ui.dp(host, 2)) })
+                    for (w in others) list.addView(row(w))
+                }
+            }
+        }
+        highlight()
+    }
+
+    /** The 1.5.5 list: every wmux tab. */
+    private fun renderTabs(json: JSONObject) {
+        header.visibility = View.GONE
         val rows = json.optJSONArray("workers") ?: JSONArray()
         val launches = json.optJSONArray("launches") ?: JSONArray()
         val running = (0 until rows.length()).count { rows.getJSONObject(it).optString("state") == "working" }
         val waiting = (0 until rows.length()).count { rows.getJSONObject(it).optString("state") == "blocked" }
         note.text = "${rows.length()} tabs · $running running · $waiting waiting on you"
-        list.removeAllViews()
-        cards.clear()
         for (i in 0 until launches.length()) list.addView(launchRow(launches.getJSONObject(i)))
         for (i in 0 until rows.length()) list.addView(row(rows.getJSONObject(i)))
         highlight()
+    }
+
+    // --- 1.5.6 cards (Inbox style: a muted who-line with the time on the right, the main line, then details) -------
+
+    private fun clock(v: TextView, f: () -> String): TextView { v.text = f(); clocks.add(v to f); return v }
+
+    private fun who(o: JSONObject) = "${o.optString("emoji")} ${o.optString("name")}".trim()
+
+    private fun cardTop(o: JSONObject, right: TextView?): LinearLayout {
+        val top = Ui.hbox(host)
+        top.addView(Ui.text(host, who(o), 13f * scale, pal.muted, bold = true, maxLines = 1),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (right != null) top.addView(right)
+        top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, o) }.apply { iconTint = Ui.tint(pal.muted) })
+        return top
+    }
+
+    private fun mainLine(text: String, lines: Int = 2) = Ui.text(host, text, 16f * scale, pal.ink, maxLines = lines).apply {
+        setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f)
+    }
+
+    private fun small(text: String, color: Int = pal.muted, size: Float = 13f, lines: Int = 2) =
+        Ui.text(host, text, size * scale, color, maxLines = lines).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }
+
+    private fun idLine(o: JSONObject) = Ui.text(host, o.optString("id"), 11f * scale, pal.muted, maxLines = 1).apply {
+        setPadding(0, Ui.dp(host, 6), 0, 0); alpha = 0.7f
+    }
+
+    private fun runningCard(r: JSONObject, now: java.time.Instant): MaterialCardView {
+        val c = Ui.card(host, pal)
+        val body = Ui.vbox(host, 16, 12)
+        val started = r.optString("started_at")
+        body.addView(cardTop(r, clock(Ui.text(host, "", 12f * scale, pal.muted)) { WorkersLogic.elapsed(started, java.time.Instant.now()) }))
+        val desc = r.optString("description").ifBlank { if (r.optBoolean("private")) "Details stay on the laptop." else "Working" }
+        body.addView(mainLine(desc))
+        val state = r.optString("state")
+        val stateRow = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 6), 0, 0) }
+        stateRow.addView(View(host).apply { background = pal.rounded(pal.stateColor(state), Ui.dpf(host, 5f)) },
+            LinearLayout.LayoutParams(Ui.dp(host, 10), Ui.dp(host, 10)).apply { marginEnd = Ui.dp(host, 8) })
+        val activity = r.optString("activity").takeIf { it.isNotBlank() && it != r.optString("state_label") }
+        stateRow.addView(Ui.text(host, listOfNotNull(r.optString("state_label"), activity).joinToString(" · "), 14f * scale,
+            pal.stateColor(state), maxLines = 2), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(stateRow)
+        val typical = r.optInt("typical_min")
+        body.addView(clock(small("")) {
+            val t = java.time.Instant.now()
+            "Running ${WorkersLogic.elapsed(started, t)}. " + WorkersLogic.remaining(state, started, typical, t) + "."
+        })
+        body.addView(idLine(r))
+        if (isHidden(r)) hiddenNote(body, r)
+        c.addView(body)
+        val ref = r.optString("ref")
+        c.contentDescription = "${r.optString("name")}. $desc. ${r.optString("state_label")}"
+        c.setOnClickListener { if (ref.isNotBlank()) openDetail(ref, who(r)) else reportSheet(r) }
+        androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
+            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+            if (ref.isNotBlank()) "Open this worker" else "Open details", null)
+        if (ref.isNotBlank()) cards[ref] = c
+        return c
+    }
+
+    private fun finishedCard(f: JSONObject, now: java.time.Instant): MaterialCardView {
+        val c = Ui.card(host, pal)
+        val body = Ui.vbox(host, 16, 12)
+        val zone = java.time.ZoneId.systemDefault()
+        body.addView(cardTop(f, Ui.text(host, WorkersLogic.finishedAt(f.optString("finished_at"), now, zone), 12f * scale, pal.muted)))
+        val status = f.optString("status")
+        val (bg, fg) = when (status) {
+            "done" -> pal.running to pal.surface
+            "failed" -> pal.error to pal.surface
+            "blocked" -> pal.waiting to pal.surface
+            else -> pal.cardHigh to pal.ink
+        }
+        val title = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }
+        title.addView(Ui.pill(host, f.optString("status_label").ifBlank { status }, bg, fg))
+        title.addView(Ui.text(host, f.optString("description").ifBlank { if (f.optBoolean("private")) "Details stay on the laptop." else f.optString("name") },
+            16f * scale, pal.ink, bold = true, maxLines = 2).apply { setPadding(Ui.dp(host, 8), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(title)
+        f.optString("outcome").takeIf { it.isNotBlank() }?.let { body.addView(small(it, pal.ink, 14f, 4)) }
+        val links = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 6), 0, 0) }
+        links.addView(Ui.button(host, "Full report", "text", compact = true) { reportSheet(f) })
+        f.optString("note").takeIf { it.isNotBlank() }?.let { note ->
+            links.addView(Ui.button(host, "Review note", "text", R.drawable.ic_link, compact = true) { host.openLink(note) })
+        }
+        body.addView(links)
+        if (isHidden(f)) hiddenNote(body, f)
+        c.addView(body)
+        c.contentDescription = "${f.optString("status_label")}: ${f.optString("name")}. ${f.optString("outcome")}"
+        c.setOnClickListener { reportSheet(f) }
+        androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
+            androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK, "Open the full report", null)
+        return c
+    }
+
+    private fun queueCard(q: JSONObject, now: java.time.Instant): MaterialCardView {
+        val c = Ui.card(host, pal)
+        val body = Ui.vbox(host, 16, 12)
+        val position = Ui.text(host, "#${q.optInt("position")}", 12f * scale, pal.muted, bold = true)
+        body.addView(cardTop(q, position))
+        if (q.optBoolean("urgent")) body.addView(Ui.pill(host, "Jumped the queue", pal.goldContainer, pal.onGoldContainer).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 4) }
+        })
+        body.addView(mainLine(q.optString("description").ifBlank { if (q.optBoolean("private")) "Details stay on the laptop." else "Queued work" }))
+        body.addView(small(q.optString("why"), pal.waiting, 14f, 3))
+        val start = q.optString("start_at")
+        body.addView(clock(small("")) { WorkersLogic.startLine(start, java.time.Instant.now(), java.time.ZoneId.systemDefault()) + "." })
+        body.addView(idLine(q))
+        if (isHidden(q)) hiddenNote(body, q)
+        c.addView(body)
+        c.contentDescription = "Number ${q.optInt("position")} in the queue: ${q.optString("name")}. ${q.optString("why")}"
+        c.setOnClickListener { queueSheet(q) }
+        return c
+    }
+
+    private fun hiddenNote(body: LinearLayout, o: JSONObject) {
+        body.alpha = 0.6f
+        body.addView(Ui.button(host, "Unhide", "text", compact = true) { unhide(o) })
+    }
+
+    /** A swipe either way hides the card (the owner, Dec 11 2026: "give me a swipe to dismiss option"). */
+    private fun swipeable(o: JSONObject, c: MaterialCardView): View {
+        if (isHidden(o)) return wrap(c)
+        androidx.core.view.ViewCompat.addAccessibilityAction(c, "Hide this card") { _, _ -> hide(o); true }
+        val row = SwipeRow(host, c,
+            "Hide", R.drawable.ic_close, pal.cardHigh to pal.ink,
+            "Hide", R.drawable.ic_close, pal.cardHigh to pal.ink,
+            onLeft = { hide(o) }, onRight = { hide(o) })
+        return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 5), 0, Ui.dp(host, 5)); addView(row, SwipeRow.lp()) }
+    }
+
+    private fun overflow(anchor: View, o: JSONObject) {
+        val p = android.widget.PopupMenu(host, anchor)
+        if (isHidden(o)) p.menu.add(0, 2, 0, "Unhide") else p.menu.add(0, 1, 0, "Hide")
+        if (segment == "finished" || o.optString("ref").isBlank()) p.menu.add(0, 3, 1, if (segment == "queue") "Details" else "Full report")
+        p.setOnMenuItemClickListener { mi ->
+            when (mi.itemId) { 1 -> hide(o); 2 -> unhide(o); else -> if (segment == "queue") queueSheet(o) else reportSheet(o) }
+            true
+        }
+        host.track(p).show()
+    }
+
+    private fun hiddenFooter(items: List<JSONObject>) {
+        val n = items.count { isHidden(it) }
+        if (n == 0 && !showHidden) return
+        val label = if (showHidden) "Hide the hidden cards again" else "$n hidden · Show them"
+        list.addView(Ui.button(host, label, "text", compact = true) { showHidden = !showHidden; last?.let { render(it) } }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 6) }
+        })
+    }
+
+    private fun hide(o: JSONObject) {
+        val id = o.optString("id")
+        showPending.remove(id)
+        hidePending.add(id)
+        last?.let { render(it) }
+        dismissCall(id, "dismiss") { ok, text ->
+            if (!ok) { hidePending.remove(id); last?.let { render(it) }; host.snack(frame, text) }
+            else host.snackAction(frame, if (segment == "running") "Hidden. The worker keeps running." else "Hidden.", "Undo", 6000) { unhide(o) }
+        }
+    }
+
+    private fun unhide(o: JSONObject) {
+        val id = o.optString("id")
+        hidePending.remove(id)
+        showPending.add(id)
+        last?.let { render(it) }
+        dismissCall(id, "undo") { ok, text -> if (!ok) { showPending.remove(id); last?.let { render(it) }; host.snack(frame, text) } }
+    }
+
+    private fun dismissCall(id: String, action: String, done: (Boolean, String) -> Unit) {
+        Thread {
+            val (code, json) = try {
+                host.api.postJson("/api/workers/dismiss", JSONObject().put("id", id).put("action", action), 20)
+            } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                done(code in 200..299, json.optString("text").ifBlank {
+                    if (code == 0) "Could not reach the laptop. Nothing changed." else "Could not change that card (HTTP $code)."
+                })
+                poller.now()
+            }
+        }.start()
+    }
+
+    /** A finished (or tab-less) worker: its full report, the review note and, while its tab lives, its chat. */
+    private fun reportSheet(o: JSONObject) {
+        val id = o.optString("id")
+        Thread {
+            val got = try { host.api.getJson("/api/workers/report?id=" + java.net.URLEncoder.encode(id, "UTF-8")) } catch (e: Exception) { null }
+            host.runOnUiThread {
+                if (!host.canShowDialog()) return@runOnUiThread
+                if (got == null) { host.snack(view, "The report could not be read."); return@runOnUiThread }
+                val body = Ui.vbox(host, 20, 16)
+                body.addView(Ui.text(host, who(o), 18f, pal.ink, bold = true, maxLines = 2))
+                val zone = java.time.ZoneId.systemDefault()
+                val stamp = WorkersLogic.finishedAt(got.optString("finished_at"), java.time.Instant.now(), zone)
+                val status = o.optString("status_label").ifBlank { o.optString("state_label") }
+                body.addView(Ui.text(host, listOf(status, stamp).filter { it.isNotBlank() }.joinToString(" · "), 13f, pal.muted))
+                got.optString("description").takeIf { it.isNotBlank() }?.let {
+                    body.addView(section("What it was doing")); body.addView(Ui.text(host, it, 15f * scale, pal.ink))
+                }
+                body.addView(section("Report"))
+                body.addView(block(got.optString("report").ifBlank { "No report yet." }, pal.report))
+                val actions = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
+                val sheet = BottomSheetDialog(host)
+                got.optString("note").takeIf { it.isNotBlank() }?.let { note ->
+                    actions.addView(Ui.button(host, "Open review note", "tonal", R.drawable.ic_link, compact = true) { sheet.dismiss(); host.openLink(note) })
+                }
+                val ref = o.optString("ref")
+                if (ref.isNotBlank()) actions.addView(Ui.button(host, "Open chat", "text", R.drawable.ic_chat, compact = true) {
+                    sheet.dismiss(); openDetail(ref, who(o))
+                })
+                body.addView(actions)
+                sheet.setContentView(ScrollView(host).apply { addView(body) })
+                host.track(sheet).show()
+            }
+        }.start()
+    }
+
+    private fun queueSheet(q: JSONObject) {
+        if (!host.canShowDialog()) return
+        val body = Ui.vbox(host, 20, 16)
+        body.addView(Ui.text(host, who(q), 18f, pal.ink, bold = true, maxLines = 2))
+        body.addView(Ui.text(host, "Number ${q.optInt("position")} in the queue", 13f, pal.muted))
+        body.addView(section("What it will do"))
+        body.addView(Ui.text(host, q.optString("description").ifBlank { "Details stay on the laptop." }, 15f * scale, pal.ink))
+        body.addView(section("Why it waits"))
+        body.addView(Ui.text(host, q.optString("why"), 15f * scale, pal.ink))
+        body.addView(section("When"))
+        val zone = java.time.ZoneId.systemDefault()
+        val now = java.time.Instant.now()
+        val queued = WorkersLogic.instant(q.optString("queued_at"))?.let { "Queued " + WorkersLogic.clock(it, now, zone) + ". " } ?: ""
+        body.addView(Ui.text(host, queued + WorkersLogic.startLine(q.optString("start_at"), now, zone) + ".", 15f * scale, pal.ink))
+        val sheet = BottomSheetDialog(host)
+        sheet.setContentView(ScrollView(host).apply { addView(body) })
+        host.track(sheet).show()
     }
 
     private fun launchRow(l: JSONObject): View {

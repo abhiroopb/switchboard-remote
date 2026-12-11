@@ -28,6 +28,7 @@ object PreviewData {
                 path.startsWith("/api/cos") -> cos()
                 path.startsWith("/api/session/older") -> older("s")
                 path.startsWith("/api/session") -> session()
+                path.startsWith("/api/workers/report") -> workerReport()
                 path.startsWith("/api/workers") -> workers()
                 path.startsWith("/api/workstreams") -> JSONObject().put("workstreams", JSONArray()
                     .put(ws("trip-planning", "🧳", "Trip Planning")).put(ws("garden", "🌱", "Garden Watering"))
@@ -51,6 +52,7 @@ object PreviewData {
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")
                     path == "/api/session/send" -> 202 to JSONObject().put("state", "accepted").put("id", "s1")
                     path == "/api/workers/new" -> 202 to JSONObject().put("state", "accepted").put("id", "l1")
+                    path == "/api/workers/dismiss" -> 200 to JSONObject().put("ok", true).also { dismissPreview(body) }
                     path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
                     else -> 404 to JSONObject()
                 }
@@ -254,10 +256,56 @@ object PreviewData {
         JSONObject().put("ref", "w-$name").put("emoji", emoji).put("name", name).put("state", state).put("state_label", label)
             .put("activity", activity).put("summary", summary).put("age", age).put("is_cos", cos).put("blocked_reason", "")
 
-    private fun workers() = JSONObject().put("version", "w1").put("launches", JSONArray())
+    private fun workers() = JSONObject().put("version", "w1-" + hiddenPreview.size).put("launches", JSONArray())
         .put("workers", JSONArray()
             .put(worker("🧭", "CoS", "idle", "Idle", "", "Planning and routing", "6 h", cos = true))
             .put(worker("🧳", "Trip Planning", "working", "Running", "Comparing luggage under 40 L", "Luggage options for Saturday", "3 min"))
             .put(worker("🌱", "Garden Watering", "blocked", "Waiting on you", "", "Tonight's watering, rain in the forecast", "35 min"))
             .put(worker("📚", "Reading List", "idle", "Idle", "", "Summaries of three saved articles", "1 h")))
+        // 1.5.6 Workers segments (rt-7e620f9acdb4): invented rows, times relative to now so the labels read naturally.
+        .put("cap", 3)
+        .put("running", JSONArray()
+            .put(run("rt-0000000000a1", "🧳", "Trip Planning", "Compare carry-on luggage under 40 L for Saturday's train", 18, 30, "working", "Running", "Reading a web page", "workspace:2"))
+            .put(run("rt-0000000000a2", "🌱", "Garden Watering", "Decide tonight's watering with rain in the forecast", 35, 20, "blocked", "Waiting on you", "", "workspace:3"))
+            .put(run("rt-0000000000a3", "🛠️", "Bike Repair", "Find a replacement chain that fits the 11-speed cassette", 95, 40, "working", "Running", "Running command", "")))
+        .put("queue", JSONArray()
+            .put(queued("rt-0000000000b1", 1, "📚", "Reading List", "Summarize the three saved articles on sleep", "Waiting for a free slot", 12))
+            .put(queued("rt-0000000000b2", 2, "🧳", "Trip Planning", "Follow-up: book seats once the luggage is picked", "After 🧳 Trip Planning finishes", 25))
+            .put(queued("rt-0000000000b3", 3, "🌱", "Garden Watering", "Order mulch for the front beds", "Waiting for a free slot", 55)))
+        .put("finished", JSONArray()
+            .put(done("rt-0000000000c1", "🧳", "Trip Planning", "done", "Done", "Book the 9:40 AM train to the coast",
+                "Booked the 9:40 AM train and saved the receipt in the trip folder. Seats 14A and 14B are refundable until Friday.", 40, "workstreams/trip-planning/2026-12-10-train.md"))
+            .put(done("rt-0000000000c2", "📚", "Reading List", "done", "Done", "Find the three articles on sleep I saved last week",
+                "Found all three and filed them in the reading list. Two are paywalled, so only their abstracts are saved.", 180, ""))
+            .put(done("rt-0000000000c3", "🛠️", "Bike Repair", "blocked", "Blocked", "Order a new rear derailleur",
+                "Stopped before ordering: the shop needs your pick between two models. Both fit; one is 30 dollars cheaper.", 60 * 26, "workstreams/bike-repair/2026-12-09-derailleur.md"))
+            .put(done("rt-0000000000c4", "🌱", "Garden Watering", "failed", "Failed", "Check the sprinkler timer",
+                "The timer did not answer on the home network, so nothing changed.", 60 * 50, "")))
+
+    private val hiddenPreview = HashSet<String>()
+    private fun dismissPreview(body: JSONObject) {
+        val id = body.optString("id")
+        if (body.optString("action") == "undo") hiddenPreview.remove(id) else hiddenPreview.add(id)
+    }
+
+    private fun ago(minutes: Long) = java.time.Instant.now().minusSeconds(minutes * 60).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+
+    private fun run(id: String, emoji: String, name: String, desc: String, ranMin: Long, typical: Int, state: String,
+                    label: String, activity: String, ref: String) = JSONObject().put("id", id).put("emoji", emoji).put("name", name)
+        .put("description", desc).put("started_at", ago(ranMin)).put("typical_min", typical).put("state", state)
+        .put("state_label", label).put("activity", activity).put("ref", ref).put("dismissed", id in hiddenPreview)
+
+    private fun queued(id: String, pos: Int, emoji: String, name: String, desc: String, why: String, startsIn: Long) =
+        JSONObject().put("id", id).put("position", pos).put("emoji", emoji).put("name", name).put("description", desc)
+            .put("why", why).put("queued_at", ago(20)).put("start_at", ago(-startsIn)).put("dismissed", id in hiddenPreview)
+
+    private fun done(id: String, emoji: String, name: String, status: String, label: String, desc: String, outcome: String,
+                     agoMin: Long, note: String) = JSONObject().put("id", id).put("emoji", emoji).put("name", name)
+        .put("status", status).put("status_label", label).put("description", desc).put("outcome", outcome)
+        .put("finished_at", ago(agoMin)).put("note", note).put("ref", "").put("dismissed", id in hiddenPreview)
+
+    private fun workerReport() = JSONObject().put("id", "rt-0000000000c1").put("emoji", "🧳").put("name", "Trip Planning")
+        .put("status", "done").put("finished_at", ago(40)).put("description", "Book the 9:40 AM train to the coast")
+        .put("report", "**Done.** Booked the 9:40 AM train and saved the receipt in the trip folder.\n\n- Seats 14A and 14B\n- Refundable until Friday\n\nReview note: workstreams/trip-planning/2026-12-10-train.md")
+        .put("note", "workstreams/trip-planning/2026-12-10-train.md")
 }
