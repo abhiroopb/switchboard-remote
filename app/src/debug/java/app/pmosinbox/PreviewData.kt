@@ -28,6 +28,11 @@ object PreviewData {
                 path.startsWith("/api/workstreams") -> JSONObject().put("workstreams", JSONArray()
                     .put(ws("trip-planning", "🧳", "Trip Planning")).put(ws("garden", "🌱", "Garden Watering"))
                     .put(ws("reading-list", "📚", "Reading List")).put(ws("bike-repair", "🛠️", "Bike Repair")))
+                path.startsWith("/api/files/share") -> JSONObject().put("kind", "note").put("title", "Luggage options")
+                    .put("text", "# Luggage options\n\nDaypack 35 fits under the seat.")
+                path.startsWith("/api/files") -> files(path)
+                path.startsWith("/api/resolve") -> JSONObject().put("kind", "note").put("name", "2026-12-10-luggage-options.md")
+                    .put("url", "/view?ref=workstreams%2Ftrip-planning%2F2026-12-10-luggage-options.md")
                 path.startsWith("/api/worker?") -> JSONObject().put("status", "Running for 12 min")
                     .put("report", "**Done.** Booked the 9:40 AM train and saved the receipt in the trip folder.\n\n- Seats 14A and 14B\n- Refundable until Friday")
                     .put("messages", JSONArray().put(JSONObject().put("text", "Checking fares for Saturday morning.")))
@@ -47,8 +52,13 @@ object PreviewData {
                 }
             }
 
-            override fun bytes(path: String): Pair<String, ByteArray>? =
-                if (path.startsWith("/api/upload/")) "image/jpeg" to sampleImage(path.contains("thumb")) else null
+            override fun bytes(path: String): Pair<String, ByteArray>? = when {
+                path.startsWith("/api/upload/") -> "image/jpeg" to sampleImage(path.contains("thumb"))
+                path.startsWith("/view.css") -> "text/css; charset=utf-8" to VIEW_CSS.toByteArray()
+                path.startsWith("/view?") -> "text/html; charset=utf-8" to NOTE_PAGE.toByteArray()
+                path.startsWith("/file?") -> "image/jpeg" to sampleImage(false)
+                else -> null
+            }
         }
     }
 
@@ -67,6 +77,44 @@ object PreviewData {
         bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
         return out.toByteArray()
     }
+
+    private fun fileItem(ref: String, title: String, kind: String, emoji: String, ws: String, modified: String) =
+        JSONObject().put("ref", ref).put("title", title).put("name", ref.substringAfterLast('/')).put("kind", kind)
+            .put("emoji", emoji).put("workstream_name", ws).put("modified", modified)
+
+    /** The Files view (1.5.4): invented notes only. */
+    private fun files(path: String): JSONObject {
+        val luggage = fileItem("workstreams/trip-planning/2026-12-10-luggage-options.md", "Luggage options under 40 L", "note", "🧳", "Trip Planning", "2026-12-10T17:40:00Z")
+        val photos = fileItem("workstreams/trip-planning/assets/compare/2026-12-10-bag-photos.html", "Bag photos side by side", "compare", "🧳", "Trip Planning", "2026-12-10T17:20:00Z")
+        val garden = fileItem("workstreams/garden/2026-12-10-watering-plan.md", "Watering plan for the rainy week", "note", "🌱", "Garden Watering", "2026-12-10T15:05:00Z")
+        val review = fileItem("outputs/reviews/2026-12-10-weekly-review.md", "Weekly review", "note", "", "", "2026-12-10T14:00:00Z")
+        if (path.contains("q=")) return JSONObject().put("results", JSONArray().put(luggage).put(photos)).put("total", 2)
+        val trains = fileItem("workstreams/trip-planning/2026-12-09-train-fares.md", "Train fares for Saturday", "note", "🧳", "Trip Planning", "2026-12-09T22:10:00Z")
+        val ctx = fileItem("workstreams/trip-planning/CONTEXT.md", "Trip Planning", "note", "🧳", "Trip Planning", "2026-12-10T17:41:00Z")
+        val books = fileItem("workstreams/reading-list/2026-12-08-three-articles.md", "Three saved articles", "note", "📚", "Reading List", "2026-12-08T19:00:00Z")
+        return JSONObject().put("today", JSONArray().put(luggage).put(photos).put(garden).put(review))
+            .put("workstreams", JSONArray()
+                .put(JSONObject().put("name", "Trip Planning").put("emoji", "🧳").put("notes", JSONArray().put(luggage).put(trains).put(ctx)))
+                .put(JSONObject().put("name", "Garden Watering").put("emoji", "🌱").put("notes", JSONArray().put(garden)))
+                .put(JSONObject().put("name", "Reading List").put("emoji", "📚").put("notes", JSONArray().put(books))))
+    }
+
+    private const val VIEW_CSS = ":root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b19;--muted:#6b6862;--line:#e4e1db;--accent:#1f5f8b;" +
+        "font-family:system-ui,sans-serif}@media (prefers-color-scheme:dark){:root{--bg:#161514;--card:#201f1d;--ink:#eeebe6;" +
+        "--muted:#a39f97;--line:#34322e;--accent:#7fb7de}}body{margin:0;background:var(--bg);color:var(--ink);font-size:17px;" +
+        "line-height:1.5}main{max-width:760px;margin:0 auto;padding:14px 16px 48px}a{color:var(--accent)}h1{font-size:22px}" +
+        "h2{font-size:19px}.path{color:var(--muted);font-size:13px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;" +
+        "font-size:15px}td,th{border:1px solid var(--line);padding:6px 8px}th{background:var(--card)}img{max-width:100%;border-radius:8px}"
+
+    private const val NOTE_PAGE = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport " +
+        "content='width=device-width,initial-scale=1'><link rel=stylesheet href='/view.css'></head><body><main>" +
+        "<p class=path>workstreams/trip-planning/2026-12-10-luggage-options.md</p><h1>Luggage options under 40 L</h1>" +
+        "<p>Five bags compared for a two-night trip. <b>Daypack 35</b> fits the under-seat rule and the day pack limit.</p>" +
+        "<h2>Shortlist</h2><div class=tablewrap><table><thead><tr><th>Bag</th><th>Weight</th><th>Fits</th></tr></thead><tbody>" +
+        "<tr><td>Daypack 35</td><td>1.1 kg</td><td>Under the seat</td></tr><tr><td>Roller 38</td><td>2.4 kg</td><td>Overhead only</td></tr>" +
+        "<tr><td>Duffel 40</td><td>0.9 kg</td><td>Overhead only</td></tr></tbody></table></div>" +
+        "<h2>Next</h2><ul><li>Order the Daypack 35 by Friday.</li><li>See <a href='/view?ref=workstreams%2Ftrip-planning%2F2026-12-09-train-fares.md'>train fares</a>.</li></ul>" +
+        "<img src='/file?ref=workstreams%2Ftrip-planning%2Fassets%2Fbag.jpg' alt='Bag'></main></body></html>"
 
     private fun ws(slug: String, emoji: String, name: String) = JSONObject().put("slug", slug).put("emoji", emoji).put("name", name)
 
@@ -160,7 +208,8 @@ object PreviewData {
             .put(turn("user", "Thanks. Start a worker to compare luggage options under 40 L.", 3))
             .put(turn("user", "This is the view from the trail head. Which bag fits the day pack rules?", 2)
                 .put("images", JSONArray().put("20261210-091000-00000001")))
-            .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2)))
+            .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2))
+            .put(turn("report", "🧳 Trip Planning: luggage compared, Daypack 35 recommended.\nNote: workstreams/trip-planning/2026-12-10-luggage-options.md\nPhotos: `2026-12-10-bag-photos.html`", 1)))
         .put("has_older", true)
         .put("outbox", JSONArray())
 

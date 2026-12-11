@@ -25,12 +25,15 @@ object LinkRouter {
     }
 
     private val LOCAL_HOSTS = setOf("obsidian.localhost", "localhost", "127.0.0.1")
+    private val WINDOWS_PATH = Regex("^[A-Za-z]:[\\\\/]")
 
     fun route(raw: String, pairedHost: String?, pairedPort: Int): Route {
         val link = raw.trim()
         if (link.isEmpty() || link.length > 2000) return Route.Ignore
         val lower = link.lowercase()
         if (lower.startsWith("obsidian://") || lower.startsWith("file://")) return Route.Resolve(link)
+        // A Windows path a report writes (C:\Users\…\shot.png): the laptop decides (1.5.4).
+        if (WINDOWS_PATH.containsMatchIn(link) && !link.contains("://")) return Route.Resolve(link)
         // A vault path written in text (workstreams/x/y.md, or /view?ref=... from the laptop's own page).
         if (!lower.contains("://") && !lower.contains(":")) {
             if (link.startsWith("/view?") || link.startsWith("/file?")) return laptopPath(link)

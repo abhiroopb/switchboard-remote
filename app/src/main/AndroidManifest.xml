@@ -57,6 +57,13 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <!-- 1.5.4: browse and search today's and each workstream's latest notes. -->
+        <activity
+            android:name=".FilesActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- The camera writes a photo from the attach button here (cache/camera), read once and deleted. -->
         <provider
             android:name="androidx.core.content.FileProvider"

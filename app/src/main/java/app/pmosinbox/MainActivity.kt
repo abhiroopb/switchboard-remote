@@ -124,6 +124,7 @@ class MainActivity : LockedActivity() {
         InboxWatchService.ensureChannels(this)
         // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it.
         java.io.File(cacheDir, "camera").listFiles()?.forEach { it.delete() }
+        Share.cleanup(this)   // 1.5.4: shared files and handed-off PDFs older than an hour
         buildShell()
         preloadScanner()
         // A recreated activity (a theme or font change) must not replay the intent it was first started with.
@@ -275,6 +276,7 @@ class MainActivity : LockedActivity() {
         status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         titles.addView(status)
         bar.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(Ui.iconButton(this, R.drawable.ic_folder, "Files") { openFiles() })   // 1.5.4
         bar.addView(Ui.iconButton(this, R.drawable.ic_more, "Menu") { menu(it) })
         root.addView(bar)
         content = FrameLayout(this)
@@ -315,6 +317,7 @@ class MainActivity : LockedActivity() {
         val popup = PopupMenu(this, anchor)
         track(popup)
         popup.menu.add(0, 5, 0, "Settings")
+        if (prefs.paired) popup.menu.add(0, 9, 0, "Files")
         if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
         popup.menu.add(0, 1, 2, "Pair again (scan QR)")
         if (prefs.paired) popup.menu.add(0, 7, 3, "Pair wmux (scan its QR)")
@@ -325,6 +328,7 @@ class MainActivity : LockedActivity() {
         popup.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> scan()
+                9 -> openFiles()
                 2 -> askBatteryExemption(force = true)
                 3 -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                 4 -> forget()
@@ -417,6 +421,12 @@ class MainActivity : LockedActivity() {
     }
 
     // --- links -----------------------------------------------------------------------------------------------------
+
+    /** The Files view (1.5.4): today's notes, each workstream's latest, and search. */
+    private fun openFiles() {
+        if (!prefs.paired) { snack(window.decorView, "Pair the laptop first."); return }
+        startActivity(Intent(this, FilesActivity::class.java))
+    }
 
     /** Any link tapped in the app: the viewer for laptop files, the browser for web pages, else nothing. */
     fun openLink(url: String) = Opener.open(this, api, prefs, url)

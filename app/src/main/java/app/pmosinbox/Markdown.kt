@@ -6,7 +6,12 @@ package app.pmosinbox
  *
  * Blocks: headings, paragraphs, bullet and numbered lists (nested by indent), code fences, block quotes, tables
  * (shown as rows of cells), and rules. Inline: **bold**, *italic* / _italic_, `code`, [label](url), and bare
- * https://, http://obsidian.localhost/… and obsidian:// links.
+ * https://, http://obsidian.localhost/…, obsidian:// and file:// links.
+ *
+ * File references (1.5.4, the owner, Dec 10 2026: "Can you add a way to open files and notes within switchboard
+ * directly"): a vault path (workstreams/x/2026-12-10-note.md), a dated file name a report writes
+ * (2026-12-10-note.md), a Windows path (C:\Users\…\shot.png) or a file:/// link, in plain text or alone in a code
+ * span, is a link too. The laptop decides whether the phone may open it (/api/resolve).
  */
 object Markdown {
 
@@ -96,7 +101,33 @@ object Markdown {
     private fun cells(row: String): List<Inline> =
         row.trim().trim('|').split('|').map { inline(it.trim()) }
 
-    private val BARE_LINK = Regex("(?:https?|obsidian)://[^\\s<>()\"'`]+")
+    private val BARE_LINK = Regex("(?:https?|obsidian|file)://[^\\s<>()\"'`]+")
+
+    private const val FILE_EXT = "(?:md|png|jpe?g|gif|webp|html?|pdf)"
+    /** A vault path, a Windows path or a dated file name, ending in a file type the viewer opens. */
+    // Each run is capped at 300 characters, so a long unbroken run of text costs linear time, not quadratic.
+    val FILE_REF = Regex(
+        "(?:(?:workstreams|outputs|projects|knowledge|notes|people|templates|docs|system|\\.amp/in)/[^\\s<>()\"'`|\\[\\]*]{1,300}?" +
+            "|[A-Za-z]:[\\\\/][^\\s<>()\"'`|*?]{1,300}?" +
+            "|\\d{4}-\\d{2}-\\d{2}-[\\w.-]{1,200}?)\\." + FILE_EXT + "(?![\\w/\\\\])"
+    )
+
+    /** True when the whole text is one file reference or file-ish link (a code span the app makes tappable). */
+    fun isFileRef(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || t.length > 600) return false
+        if (FILE_REF.matches(t)) return true
+        val lower = t.lowercase()
+        return (lower.startsWith("file://") || lower.startsWith("obsidian://") ||
+            lower.startsWith("http://obsidian.localhost") || lower.startsWith("http://127.0.0.1")) && !t.any { it.isWhitespace() }
+    }
+
+    /** A file reference may start here: not in the middle of a word, a path or a URL. */
+    private fun refBoundary(src: String, i: Int): Boolean {
+        if (i == 0) return true
+        val p = src[i - 1]
+        return !(p.isLetterOrDigit() || p == '/' || p == '\\' || p == '-' || p == '.' || p == '_' || p == ':' || p == '=' || p == '%')
+    }
 
     /** Inline markup to plain text plus style spans. Unclosed markers stay as written. */
     fun inline(src: String): Inline {
@@ -112,7 +143,10 @@ object Markdown {
             if (c == '`') {
                 val j = closing("`", i + 1)
                 if (j > 0) {
-                    val s = sb.length; sb.append(src, i + 1, j); spans.add(Span(s, sb.length, Style.CODE)); i = j + 1; continue
+                    val s = sb.length; sb.append(src, i + 1, j); spans.add(Span(s, sb.length, Style.CODE))
+                    val code = src.substring(i + 1, j)
+                    if (isFileRef(code)) spans.add(Span(s, sb.length, Style.LINK, code.trim()))
+                    i = j + 1; continue
                 }
             }
             if (src.startsWith("**", i)) {
@@ -143,12 +177,19 @@ object Markdown {
                     val s = sb.length; sb.append(label); spans.add(Span(s, sb.length, Style.LINK, url)); i = end + 1; continue
                 }
             }
-            if (c == 'h' || c == 'o') {
+            if (c == 'h' || c == 'o' || c == 'f') {
                 // A match anchored at i only: find() would scan the rest of the text at every 'h' or 'o'.
                 val m = BARE_LINK.toPattern().matcher(src).region(i, src.length)
                 if (m.lookingAt()) {
                     val url = m.group().trimEnd('.', ',', ';', ':', '!', '?')
                     val s = sb.length; sb.append(url); spans.add(Span(s, sb.length, Style.LINK, url)); i += url.length; continue
+                }
+            }
+            if ((c.isLetterOrDigit() || c == '.') && refBoundary(src, i)) {
+                val m = FILE_REF.toPattern().matcher(src).region(i, src.length)
+                if (m.lookingAt()) {
+                    val ref = m.group()
+                    val s = sb.length; sb.append(ref); spans.add(Span(s, sb.length, Style.LINK, ref)); i += ref.length; continue
                 }
             }
             sb.append(c)

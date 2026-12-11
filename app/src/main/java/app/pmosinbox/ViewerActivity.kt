@@ -83,6 +83,8 @@ class ViewerActivity : LockedActivity() {
         const val EXTRA_PATH = "path"
         const val EXTRA_KIND = "kind"
         const val EXTRA_NAME = "name"
+        /** Draw a PDF here instead of handing it to the phone's PDF app. */
+        const val EXTRA_IN_APP = "in_app"
     }
 
     private lateinit var api: Api
@@ -106,6 +108,8 @@ class ViewerActivity : LockedActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 1.5.4: share what is on screen (a note's text, an image, a PDF, a compare page's images).
+        bar.addView(Ui.iconButton(this, R.drawable.ic_share, "Share") { shareCurrent() })
         root.addView(bar)
         body = FrameLayout(this)
         // On the tablet the page keeps a readable width instead of stretching edge to edge.
@@ -130,6 +134,12 @@ class ViewerActivity : LockedActivity() {
     override fun onDestroy() {
         web?.destroy()
         super.onDestroy()
+    }
+
+    /** The file on screen: the page the viewer navigated to (a relative link inside a note), else the one it opened. */
+    private fun shareCurrent() {
+        val ref = Share.refOf(web?.url) ?: Share.refOf(intent.getStringExtra(EXTRA_PATH)) ?: return
+        Share.share(this, api, ref)
     }
 
     /** Back goes back inside the viewer first (through the dispatcher: target SDK 36 skips onBackPressed). */
@@ -208,6 +218,29 @@ class ViewerActivity : LockedActivity() {
             if (bytes == null || bytes.size < 5 || String(bytes, 0, 5) != "%PDF-") {
                 runOnUiThread { note.text = "Not available on the phone" }
                 return@Thread
+            }
+            // 1.5.4: the phone's own PDF app first (the owner asked for the system viewer); the in-app pages only
+            // when no app takes it.
+            if (!intent.getBooleanExtra(EXTRA_IN_APP, false)) {
+                // The copy is written here, off the main thread; only the hand-off runs on it. If the hand-off has
+                // not run within 10 s, it is called off (state 2), so the PDF never opens both in-app and outside.
+                val handed = java.util.concurrent.atomic.AtomicBoolean(false)
+                val state = java.util.concurrent.atomic.AtomicInteger(0)   // 0 waiting, 1 running, 2 called off
+                val done = java.util.concurrent.CountDownLatch(1)
+                val pdf = try { Share.pdfFile(this, intent.getStringExtra(EXTRA_NAME) ?: "document.pdf", bytes) } catch (e: Exception) { null }
+                if (pdf != null) {
+                    runOnUiThread {
+                        try {
+                            if (state.compareAndSet(0, 1)) handed.set(!isDestroyed && Share.openPdf(this, pdf))
+                        } finally {
+                            done.countDown()
+                        }
+                    }
+                    if (!done.await(10, java.util.concurrent.TimeUnit.SECONDS)) state.compareAndSet(0, 2)
+                    done.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    if (handed.get()) { runOnUiThread { finish() }; return@Thread }
+                    if (state.get() != 1) pdf.delete()
+                }
             }
             // PdfRenderer needs a file. The copy is deleted as soon as it is open (the open handle keeps working),
             // so nothing stays on disk even if Android kills the app mid-render.

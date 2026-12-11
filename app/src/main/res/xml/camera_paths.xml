@@ -2,4 +2,6 @@
 <!-- Photos taken from the attach button land here for a moment: re-encoded, then deleted (rt-b7265fdc4a3d). -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- 1.5.4: a file shared from the viewer, or a PDF handed to the phone's PDF app; removed after an hour. -->
+    <cache-path name="shared" path="shared/" />
 </paths>
