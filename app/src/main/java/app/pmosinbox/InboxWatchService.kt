@@ -217,7 +217,7 @@ class InboxWatchService : Service() {
                     updateOngoing(result.asks, result.waiting)
                 }
                 Result.Refused -> {
-                    val (next, drop) = Refusals.refused(System.currentTimeMillis(), refusals)
+                    val (next, drop) = Refusals.refused(android.os.SystemClock.elapsedRealtime(), refusals)
                     refusals = next
                     if (drop) { unpaired(); break }
                     setOngoing(Refusals.STATUS)

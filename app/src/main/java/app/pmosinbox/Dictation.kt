@@ -1,6 +1,7 @@
 package app.pmosinbox
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -8,6 +9,8 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.widget.EditText
 import com.google.android.material.button.MaterialButton
@@ -74,6 +77,21 @@ object DictationLogic {
         5 -> STOPPED
         else -> "Dictation stopped (error $code). Tap the mic to try again."
     }
+
+    /** The line for an error once `dictated` characters are already in the box: none for a timeout or no match after
+     *  words landed (the owner spoke, then paused), the usual line otherwise. */
+    fun errorLine(code: Int, online: Boolean, dictated: Int): String? =
+        if ((code == 6 || code == 7) && dictated > 0) null else message(code, online)
+
+    enum class Asked { GRANTED, DENIED, SETTINGS }
+
+    /** What follows Android's permission answer: `granted` is null when the prompt was dismissed with no answer.
+     *  Settings only for a refusal Android will not ask about again (no rationale), never for a dismissed prompt. */
+    fun afterAsk(granted: Boolean?, rationale: Boolean): Asked = when {
+        granted == true -> Asked.GRANTED
+        granted == false && !rationale -> Asked.SETTINGS
+        else -> Asked.DENIED
+    }
 }
 
 /**
@@ -91,11 +109,23 @@ class Dictation(private val host: MainActivity) {
     private var sep = ""
     private var onDevice = false
     private var triedDefault = false
+    /** True while put() edits the box, so the watcher can tell the dictation's own edits from the owner's. */
+    private var writing = false
+    /** Each mic button's own background tint, put back when a dictation ends. */
+    private val baseTint = java.util.WeakHashMap<MaterialButton, ColorStateList?>()
 
     /** The mic button for a box: tap to dictate, tap again to stop. */
     fun micButton(box: EditText): MaterialButton {
         val b = Ui.iconButton(host, R.drawable.ic_mic, "Dictate") { toggle(box, it as MaterialButton) }
         b.iconTint = Ui.tint(Palette(host).muted)
+        baseTint[b] = b.backgroundTintList
+        // Any edit the dictation did not make (the owner typing, a draft restore, a send clearing the box) ends it,
+        // so a later partial never writes over a span that has moved. The box keeps what is in it.
+        box.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { if (!writing && this@Dictation.box === box) stop() }
+        })
         box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) { stopIf(box) }
@@ -171,7 +201,7 @@ class Dictation(private val host: MainActivity) {
         val b = button ?: return
         val pal = Palette(host)
         b.iconTint = Ui.tint(if (on) pal.onAccentContainer else pal.muted)
-        b.backgroundTintList = if (on) Ui.tint(pal.accentContainer) else null
+        b.backgroundTintList = if (on) Ui.tint(pal.accentContainer) else baseTint[b]
         b.contentDescription = if (on) "Stop dictation" else "Dictate"
         b.tooltipText = b.contentDescription
     }
@@ -181,7 +211,8 @@ class Dictation(private val host: MainActivity) {
         val span = DictationLogic.spanText(sep, words)
         val e = b.text ?: return
         val (s, end) = DictationLogic.clamp(e.length, start, len)
-        e.replace(s, end, span)
+        writing = true
+        try { e.replace(s, end, span) } finally { writing = false }
         start = s
         len = span.length
         if (b.hasFocus()) try { b.setSelection(start + len) } catch (x: Exception) { }
@@ -211,8 +242,9 @@ class Dictation(private val host: MainActivity) {
                 val r = create(preferOnDevice = false)
                 if (r != null) { triedDefault = true; listen(r); return }
             }
+            val line = DictationLogic.errorLine(error, online(), len)
             stop()
-            host.snack(b, DictationLogic.message(error, online()))
+            line?.let { host.snack(b, it) }
         }
     }
 

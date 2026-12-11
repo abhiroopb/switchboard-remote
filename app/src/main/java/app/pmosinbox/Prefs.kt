@@ -78,15 +78,9 @@ class Prefs(context: Context) {
      * tap acts on a question only when it carries this value, which no other app can read.
      */
     val notifyNonce: String
-        get() = sp.getString("notify_nonce", null) ?: java.util.UUID.randomUUID().toString().also {
+        @Synchronized get() = sp.getString("notify_nonce", null) ?: java.util.UUID.randomUUID().toString().also {
             sp.edit().putString("notify_nonce", it).commit()
         }
-
-    /** The microphone was asked for once (rt-001308af7ada): after that, a refusal with no rationale is "don't ask
-     *  again", and the mic offers Settings instead of a prompt Android no longer shows. */
-    var micAsked: Boolean
-        get() = sp.getBoolean("mic_asked", false)
-        set(v) = sp.edit().putBoolean("mic_asked", v).apply()
 
     val base: String? get() = host?.let { "https://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */

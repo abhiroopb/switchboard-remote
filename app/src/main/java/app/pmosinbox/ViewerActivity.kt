@@ -50,7 +50,7 @@ object Opener {
         Toast.makeText(activity, OpenerLogic.OPENING, Toast.LENGTH_SHORT).show()
         Thread {
             var failure: Throwable? = null
-            val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Exception) { failure = e; null }
+            val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Throwable) { failure = e; null }
             activity.runOnUiThread {
                 inFlight.remove(ref)
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread

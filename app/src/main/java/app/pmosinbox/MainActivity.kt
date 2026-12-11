@@ -148,11 +148,18 @@ class MainActivity : LockedActivity() {
 
     private var micThen: (() -> Unit)? = null
 
-    /** RECORD_AUDIO, asked at the first tap on a mic. After "don't ask again" Android shows no prompt, so the app
-     *  offers Settings instead; a refusal is said plainly and never crashes. */
+    /** RECORD_AUDIO, asked at the first tap on a mic and every tap after while it is off: Android decides whether it
+     *  can still prompt (an "Only this time" grant that expired, a dismissed prompt). Only when it answers no without
+     *  asking ("don't ask again") does the app offer Settings; a refusal is said plainly and never crashes. */
     fun askMic(then: () -> Unit) {
-        if (prefs.micAsked && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
-            track(MaterialAlertDialogBuilder(this)
+        micThen = then
+        keepDialogsWhileAway()   // the new-worker sheet stays open behind Android's prompt
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+    }
+
+    private fun micSettings() {
+        if (isFinishing || isDestroyed) return
+        track(MaterialAlertDialogBuilder(this)
                 .setTitle(DictationLogic.SETTINGS_TITLE)
                 .setMessage(DictationLogic.SETTINGS_BODY)
                 .setPositiveButton("Open settings") { _, _ ->
@@ -162,12 +169,6 @@ class MainActivity : LockedActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show())
-            return
-        }
-        micThen = then
-        prefs.micAsked = true
-        keepDialogsWhileAway()   // the new-worker sheet stays open behind Android's prompt
-        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -176,8 +177,12 @@ class MainActivity : LockedActivity() {
         keepDialogsWhileAway(false)
         val then = micThen
         micThen = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) then?.invoke()
-        else snack(window.decorView, DictationLogic.PERMISSION)
+        val granted = grantResults.firstOrNull()?.let { it == PackageManager.PERMISSION_GRANTED }
+        when (DictationLogic.afterAsk(granted, shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))) {
+            DictationLogic.Asked.GRANTED -> then?.invoke()
+            DictationLogic.Asked.SETTINGS -> micSettings()
+            DictationLogic.Asked.DENIED -> snack(window.decorView, DictationLogic.PERMISSION)
+        }
     }
 
     private val inbox by lazy { InboxTab(this) }

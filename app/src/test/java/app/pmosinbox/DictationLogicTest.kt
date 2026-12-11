@@ -57,4 +57,18 @@ class DictationLogicTest {
         assertTrue(DictationLogic.tryDefault(12))
         assertFalse(DictationLogic.tryDefault(7))
     }
+
+    @Test fun noMatchAfterWordsSaysNothing() {
+        assertEquals(null, DictationLogic.errorLine(7, true, 5))
+        assertEquals(null, DictationLogic.errorLine(6, true, 1))
+        assertEquals(DictationLogic.NO_MATCH, DictationLogic.errorLine(7, true, 0))
+        assertEquals(DictationLogic.BUSY, DictationLogic.errorLine(8, true, 5))
+    }
+
+    @Test fun settingsOnlyWhenAndroidWillNotAskAgain() {
+        assertEquals(DictationLogic.Asked.GRANTED, DictationLogic.afterAsk(true, false))
+        assertEquals(DictationLogic.Asked.SETTINGS, DictationLogic.afterAsk(false, false))
+        assertEquals(DictationLogic.Asked.DENIED, DictationLogic.afterAsk(false, true))
+        assertEquals(DictationLogic.Asked.DENIED, DictationLogic.afterAsk(null, false))
+    }
 }

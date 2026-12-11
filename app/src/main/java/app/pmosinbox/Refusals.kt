@@ -16,7 +16,8 @@ object Refusals {
 
     data class State(val count: Int = 0, val firstAt: Long = 0L)
 
-    /** A 401 at `now`: the new state, and whether the pairing should now be dropped. */
+    /** A 401 at `now` (SystemClock.elapsedRealtime(), so a wall-clock change never shortens or stretches the span):
+     *  the new state, and whether the pairing should now be dropped. */
     fun refused(now: Long, s: State): Pair<State, Boolean> {
         val next = if (s.count == 0) State(1, now) else State(s.count + 1, s.firstAt)
         return next to (next.count >= COUNT && now - next.firstAt >= SPAN_MS)
