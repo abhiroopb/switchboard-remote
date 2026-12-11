@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Network
 import android.os.Build
 import android.os.Handler
@@ -38,6 +39,7 @@ class InboxWatchService : Service() {
         const val GROUP_ASKS = "app.pmosinbox.asks"
         const val GROUP_DONE = "app.pmosinbox.done"
         private const val ONGOING_ID = 1
+        private const val REACH_ID = 3
         private const val WAIT_S = 50
 
         fun start(context: Context) {
@@ -140,6 +142,7 @@ class InboxWatchService : Service() {
             when (result) {
                 is Result.Ok -> {
                     backoff = 5_000L
+                    reach(reached = true)
                     prefs.lastOkAt = System.currentTimeMillis()
                     updateOngoing(result.asks, result.waiting)
                 }
@@ -151,7 +154,14 @@ class InboxWatchService : Service() {
                     break
                 }
                 is Result.Error -> {
-                    setOngoing("Waiting for the laptop over Tailscale (${result.why})")
+                    // Other HTTP errors came from the laptop's own server; 502 to 504 mean serve found it down.
+                    val serverDown = result.why in setOf("HTTP 502", "HTTP 503", "HTTP 504")
+                    if (!result.why.startsWith("HTTP ") || serverDown) reach(reached = false, serverDown = serverDown)
+                    val since = prefs.reachFailSince
+                    val now = System.currentTimeMillis()
+                    setOngoing(if (since > 0 && now - since >= Reach.WARN_AFTER_MS)
+                        "Can't reach the laptop for ${Reach.duration((now - since) / 60_000)} (${result.why})"
+                    else "Waiting for the laptop over Tailscale (${result.why})")
                     synchronized(lock) {
                         try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
                     }
@@ -159,6 +169,39 @@ class InboxWatchService : Service() {
                 }
             }
         }
+    }
+
+    /** The phone-side warning (1.5.1): once after 10 minutes without the laptop, once when it is back. */
+    @Synchronized   // an old poll thread can still be finishing when a new service instance starts its own
+    private fun reach(reached: Boolean, serverDown: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val before = Reach.State(prefs.reachFailSince, prefs.reachWarnedAt)
+        val (after, a) = Reach.decide(now, before, reached, reached || phoneOnline())
+        if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince
+        if (after.warnedAt != before.warnedAt) prefs.reachWarnedAt = after.warnedAt
+        when (a) {
+            is Reach.Action.Warn -> notifyPlain(CH_ASKS, REACH_ID, Reach.WARN_TITLE,
+                if (serverDown) Reach.serverBody(a.minutes) else Reach.warnBody(a.minutes))
+            Reach.Action.Back -> notifyPlain(CH_DONE, REACH_ID, Reach.BACK_TITLE, Reach.BACK_BODY)
+            Reach.Action.None -> {}
+        }
+    }
+
+    /**
+     * True when the phone has a validated internet connection of its own. The Tailscale VPN is skipped: with Tailscale
+     * on, the active network is the VPN, which can look validated with no signal underneath (a flight).
+     */
+    @Suppress("DEPRECATION")   // allNetworks: the one call that lists every network on API 26 to 36
+    private fun phoneOnline(): Boolean = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.allNetworks.any { n ->
+            val c = cm.getNetworkCapabilities(n)
+            c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+    } catch (e: Exception) {
+        true
     }
 
     private sealed class Result {
@@ -297,6 +340,7 @@ class InboxWatchService : Service() {
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build()

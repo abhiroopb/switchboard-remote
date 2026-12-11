@@ -24,6 +24,14 @@ class Prefs(context: Context) {
     var lastOkAt: Long
         get() = sp.getLong("last_ok", 0L)
         set(v) = sp.edit().putLong("last_ok", v).apply()
+    /** When the "Can't reach the laptop" warning went out for the current outage (0 = not warned), 1.5.1. */
+    var reachWarnedAt: Long
+        get() = sp.getLong("reach_warned", 0L)
+        set(v) = sp.edit().putLong("reach_warned", v).apply()
+    /** When the current run of failed polls began while the phone was online (0 = none), 1.5.1. */
+    var reachFailSince: Long
+        get() = sp.getLong("reach_fail_since", 0L)
+        set(v) = sp.edit().putLong("reach_fail_since", v).apply()
     var asks: Int
         get() = sp.getInt("asks", -1)
         set(v) = sp.edit().putInt("asks", v).apply()

@@ -292,10 +292,7 @@ class MainActivity : LockedActivity() {
             host == null -> "Not paired"
             !prefs.paired -> "Pairing with ${host.substringBefore('.')}"
             prefs.lastOkAt == 0L -> "${host.substringBefore('.')} · connecting"
-            else -> {
-                val mins = (System.currentTimeMillis() - prefs.lastOkAt) / 60_000
-                "${host.substringBefore('.')} · " + if (mins < 2) "connected" else "last reached $mins min ago"
-            }
+            else -> "${host.substringBefore('.')} · " + Reach.statusText(System.currentTimeMillis(), prefs.lastOkAt)
         }
     }
 
