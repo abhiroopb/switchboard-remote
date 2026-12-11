@@ -10,3 +10,8 @@ local.properties
 *.jks
 *.apk
 *.aab
+
+# iOS
+ios/build/
+xcuserdata/
+*.xcuserstate

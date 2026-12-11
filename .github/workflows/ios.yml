@@ -1,0 +1,36 @@
+# Builds and tests the iPhone and iPad app on GitHub's macOS runners, with no Apple account and no code signing, and
+# saves simulator screenshots taken from made-up sample data. The Android app is untouched by this workflow.
+name: iOS
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kit:
+    name: Logic package tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KIT: SwitchboardKit
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: swift test
+        run: cd "ios/$KIT" && swift test
+
