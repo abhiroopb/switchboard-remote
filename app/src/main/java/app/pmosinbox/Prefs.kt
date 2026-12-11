@@ -104,4 +104,8 @@ class Prefs(context: Context) {
 
 /** https, always, except the debug build's Tab test harness on 127.0.0.1 (over `adb reverse`, 1.5.6): a release build
  *  is https only, and its network security config refuses cleartext anyway. */
-internal fun scheme(host: String): String = if (BuildConfig.DEBUG && host == "127.0.0.1") "http" else "https"
+/** The Tab test harness only (a debug build made with -PsbSandbox=true): a sandboxed test server on 127.0.0.1, reached
+ *  over adb reverse. Always false in a release build, which pairs only with Tailscale hosts over https. */
+internal fun sandboxHost(host: String): Boolean = BuildConfig.DEBUG && BuildConfig.SB_SANDBOX && host == "127.0.0.1"
+
+internal fun scheme(host: String): String = if (sandboxHost(host)) "http" else "https"

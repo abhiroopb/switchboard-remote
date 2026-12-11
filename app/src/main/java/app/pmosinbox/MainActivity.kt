@@ -482,7 +482,7 @@ class MainActivity : LockedActivity() {
             host == null -> "Not paired"
             !prefs.paired -> "Pairing with ${host.substringBefore('.')}"
             prefs.lastOkAt == 0L -> "${host.substringBefore('.')} · connecting"
-            else -> "${host.substringBefore('.')} · " + Reach.statusText(System.currentTimeMillis(), prefs.lastOkAt)
+            else -> "${host.substringBefore('.')} · " + Reach.statusText(System.currentTimeMillis(), prefs.lastOkAt, prefs.reachFailSince)
         }
         // rt-001308af7ada: without the battery exemption Android may stop the watch, and alerts with it, after a
         // low-memory kill. Say so in the header until it is on; a tap opens the setting.
@@ -684,7 +684,7 @@ class MainActivity : LockedActivity() {
         }
         status.text = "Checking ${link.host}…"
         Thread {
-            val ok = try { tailnetOnly(java.net.InetAddress.getAllByName(link.host).map { it.address }) } catch (e: Exception) { false }
+            val ok = sandboxHost(link.host) || try { tailnetOnly(java.net.InetAddress.getAllByName(link.host).map { it.address }) } catch (e: Exception) { false }
             runOnUiThread {
                 if (isFinishing || isDestroyed || !started) return@runOnUiThread   // gone or behind the lock: no dialog
                 if (!ok) {

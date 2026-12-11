@@ -44,7 +44,7 @@ data class PairLink(val host: String, val port: Int, val code: String) {
                 else -> return null
             }
             val cleanHost = host.lowercase().trimEnd('.')
-            if (!validHost(cleanHost)) return null
+            if (!validHost(cleanHost) && !sandboxHost(cleanHost)) return null
             val portNum = port.toIntOrNull() ?: return null
             if (portNum !in 1..65535) return null
             val code = (query["code"] ?: "").uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }

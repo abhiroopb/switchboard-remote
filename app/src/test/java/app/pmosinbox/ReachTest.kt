@@ -60,6 +60,9 @@ class ReachTest {
 
     @Test fun statusWording() {
         assertEquals("connected", Reach.statusText(t0 + 30_000, t0))
+        assertEquals("connected", Reach.statusText(t0 + 30_000, t0, failSince = t0 - 5_000))   // an old miss
+        assertEquals("not reaching the laptop · last reached just now", Reach.statusText(t0 + 30_000, t0, t0 + 20_000))
+        assertEquals("not reaching the laptop · last reached 5 min ago", Reach.statusText(t0 + 5 * min, t0, t0 + 1_000))
         assertEquals("last reached 5 min ago", Reach.statusText(t0 + 5 * min, t0))
         assertEquals("can't reach the laptop for 3 h", Reach.statusText(t0 + 180 * min, t0))
         assertEquals("2 days", Reach.duration(2 * 24 * 60))

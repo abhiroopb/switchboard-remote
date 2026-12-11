@@ -78,9 +78,13 @@ object Reach {
     }
 
     /** The in-app status line's wording for how long ago the laptop answered. */
-    fun statusText(now: Long, lastOkAt: Long): String {
+    fun statusText(now: Long, lastOkAt: Long, failSince: Long = 0L): String {
         val mins = (now - lastOkAt) / 60_000
         return when {
+            // A miss since the last answer: never "connected" (Tab test pass, rt-6fba775f0425: the header said
+            // "connected" for 2 minutes while the Inbox said it could not reach the laptop).
+            failSince > lastOkAt && now - lastOkAt < WARN_AFTER_MS -> "not reaching the laptop · last reached ${
+                if (mins < 1) "just now" else "$mins min ago"}"
             mins < 2 -> "connected"
             now - lastOkAt >= WARN_AFTER_MS -> "can't reach the laptop for ${duration(mins)}"
             else -> "last reached $mins min ago"

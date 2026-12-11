@@ -775,10 +775,14 @@ class InboxTab(private val host: MainActivity) : Tab {
                 Composer(host, hint, "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
             }
             (comp.view.parent as? ViewGroup)?.removeView(comp.view)
+            // The ticked chip is the owner's own choice on an answered card, else the lean, else the default
+            // (Tab test pass, rt-6fba775f0425: after choosing Red the chip still ticked the default, Blue).
+            val anyChosen = opts.any { it.optBoolean("chosen") }
             val anyLean = opts.any { it.optBoolean("lean") }
             comp.setChips(opts.map { o ->
                 Triple(o.optString("label").ifBlank { o.optString("letter") },
-                    o.optBoolean("lean") || (!anyLean && o.optBoolean("default"))) { sendOption(current(key) ?: item, o) }
+                    if (anyChosen) o.optBoolean("chosen")
+                    else o.optBoolean("lean") || (!anyLean && o.optBoolean("default"))) { sendOption(current(key) ?: item, o) }
             })
             root.addView(comp.view)
         }
