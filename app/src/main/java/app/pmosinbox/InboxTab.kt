@@ -386,8 +386,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             val c = Ui.card(host, pal).apply { setCardBackgroundColor(pal.cardHigh) }
             val col = Ui.vbox(host, 16, 12)
             col.addView(Ui.text(host, who(item), 13f * scale, pal.muted, bold = true))
-            col.addView(Ui.text(host, item.optString("situation").ifBlank { item.optString("ask") }, 15f * scale, pal.ink).apply {
-                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
+            col.addView(Ui.text(host, mdText(item.optString("situation").ifBlank { item.optString("ask") }), 15f * scale, pal.ink).apply {
+                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4)); linksOn()
             })
             col.addView(Ui.button(host, "Done", "outlined", R.drawable.ic_check, compact = true) { d.dismiss(); done(item) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
@@ -461,14 +461,14 @@ class InboxTab(private val host: MainActivity) : Tab {
             body.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 16f * scale, pal.ink, bold = true, maxLines = 2).apply {
                 setPadding(0, Ui.dp(host, 6), 0, 0)
             })
-            situation(item)?.let { body.addView(Ui.text(host, it, 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }) }
+            situation(item)?.let { body.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }) }
             body.addView(links(item))
         } else {
-            body.addView(Ui.text(host, situation(item) ?: item.optString("ask"), 16f * scale, pal.ink, maxLines = 4).apply {
+            body.addView(Ui.text(host, mdText(situation(item) ?: item.optString("ask")), 16f * scale, pal.ink, maxLines = 4).apply {
                 setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
             })
             if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
-                body.addView(Ui.text(host, it, 13f * scale, pal.muted, maxLines = 3).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) })
+                body.addView(Ui.text(host, mdText(it), 13f * scale, pal.muted, maxLines = 3).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) })
             }
             item.optString("dismissed_at").takeIf { it.isNotBlank() }?.let {
                 body.addView(Ui.text(host, "Dismissed ${stamp(it)}. Still answerable.", 12f * scale, pal.muted))
@@ -479,7 +479,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         body.addView(actionRow(item))
         c.addView(body)
         val desc = if (isDone(item)) "Done for you, ${item.optString("workstream_name")}. ${item.optString("title")}"
-            else "${item.optString("workstream_name")}. ${situation(item) ?: item.optString("ask")}"
+            else "${item.optString("workstream_name")}. ${mdText(situation(item) ?: item.optString("ask"))}"
         c.contentDescription = desc
         c.setOnClickListener { open(item) }
         ViewCompat.replaceAccessibilityAction(c, AccessibilityActionCompat.ACTION_CLICK, "Open", null)
@@ -709,14 +709,14 @@ class InboxTab(private val host: MainActivity) : Tab {
 
         val box = Ui.vbox(host, 20, 8)
         if (item.optString("group") == "defaulted") item.optString("note").takeIf { it.isNotBlank() }?.let {
-            box.addView(Ui.text(host, it, 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 8)) })
+            box.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 8)); linksOn() })
         }
         if (isDone(item)) box.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
             setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
         })
         val sit = situation(item) ?: item.optString("summary").ifBlank { item.optString("ask") }
-        box.addView(Ui.text(host, sit, (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {
-            setLineSpacing(0f, 1.15f); setTextIsSelectable(true)
+        box.addView(Ui.text(host, mdText(sit), (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {
+            setLineSpacing(0f, 1.15f); linksOn()
         })
         val body = item.optString("body").ifBlank { item.optString("context") }
         if (body.isNotBlank()) box.addView(md(body, 15f))
@@ -751,8 +751,23 @@ class InboxTab(private val host: MainActivity) : Tab {
         isAccessibilityHeading = true
     }
 
+    /**
+     * Card text as the laptop sends it, Markdown (inbox_format.structure: paragraphs, numbered and bullet lists, bold,
+     * code, links), through the same renderer as CoS chat (the owner, Dec 11 2026: "does not have any formatting").
+     * Never HTML; links go only through host.openLink (Opener and LinkRouter). In the list the spans are drawn but not
+     * clickable, so a tap anywhere on a card still opens it.
+     */
+    private fun mdText(src: String): CharSequence =
+        Render.markdown(src, { host.openLink(it) }, pal.accent, pal.code, host.resources.displayMetrics.density)
+
+    /** Selectable text whose links open through Opener, as in the detail body. */
+    private fun TextView.linksOn() {
+        setTextIsSelectable(true)
+        movementMethod = LinkMovementMethod.getInstance()
+    }
+
     private fun md(text: String, sp: Float) = TextView(host).apply {
-        this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
+        this.text = mdText(text)
         textSize = sp * scale
         setTextColor(pal.ink)
         setLineSpacing(0f, 1.2f)

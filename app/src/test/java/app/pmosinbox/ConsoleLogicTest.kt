@@ -109,4 +109,21 @@ class JsTest {
         assertEquals("\"a\\\"b\\\\c\\n\\u003c/script>\\u0007\\u2028\"", Js.quote("a\"b\\c\n</script>\u0007\u2028"))
         assertTrue(Js.composeAndSend("x'); evil(); ('").contains("(\"x'); evil(); ('\")"))
     }
+
+    /** rt-001308af7ada: Needs-you card text as inbox_format.structure writes it renders like chat, and HTML stays text. */
+    @Test fun inboxCardMarkdownParsesLikeChat() {
+        val b = Markdown.parse("Pick how to **ship** it.\n\n1. Build the `apk`\n2. Run [check](https://example.com/c)\n\n- one\n- <b>two</b>")
+        val p = (b[0] as Markdown.Block.Paragraph).inline
+        assertEquals("Pick how to ship it.", p.text)
+        assertEquals(listOf(Markdown.Style.BOLD), p.spans.map { it.style })
+        val one = b[1] as Markdown.Block.Item
+        assertEquals("Build the apk", one.inline.text)
+        assertEquals(listOf(Markdown.Style.CODE), one.inline.spans.map { it.style })
+        val two = b[2] as Markdown.Block.Item
+        assertEquals(Markdown.Style.LINK, two.inline.spans.single().style)
+        assertEquals("https://example.com/c", two.inline.spans.single().url)
+        val last = b.last() as Markdown.Block.Item
+        assertEquals("<b>two</b>", last.inline.text)
+        assertEquals(emptyList<Markdown.Span>(), last.inline.spans)
+    }
 }
