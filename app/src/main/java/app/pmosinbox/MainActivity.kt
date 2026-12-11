@@ -4,6 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -115,6 +119,7 @@ class MainActivity : LockedActivity() {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, backInTab)
         api = Api(prefs)
+        Api.onReached = reachedHook   // 1.5.2: any answer from the laptop clears "can't reach the laptop" at once
         CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
         // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it.
@@ -139,14 +144,71 @@ class MainActivity : LockedActivity() {
         if (prefs.paired && Api.preview == null) InboxWatchService.start(this)
         if (!consumeIntent()) showHome()
         refreshStatus()
+        startNetworkWatch()
+    }
+
+    private val reachedHook: () -> Unit = {
+        InboxWatchService.appReached(applicationContext)
+        runOnUiThread { if (!isFinishing) refreshStatus() }
     }
 
     override fun onStop() {
         if (current >= 0) tabs[current].hidden()
+        stopNetworkWatch()
         super.onStop()
     }
 
+    // 1.5.2: a phone network change (Wi-Fi to 5G, or back) can leave a held request hanging on the old connection. The
+    // open feed asks again at once when a real network (never the Tailscale VPN, which stays the default network
+    // across the change) comes or goes, so the chat keeps streaming (the owner, Dec 10 2026).
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var netWatchSince = 0L
+    private val reconnectSoon = Runnable { if (started && !isLocked) reconnectFeed() }
+
+    private fun networkChanged() {
+        if (System.currentTimeMillis() - netWatchSince < 2_000) return   // the first callbacks list what is already up
+        runOnUiThread {
+            window.decorView.removeCallbacks(reconnectSoon)
+            window.decorView.postDelayed(reconnectSoon, 1_500)   // one reconnect for a burst of changes
+        }
+    }
+
+    private fun startNetworkWatch() {
+        if (netCallback != null || Api.preview != null) return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = networkChanged()
+            override fun onLost(network: Network) = networkChanged()
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        try {
+            netWatchSince = System.currentTimeMillis()
+            getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, cb)
+            netCallback = cb
+        } catch (e: Exception) {
+            netCallback = null
+        }
+    }
+
+    private fun stopNetworkWatch() {
+        netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) { } }
+        netCallback = null
+        window.decorView.removeCallbacks(reconnectSoon)
+    }
+
+    /** The open feed starts a fresh request (the wmux tab is a web page and reconnects on its own). */
+    private fun reconnectFeed() {
+        when (val tab = tabs.getOrNull(current)) {
+            null, wmux -> {}
+            inbox -> inbox.reload()
+            else -> { tab.hidden(); tab.shown() }
+        }
+    }
+
     override fun onDestroy() {
+        if (Api.onReached === reachedHook) Api.onReached = null   // never keep a closed screen alive (code review)
         inbox.destroy()
         wmux.destroy()
         super.onDestroy()

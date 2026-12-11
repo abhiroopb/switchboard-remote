@@ -1,5 +1,7 @@
 package app.pmosinbox
 
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 
 /**
@@ -20,15 +22,44 @@ class Poller(
     @Volatile private var active = false
     @Volatile private var gen = 0
     private var thread: Thread? = null
+    /** 1.5.2: notices a stream that stopped answering (a read hung on a dead connection after a network change or a
+     *  laptop restart, or a poll thread that died) and starts a fresh request; the tab says "Reconnecting…". The
+     *  owner, Dec 10 2026: the CoS chat sat on "CoS · Idle" with 30 minutes of replies missing. */
+    private val watch = Reach.StreamWatch()
+    /** A problem line is up: the next answer redraws the feed even when its version did not change (1.5.2). */
+    @Volatile private var problemShown = false
+
+    /** Every problem line goes through here (main thread). */
+    private fun problem(text: String) {
+        problemShown = true
+        onProblem(text)
+    }
+    private val main = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!active) return
+            if (watch.stalled(System.currentTimeMillis()) || thread?.isAlive != true) {
+                problem(RECONNECTING)
+                now()
+            }
+            main.postDelayed(this, Reach.StreamWatch.CHECK_MS)
+        }
+    }
 
     fun start() {
-        if (active) return
+        if (active) {
+            if (thread?.isAlive != true) now()   // a thread that died must not leave the feed frozen
+            return
+        }
         active = true
         now()
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, Reach.StreamWatch.CHECK_MS)
     }
 
     fun stop() {
         active = false
+        main.removeCallbacks(tick)
         gen++
         thread?.interrupt()
         thread = null
@@ -36,6 +67,7 @@ class Poller(
 
     /** A fresh request now; an older thread still in a blocking read is retired by its generation. */
     fun now() {
+        watch.end()   // the retired request no longer counts; the new thread starts its own clock
         gen++
         thread?.interrupt()
         val g = gen
@@ -45,19 +77,22 @@ class Poller(
     private fun loop(g: Int) {
         var version = ""   // per thread: a retired thread can never move a newer one's version (code review)
         var backoff = 3_000L
+        val quiet = Reach.QuietRetry()   // 1.5.2: a slow or dropped answer retries once before the tab says so
         while (active && g == gen) {
             try {
                 val wait = if (version.isEmpty()) 0 else 25
                 val sep = if (path.contains('?')) '&' else '?'
-                val json = host.api.getJson("$path${sep}v=$version&wait=$wait")
+                if (g == gen) watch.begin(System.currentTimeMillis())
+                val json = try { host.api.getJson("$path${sep}v=$version&wait=$wait") } finally { if (g == gen) watch.end() }
                 if (g != gen) return
                 backoff = 3_000L
+                quiet.ok()
                 val v = json.optString("version")
                 if (v.isEmpty()) {
                     pause(backoff)   // never an empty feed shown as "nothing waiting"
-                } else if (v != version) {
+                } else if (v != version || problemShown) {
                     version = v
-                    host.runOnUiThread { if (active && g == gen) onData(json) }
+                    host.runOnUiThread { if (active && g == gen) { problemShown = false; onData(json) } }
                 } else {
                     pause(1_500)   // answered early with nothing new (the laptop's held slots were full)
                 }
@@ -70,21 +105,35 @@ class Poller(
                     return
                 }
                 val why = e.plain()
-                host.runOnUiThread { if (g == gen) onProblem(why) }
-                pause(backoff)
-                backoff = (backoff * 2).coerceAtMost(60_000L)
+                if (quiet.failed()) {
+                    host.runOnUiThread { if (g == gen) problem(why) }
+                    pause(backoff)
+                    backoff = (backoff * 2).coerceAtMost(60_000L)
+                } else {
+                    host.runOnUiThread { if (g == gen) problem(RECONNECTING) }
+                    pause(Reach.QuietRetry.RETRY_MS)
+                }
             } catch (e: Api.Unpaired) {
-                host.runOnUiThread { if (g == gen) onProblem("Not paired. Open the menu and pair again.") }
+                host.runOnUiThread { if (g == gen) problem("Not paired. Open the menu and pair again.") }
                 pause(30_000)
-            } catch (e: Exception) {
-                host.runOnUiThread { if (g == gen) onProblem("Cannot reach the laptop. Is Tailscale on?") }
-                pause(backoff)
-                backoff = (backoff * 2).coerceAtMost(60_000L)
+            } catch (e: Throwable) {   // 1.5.2: an Error too, so the poll thread never dies and freezes the feed
+                if (quiet.failed()) {
+                    host.runOnUiThread { if (g == gen) problem("Cannot reach the laptop. Is Tailscale on?") }
+                    pause(backoff)
+                    backoff = (backoff * 2).coerceAtMost(60_000L)
+                } else {
+                    host.runOnUiThread { if (g == gen) problem(RECONNECTING) }
+                    pause(Reach.QuietRetry.RETRY_MS)
+                }
             }
         }
     }
 
     private fun pause(ms: Long) {
         try { Thread.sleep(ms) } catch (e: InterruptedException) { }
+    }
+
+    companion object {
+        const val RECONNECTING = "Reconnecting…"
     }
 }

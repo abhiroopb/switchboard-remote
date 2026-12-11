@@ -68,4 +68,53 @@ class ReachTest {
     @Test fun serverDownHasItsOwnWording() {
         assertTrue(Reach.serverBody(12).contains("Switchboard server"))
     }
+
+    // 1.5.2 (the owner, Dec 10 2026: "CoS is working (although at the top it says can't reach the laptop for 35
+    // mins)"): only the background watch moved the last-reached time, so a working CoS never cleared the header.
+
+    @Test fun firstAppAnswerClearsTheHeaderAndTheWarning() {
+        val (warned, _) = poll(clear, t0, 35, reached = false)
+        val lastOk = t0 - min
+        val now = t0 + 36 * min
+        assertEquals("can't reach the laptop for 37 min", Reach.statusText(now, lastOk))
+        val (okAt, s, a) = Reach.answered(now, lastOk, warned)
+        assertEquals(now, okAt)
+        assertEquals(clear, s)
+        assertTrue(a is Reach.Action.Back)
+        assertEquals("connected", Reach.statusText(now, okAt))
+    }
+
+    @Test fun answerWithoutAWarningIsQuiet() {
+        val (failing, _) = poll(clear, t0, 4, reached = false)   // failing, but under 10 min: no warning went out
+        val (_, s, a) = Reach.answered(t0 + 5 * min, t0, failing)
+        assertEquals(clear, s)
+        assertTrue(a is Reach.Action.None)
+    }
+
+    @Test fun lastReachedMovesAtMostEveryFiveSeconds() {
+        assertEquals(t0, Reach.answered(t0 + 4_000, t0, clear).first)
+        assertEquals(t0 + 5_000, Reach.answered(t0 + 5_000, t0, clear).first)
+    }
+
+    @Test fun oneQuietRetryBeforeAProblemShows() {
+        val q = Reach.QuietRetry()
+        assertTrue(!q.failed())   // the first failure after a slow answer retries quietly
+        assertTrue(q.failed())    // a second in a row shows
+        q.ok()
+        assertTrue(!q.failed())   // an answer resets it
+    }
+
+    // 1.5.2 (the owner, Dec 10 2026, 7:56 PM PT on 5G: the CoS chat sat on "CoS · Idle" missing 30 minutes of replies).
+
+    @Test fun onlyARequestInFlightTooLongCountsAsStalled() {
+        val w = Reach.StreamWatch(70_000)
+        assertTrue(!w.stalled(t0))                       // nothing in flight: not stalled
+        w.begin(t0)
+        assertTrue(!w.stalled(t0 + 55_000))              // still inside its own connect and read limits
+        assertTrue(w.stalled(t0 + 71_000))               // past them: reconnect
+        assertTrue(!w.stalled(t0 + 80_000))              // once per request
+        w.begin(t0 + 81_000); w.end()
+        assertTrue(!w.stalled(t0 + 300_000))             // a long wait between tries (backoff) never counts
+    }
 }
+

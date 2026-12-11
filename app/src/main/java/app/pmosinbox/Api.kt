@@ -72,7 +72,7 @@ class Api(private val prefs: Prefs) {
             }
             val body = (if (code == 200) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
             if (code == 404) throw Failed("not found", 404)
-            return JSONObject(body)
+            return JSONObject(body).also { reached() }
         } finally {
             conn.disconnect()
         }
@@ -93,6 +93,7 @@ class Api(private val prefs: Prefs) {
             val code = check(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            if (code in 200..299) reached()
             return code to (try { JSONObject(text) } catch (e: Exception) { JSONObject() })
         } finally {
             conn.disconnect()
@@ -118,6 +119,7 @@ class Api(private val prefs: Prefs) {
             val code = check(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            if (code in 200..299) reached()
             return code to (try { JSONObject(text) } catch (e: Exception) { JSONObject() })
         } finally {
             conn.disconnect()
@@ -131,6 +133,7 @@ class Api(private val prefs: Prefs) {
         try {
             val code = check(conn)
             if (code != 200) throw Failed("HTTP $code", code)
+            reached()
             conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(64 * 1024)
@@ -147,8 +150,20 @@ class Api(private val prefs: Prefs) {
         }
     }
 
+    /** The laptop answered: tell the app (1.5.2). A listener's own error never fails the request. */
+    private fun reached() {
+        try { onReached?.invoke() } catch (e: Exception) { }
+    }
+
     companion object {
         @Volatile var preview: Preview? = null
+
+        /**
+         * Called on any 2xx answer from the laptop, from the request's own thread (1.5.2). The header's "can't reach
+         * the laptop for 35 min" stayed while CoS was loading fine (the owner, Dec 10 2026), because only the
+         * background watch counted as reaching the laptop; now every answer does.
+         */
+        @Volatile var onReached: (() -> Unit)? = null
 
         /**
          * Pair natively: the one-time code goes to /pair as the page's own form would send it, and the cookie comes

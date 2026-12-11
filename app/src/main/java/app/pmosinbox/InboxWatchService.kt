@@ -41,6 +41,36 @@ class InboxWatchService : Service() {
         private const val ONGOING_ID = 1
         private const val REACH_ID = 3
         private const val WAIT_S = 50
+        /** Guards the reach state in Prefs: the watch thread and app answers both update it (1.5.2). */
+        private val REACH_LOCK = Any()
+        @Volatile private var live: InboxWatchService? = null
+
+        /**
+         * An answer from the laptop in the app itself (CoS, Inbox, Workers, a send) proves it is reachable (1.5.2):
+         * the header's last-reached time moves, a "Can't reach the laptop" warning turns into "reachable again", and
+         * a watch that was backing off polls now instead of in up to 5 minutes.
+         */
+        fun appReached(context: Context) {
+            val svc = live
+            if (svc != null) {
+                svc.reach(reached = true)   // also moves lastOkAt and posts "reachable again" after a warning
+                if (svc.failing) svc.wake()
+                return
+            }
+            synchronized(REACH_LOCK) {
+                val prefs = Prefs(context)
+                val before = Reach.State(prefs.reachFailSince, prefs.reachWarnedAt)
+                val (okAt, after, a) = Reach.answered(System.currentTimeMillis(), prefs.lastOkAt, before)
+                if (okAt != prefs.lastOkAt) prefs.lastOkAt = okAt
+                if (after != before) {
+                    prefs.reachFailSince = after.failSince
+                    prefs.reachWarnedAt = after.warnedAt
+                }
+                if (a is Reach.Action.Back) {
+                    try { context.getSystemService(NotificationManager::class.java).cancel(REACH_ID) } catch (e: Exception) { }
+                }
+            }
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, InboxWatchService::class.java)
@@ -73,6 +103,9 @@ class InboxWatchService : Service() {
     }
 
     @Volatile private var running = false
+    /** The last poll failed, so the loop is waiting out a backoff (1.5.2). */
+    @Volatile private var failing = false
+    @Volatile private var woke = false
     private var worker: Thread? = null
     private val lock = Object()
     private val main = Handler(Looper.getMainLooper())
@@ -85,6 +118,15 @@ class InboxWatchService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         ensureChannels(this)
+        live = this
+    }
+
+    /** Cut a backoff short: the app just reached the laptop, so the watch need not wait (1.5.2). */
+    private fun wake() {
+        synchronized(lock) {
+            woke = true
+            lock.notifyAll()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,6 +149,7 @@ class InboxWatchService : Service() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         running = false
         synchronized(lock) { lock.notifyAll() }
         worker?.interrupt()
@@ -142,6 +185,7 @@ class InboxWatchService : Service() {
             when (result) {
                 is Result.Ok -> {
                     backoff = 5_000L
+                    failing = false
                     reach(reached = true)
                     prefs.lastOkAt = System.currentTimeMillis()
                     updateOngoing(result.asks, result.waiting)
@@ -162,19 +206,23 @@ class InboxWatchService : Service() {
                     setOngoing(if (since > 0 && now - since >= Reach.WARN_AFTER_MS)
                         "Can't reach the laptop for ${Reach.duration((now - since) / 60_000)} (${result.why})"
                     else "Waiting for the laptop over Tailscale (${result.why})")
+                    failing = true
                     synchronized(lock) {
-                        try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
+                        if (!woke) try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
                     }
-                    backoff = (backoff * 2).coerceAtMost(300_000L)
+                    backoff = if (woke) 5_000L else (backoff * 2).coerceAtMost(300_000L)
+                    woke = false
                 }
             }
         }
     }
 
     /** The phone-side warning (1.5.1): once after 10 minutes without the laptop, once when it is back. */
-    @Synchronized   // an old poll thread can still be finishing when a new service instance starts its own
-    private fun reach(reached: Boolean, serverDown: Boolean = false) {
+    // REACH_LOCK, not this instance: an old poll thread can still be finishing when a new service instance starts its
+    // own, and app answers update the same state (1.5.2).
+    private fun reach(reached: Boolean, serverDown: Boolean = false) = synchronized(REACH_LOCK) {
         val now = System.currentTimeMillis()
+        if (reached && now - prefs.lastOkAt >= 5_000L) prefs.lastOkAt = now
         val before = Reach.State(prefs.reachFailSince, prefs.reachWarnedAt)
         val (after, a) = Reach.decide(now, before, reached, reached || phoneOnline())
         if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince

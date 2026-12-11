@@ -34,6 +34,49 @@ object Reach {
         else -> s to Action.None
     }
 
+    /**
+     * What one answer from the laptop changes, from any part of the app (1.5.2): the last-reached time the header
+     * reads, the failure run and the warning. Returns (lastOkAt, state, action); Back when a warning had gone out.
+     * The last-reached time moves at most every 5 s, so a busy chat does not write it on every answer.
+     */
+    fun answered(now: Long, lastOkAt: Long, s: State): Triple<Long, State, Action> {
+        val (after, a) = decide(now, s, reached = true, phoneOnline = true)
+        return Triple(if (now - lastOkAt >= 5_000L) now else lastOkAt, after, a)
+    }
+
+    /**
+     * 1.5.2: a feed request that fails right after a slow answer (the laptop's server waking up) is retried once,
+     * quietly, before the tab shows "Cannot reach the laptop". `failed()` is true when this failure should show.
+     */
+    class QuietRetry(private val quietFailures: Int = 1) {
+        private var fails = 0
+        fun ok() { fails = 0 }
+        fun failed(): Boolean = ++fails > quietFailures
+        companion object { const val RETRY_MS = 1_500L }
+    }
+
+    /**
+     * 1.5.2: a feed request counts as stalled when it has been in flight for STALL_MS, longer than its own limits
+     * (15 s to connect, then up to 40 s to read a held answer), so the watch only steps in when those failed. Time
+     * spent waiting between tries never counts, so the backoff during a real outage is left alone (code review).
+     * `stalled()` is true once per request.
+     */
+    class StreamWatch(private val stallMs: Long = STALL_MS) {
+        @Volatile private var since = 0L
+        fun begin(now: Long) { since = now }
+        fun end() { since = 0L }
+        fun stalled(now: Long): Boolean {
+            val s = since
+            if (s == 0L || now - s < stallMs) return false
+            since = 0L
+            return true
+        }
+        companion object {
+            const val STALL_MS = 70_000L
+            const val CHECK_MS = 10_000L
+        }
+    }
+
     /** The in-app status line's wording for how long ago the laptop answered. */
     fun statusText(now: Long, lastOkAt: Long): String {
         val mins = (now - lastOkAt) / 60_000
