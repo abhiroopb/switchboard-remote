@@ -61,7 +61,6 @@ final class AppModel {
         cosHasOlder = chat.hasOlder
         workers = Sample.workers()
         workstreams = Sample.workstreams()
-        sessions["w-Trip Planning"] = Sample.session(now: now).turns
         wmuxLines = [
             "~/notes (main) $ date",
             "Sat Jun 13 2026, 9:41 AM",
@@ -71,6 +70,7 @@ final class AppModel {
             "1a2b3c4 Reading list: three summaries",
             "~/notes (main) $ ",
         ]
+        sessions["w-Trip Planning"] = Sample.session(now: now).turns
     }
 
     var status: String { "sample data · " + Reach.statusText(now: millis(Date()), lastOkAt: millis(lastOkAt)) }

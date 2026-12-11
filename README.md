@@ -11,6 +11,8 @@ An Android phone and tablet console for a self-hosted assistant setup on a lapto
 
 Phones get a bottom navigation bar. Tablets get a navigation rail with the list and the detail side by side. Dark and light themes follow the system.
 
+An iPhone and iPad demo is in `ios/` (see [iPhone and iPad](#iphone-and-ipad)).
+
 <p>
 <img src="docs/phone-inbox.png" height="420" alt="The Inbox on a phone: three cards with option buttons">
 <img src="docs/tablet-inbox.png" height="420" alt="The Inbox on a tablet: cards on the left, the selected ask's options on the right">
@@ -83,6 +85,36 @@ JDK 17 and the Android SDK (platform 36).
 Release builds are signed with the build machine's debug keystore, so an APK built elsewhere will not update the published one in place. On the build laptop that keystore sits outside the usual `~/.android`, so point the build at it with `ANDROID_USER_HOME` and check the signer with `apksigner verify --print-certs` before publishing. `assembleDebug` builds a preview (`app.pmosinbox.preview`, named "Switchboard preview") that installs beside the real app and shows invented sample data, for design work with no laptop.
 
 Install over adb with `scripts/device.sh`, never a plain `adb install`: that installs for every Android user on the device, so a phone with a Private space or a work profile gets a second, unpaired copy. The script installs to the main user only, `preview-off` removes the preview once screenshots are taken, and `check` fails unless exactly one Switchboard is installed.
+
+## iPhone and iPad
+
+The `ios/` folder holds a SwiftUI version of Switchboard for iPhone and iPad, as a demo on made-up sample data. It is source only: there is no App Store or TestFlight build, so build it yourself with Xcode. It has the same four tabs:
+
+- **Inbox.** Option rows, Undo, swipe to dismiss or for later, and each card's full page.
+- **CoS.** The chat with report cards, Inbox echoes, and Sending, Delivered, In CoS under your messages.
+- **Workers.** Each worker's session with a steer box, and New worker.
+- **wmux.** A sample pane with a text-size control and a compose bar.
+
+Nothing in the demo talks to a laptop. Sends are acted out on the device, and each one says so. Two Android features would work differently on iOS, which is why this stays a demo for now. iOS closes a request held open in the background, so alerts with the screen off would need Apple's push service, which needs a paid developer account. And iOS cannot block screenshots the way Android does. It can only blur the app in the app switcher.
+
+<p>
+  <img src="docs/ios/iphone-inbox.png" width="23%" alt="iPhone demo: the Inbox with option rows">
+  <img src="docs/ios/iphone-ask.png" width="23%" alt="iPhone demo: a question's full page">
+  <img src="docs/ios/iphone-cos.png" width="23%" alt="iPhone demo: the CoS chat">
+  <img src="docs/ios/iphone-workers.png" width="23%" alt="iPhone demo: the Workers list">
+</p>
+<p>
+  <img src="docs/ios/ipad-inbox.png" width="60%" alt="iPad demo: the Inbox and a question side by side">
+</p>
+
+Every name and ask in the screenshots is made up.
+
+### Build it yourself
+
+1. On a Mac, install Xcode 26 (from the Mac App Store). The app runs on iOS 17 or later.
+2. Open `ios/Switchboard.xcodeproj`, pick an iPhone or iPad simulator, and press Run. The simulator needs no Apple account.
+
+The project is generated from `ios/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen). Edit that file and run `xcodegen generate` in `ios/`, rather than changing the project in Xcode. The laptop's JSON, the sample data and the list logic (which chat turns to redraw, what an answer or swipe does to the Inbox, the reachability line) live in the `ios/SwitchboardKit` Swift package, which also builds and tests on Linux (`swift test` in `ios/SwitchboardKit`). GitHub Actions builds the app and runs its tests on an iPhone and an iPad simulator on every change to `ios/`.
 
 ## License
 
