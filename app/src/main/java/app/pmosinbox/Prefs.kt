@@ -78,11 +78,25 @@ class Prefs(context: Context) {
      * tap acts on a question only when it carries this value, which no other app can read.
      */
     val notifyNonce: String
-        @Synchronized get() = sp.getString("notify_nonce", null) ?: java.util.UUID.randomUUID().toString().also {
-            sp.edit().putString("notify_nonce", it).commit()
+        // One lock for every Prefs (the watch service and the activity each make their own), so two threads never
+        // make two values.
+        get() = synchronized(NONCE_LOCK) {
+            sp.getString("notify_nonce", null) ?: java.util.UUID.randomUUID().toString().also {
+                sp.edit().putString("notify_nonce", it).commit()
+            }
         }
+
+    /** The microphone refusal is final (rt-001308af7ada): the mic offers Settings, since Android shows no prompt.
+     *  Cleared when the microphone is granted again. */
+    var micDeniedForGood: Boolean
+        get() = sp.getBoolean("mic_denied_for_good", false)
+        set(v) = sp.edit().putBoolean("mic_denied_for_good", v).apply()
 
     val base: String? get() = host?.let { "https://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }
+
+    private companion object {
+        val NONCE_LOCK = Any()
+    }
 }

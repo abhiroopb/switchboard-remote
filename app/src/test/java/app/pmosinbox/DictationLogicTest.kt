@@ -66,9 +66,17 @@ class DictationLogicTest {
     }
 
     @Test fun settingsOnlyWhenAndroidWillNotAskAgain() {
-        assertEquals(DictationLogic.Asked.GRANTED, DictationLogic.afterAsk(true, false))
-        assertEquals(DictationLogic.Asked.SETTINGS, DictationLogic.afterAsk(false, false))
-        assertEquals(DictationLogic.Asked.DENIED, DictationLogic.afterAsk(false, true))
-        assertEquals(DictationLogic.Asked.DENIED, DictationLogic.afterAsk(null, false))
+        val a = DictationLogic::afterAsk
+        assertEquals(DictationLogic.Asked.GRANTED, a(true, false, false, true))
+        // First prompt: "Don't allow" leaves a rationale; Back or a tap outside leaves none. Neither is final.
+        assertEquals(DictationLogic.Asked.DENIED, a(false, false, true, false))
+        assertEquals(DictationLogic.Asked.DENIED, a(false, false, false, false))
+        assertEquals(DictationLogic.Asked.DENIED, a(null, false, false, false))
+        // Second refusal: the rationale goes away, Android will not ask again.
+        assertEquals(DictationLogic.Asked.SETTINGS, a(false, true, false, false))
+        // Dismissing a second prompt keeps the rationale.
+        assertEquals(DictationLogic.Asked.DENIED, a(false, true, true, false))
+        // Later taps: Android answers no at once, known final.
+        assertEquals(DictationLogic.Asked.SETTINGS, a(false, false, false, true))
     }
 }

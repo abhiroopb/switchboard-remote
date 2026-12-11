@@ -85,11 +85,16 @@ object DictationLogic {
 
     enum class Asked { GRANTED, DENIED, SETTINGS }
 
-    /** What follows Android's permission answer: `granted` is null when the prompt was dismissed with no answer.
-     *  Settings only for a refusal Android will not ask about again (no rationale), never for a dismissed prompt. */
-    fun afterAsk(granted: Boolean?, rationale: Boolean): Asked = when {
+    /**
+     * What follows Android's permission answer. `granted` is null when the prompt ended with no answer. On Android 11+
+     * Back or a tap outside the prompt also comes back denied with no rationale, the same as "don't ask again", so the
+     * rationale alone cannot tell them apart. Settings is offered only for a refusal with no rationale after it that
+     * either had a rationale before it (a second refusal, which Android makes final) or follows one already known to be
+     * final (`deniedForGood`, saved the first time this returns SETTINGS). A dismissed first prompt only says why.
+     */
+    fun afterAsk(granted: Boolean?, rationaleBefore: Boolean, rationaleAfter: Boolean, deniedForGood: Boolean): Asked = when {
         granted == true -> Asked.GRANTED
-        granted == false && !rationale -> Asked.SETTINGS
+        granted == false && !rationaleAfter && (rationaleBefore || deniedForGood) -> Asked.SETTINGS
         else -> Asked.DENIED
     }
 }

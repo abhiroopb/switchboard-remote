@@ -105,6 +105,7 @@ class MainActivity : LockedActivity() {
         super.onSaveInstanceState(outState)
         cameraFile?.let { outState.putString(STATE_CAMERA_FILE, it.path) }
         (attachTo?.key ?: cameraKey)?.let { outState.putString(STATE_CAMERA_KEY, it) }
+        outState.putBoolean(STATE_MIC_RATIONALE, micRationaleBefore)
     }
 
     fun pickImage(to: Attachments) {
@@ -147,12 +148,15 @@ class MainActivity : LockedActivity() {
     fun micAllowed(): Boolean = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private var micThen: (() -> Unit)? = null
+    /** The rationale before the last mic prompt: with the one after, it tells a final refusal from a dismissed prompt. */
+    private var micRationaleBefore = false
 
     /** RECORD_AUDIO, asked at the first tap on a mic and every tap after while it is off: Android decides whether it
      *  can still prompt (an "Only this time" grant that expired, a dismissed prompt). Only when it answers no without
      *  asking ("don't ask again") does the app offer Settings; a refusal is said plainly and never crashes. */
     fun askMic(then: () -> Unit) {
         micThen = then
+        micRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
         keepDialogsWhileAway()   // the new-worker sheet stays open behind Android's prompt
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
     }
@@ -178,9 +182,10 @@ class MainActivity : LockedActivity() {
         val then = micThen
         micThen = null
         val granted = grantResults.firstOrNull()?.let { it == PackageManager.PERMISSION_GRANTED }
-        when (DictationLogic.afterAsk(granted, shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))) {
-            DictationLogic.Asked.GRANTED -> then?.invoke()
-            DictationLogic.Asked.SETTINGS -> micSettings()
+        val after = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        when (DictationLogic.afterAsk(granted, micRationaleBefore, after, prefs.micDeniedForGood)) {
+            DictationLogic.Asked.GRANTED -> { prefs.micDeniedForGood = false; then?.invoke() }
+            DictationLogic.Asked.SETTINGS -> { prefs.micDeniedForGood = true; micSettings() }
             DictationLogic.Asked.DENIED -> snack(window.decorView, DictationLogic.PERMISSION)
         }
     }
@@ -199,6 +204,7 @@ class MainActivity : LockedActivity() {
         InboxWatchService.ensureChannels(this)
         // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it. A request
         // still open across a process death keeps its file, and its result is handed to the composer (rt-001308af7ada).
+        micRationaleBefore = savedInstanceState?.getBoolean(STATE_MIC_RATIONALE) ?: false
         val shot = savedInstanceState?.getString(STATE_CAMERA_FILE)
         if (shot != null) {
             cameraFile = java.io.File(shot)
@@ -795,6 +801,7 @@ class MainActivity : LockedActivity() {
         private const val REQ_MIC = 8
         private const val STATE_CAMERA_FILE = "camera_file"
         private const val STATE_CAMERA_KEY = "camera_key"
+        private const val STATE_MIC_RATIONALE = "mic_rationale"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
         const val TAB_WMUX = 3
