@@ -66,9 +66,17 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     private var cancel: CancellationSignal? = null
     private val dialogs = mutableListOf<android.app.Dialog>()
     private val popups = mutableListOf<android.widget.PopupMenu>()
-    /** True between onStart and onStop: an intent that arrives then may be handled once unlocked. */
-    protected var started = false
+    /** True between onStart and onStop: an intent that arrives then may be handled once unlocked. Readable by the tabs
+     *  (rt-001308af7ada) so a late network answer never opens a dialog over a stopped or locked screen. */
+    var started = false
         private set
+
+    /**
+     * Whether an answer that arrives later may open a dialog or sheet now (rt-001308af7ada). A sheet shown while the
+     * activity was stopped drew above the lock screen when the owner came back (a separate window), and one shown after
+     * the activity was destroyed crashed the app with BadTokenException.
+     */
+    fun canShowDialog(): Boolean = !isFinishing && !isDestroyed && started && !isLocked
 
     private val clock: LockClock get() = (application as RemoteApp).clock
 
@@ -120,7 +128,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     val isLocked: Boolean get() = cover != null
 
     /** Whether the lock applies: switched on, and the phone has a screen lock to check against. */
-    fun lockActive(): Boolean = prefs.lockEnabled && deviceSecure()
+    fun lockActive(): Boolean = !BuildConfig.TEST_NO_LOCK && prefs.lockEnabled && deviceSecure()
 
     /** Called once the content may be shown (right away when unlocked, else after the prompt passes). */
     protected open fun onUnlockedContent() {}

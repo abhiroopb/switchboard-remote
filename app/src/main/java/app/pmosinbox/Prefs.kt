@@ -72,6 +72,16 @@ class Prefs(context: Context) {
     fun draftKeys(prefix: String): List<String> =
         sp.all.keys.filter { it.startsWith("draft_$prefix") }.map { it.removePrefix("draft_") }
 
+    /**
+     * A per-install random value the app's own notification taps carry (rt-001308af7ada). MainActivity is exported (it
+     * is the launcher and takes pairing links), so any app could start it with "later" or "choose" on an inbox key; a
+     * tap acts on a question only when it carries this value, which no other app can read.
+     */
+    val notifyNonce: String
+        get() = sp.getString("notify_nonce", null) ?: java.util.UUID.randomUUID().toString().also {
+            sp.edit().putString("notify_nonce", it).commit()
+        }
+
     val base: String? get() = host?.let { "https://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }

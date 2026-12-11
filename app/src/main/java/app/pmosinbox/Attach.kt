@@ -34,6 +34,9 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
     }
 
     val items = mutableListOf<Item>()
+    /** The composer's draft key (rt-001308af7ada): a camera photo taken just before Android killed the app finds its
+     *  composer again by this key once the tab is rebuilt. Null for the new-worker sheet. */
+    var key: String? = null
     val isEmpty: Boolean get() = items.isEmpty()
 
     fun clear() {
@@ -248,7 +251,7 @@ object Thumbs {
             val bmp = try {
                 val (_, bytes) = host.api.getBytes("/api/upload/thumb?id=$key", 2 * 1024 * 1024)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (e: Exception) { null } ?: return@Thread
+            } catch (e: Throwable) { null } ?: return@Thread   // OutOfMemoryError too (rt-001308af7ada)
             cache.put(key, bmp)
             host.runOnUiThread { into.setImageBitmap(bmp) }
         }.start()
@@ -272,7 +275,7 @@ object Thumbs {
             val bmp = try {
                 val (_, bytes) = host.api.getBytes("/api/upload/image?id=$key", 16 * 1024 * 1024)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (e: Exception) { null } ?: return@Thread
+            } catch (e: Throwable) { null } ?: return@Thread   // OutOfMemoryError too (rt-001308af7ada)
             host.runOnUiThread { if (d.isShowing) image.setImageBitmap(bmp) }
         }.start()
     }

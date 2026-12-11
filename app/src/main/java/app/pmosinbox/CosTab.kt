@@ -33,6 +33,9 @@ class CosTab(private val host: MainActivity) : Tab {
         val sentAt = System.currentTimeMillis()
     }
     private val locals = mutableListOf<Local>()
+    /** The text and client id of the last send whose answer never came (rt-001308af7ada): Send again with the same text
+     *  reuses the id, so the laptop never queues it twice. */
+    private var keptId: Pair<String, String>? = null
 
     /** 1.4: the last 50 turns with tool-activity lines, older ones on scroll up, the last list cached on this device
      *  so the tab shows at once, and a composer that keeps its focus and draft across refreshes. */
@@ -180,6 +183,8 @@ class CosTab(private val host: MainActivity) : Tab {
     }
 
     private fun doSend(text: String, images: List<Attachments.Item>) {
+        val clientId = ChatLogic.clientIdFor(text, keptId)
+        keptId = null
         val m = Local(text, chat.time(Instant.now().toString()), null, "sending", images)
         locals.add(m)
         chat.refreshTail()
@@ -188,7 +193,7 @@ class CosTab(private val host: MainActivity) : Tab {
             val (state, id, why) = try {
                 // Images go up first (each once, even across a retry); the message then names them by id.
                 val ids = chat.composer.attach.upload(images)
-                val body = JSONObject().put("text", m.text)
+                val body = JSONObject().put("text", m.text).put("client_id", clientId)
                 if (ids.isNotEmpty()) body.put("images", JSONArray(ids))
                 val (code, json) = host.api.postJson("/api/cos/send", body, 15)
                 when (json.optString("state")) {
@@ -212,6 +217,7 @@ class CosTab(private val host: MainActivity) : Tab {
                 m.id = id
                 m.state = state
                 if (state == "failed") {
+                    keptId = text to clientId
                     locals.remove(m)
                     chat.composer.restore(m.text, images)   // never lose what was typed, nor what was attached
                     host.snack(view, why)

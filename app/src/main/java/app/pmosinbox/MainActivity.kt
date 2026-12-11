@@ -63,6 +63,11 @@ class MainActivity : LockedActivity() {
     // camera permission: the camera app takes the photo and writes it to a FileProvider file the app reads once).
     private var attachTo: Attachments? = null
     private var cameraFile: java.io.File? = null
+    /** rt-001308af7ada: the composer key a camera request was for, saved across a process death with the file path, and
+     *  a photo that came back before its composer was rebuilt (the lock was still showing). */
+    private var cameraKey: String? = null
+    private var orphanShot: Pair<String, java.io.File>? = null
+    private val composers = mutableListOf<java.lang.ref.WeakReference<Attachments>>()
     private val picker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(Attachments.MAX)) { uris ->
         val to = attachTo
         attachTo = null
@@ -71,13 +76,35 @@ class MainActivity : LockedActivity() {
     private val camera = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
         val to = attachTo
         val file = cameraFile
+        val key = cameraKey
         attachTo = null
         cameraFile = null
-        if (ok && to != null && file != null && file.length() > 0) {
-            to.add(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file)) { file.delete() }
-        } else {
-            file?.delete()
+        cameraKey = null
+        when {
+            !ok || file == null || file.length() == 0L -> file?.delete()
+            to != null -> to.add(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file)) { file.delete() }
+            // Android killed the app while the camera was open: the composer comes back when its tab is rebuilt.
+            key != null -> { orphanShot = key to file; composers.mapNotNull { it.get() }.forEach { adopt(it) } }
+            else -> { file.delete(); snack(window.decorView, "The photo was lost when Android closed the app. Take it again.") }
         }
+    }
+
+    /** Every composer registers here once built; one whose key matches a photo taken before a process death gets it. */
+    fun adopt(a: Attachments) {
+        if (composers.none { it.get() === a }) {
+            composers.removeAll { it.get() == null }
+            composers.add(java.lang.ref.WeakReference(a))
+        }
+        val (key, file) = orphanShot ?: return
+        if (a.key != key) return
+        orphanShot = null
+        a.add(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file)) { file.delete() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        cameraFile?.let { outState.putString(STATE_CAMERA_FILE, it.path) }
+        (attachTo?.key ?: cameraKey)?.let { outState.putString(STATE_CAMERA_KEY, it) }
     }
 
     fun pickImage(to: Attachments) {
@@ -98,12 +125,14 @@ class MainActivity : LockedActivity() {
         val file = java.io.File(dir, "shot-${System.currentTimeMillis()}.jpg")
         attachTo = to
         cameraFile = file
+        cameraKey = to.key
         keepDialogsWhileAway()
         try {
             camera.launch(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.camera", file))
         } catch (e: Exception) {
             attachTo = null
             cameraFile = null
+            cameraKey = null
             file.delete()
             keepDialogsWhileAway(false)
             snack(window.decorView, "No camera app on this device.")
@@ -122,8 +151,14 @@ class MainActivity : LockedActivity() {
         Api.onReached = reachedHook   // 1.5.2: any answer from the laptop clears "can't reach the laptop" at once
         CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
-        // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it.
-        java.io.File(cacheDir, "camera").listFiles()?.forEach { it.delete() }
+        // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it. A request
+        // still open across a process death keeps its file, and its result is handed to the composer (rt-001308af7ada).
+        val shot = savedInstanceState?.getString(STATE_CAMERA_FILE)
+        if (shot != null) {
+            cameraFile = java.io.File(shot)
+            cameraKey = savedInstanceState.getString(STATE_CAMERA_KEY)
+        }
+        java.io.File(cacheDir, "camera").listFiles()?.forEach { if (it.path != shot) it.delete() }
         Share.cleanup(this)   // 1.5.4: shared files and handed-off PDFs older than an hour
         buildShell()
         preloadScanner()
@@ -151,6 +186,26 @@ class MainActivity : LockedActivity() {
     private val reachedHook: () -> Unit = {
         InboxWatchService.appReached(applicationContext)
         runOnUiThread { if (!isFinishing) refreshStatus() }
+    }
+
+    // rt-001308af7ada: the header redraws every 30 s while the app is on screen, so "connected" never lingers through
+    // an outage (it used to redraw only after a successful answer, on start, or on pairing).
+    private val statusTick = object : Runnable {
+        override fun run() {
+            if (::status.isInitialized) refreshStatus()
+            window.decorView.postDelayed(this, 30_000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.decorView.removeCallbacks(statusTick)
+        window.decorView.postDelayed(statusTick, 30_000)
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(statusTick)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -253,7 +308,10 @@ class MainActivity : LockedActivity() {
             select(TAB_INBOX)
             // From the ongoing notification (1.4): open one question, or Later 3h / Choose on it. This runs only here,
             // after the lock, and acts on the live list with the in-app Undo.
-            val key = i.getStringExtra(EXTRA_INBOX_KEY).orEmpty()
+            // Only the app's own notification taps act on a question (rt-001308af7ada): another app can start this
+            // exported activity with these extras, but it cannot know the per-install nonce. Without it, the Inbox opens.
+            val ours = i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce
+            val key = if (ours) i.getStringExtra(EXTRA_INBOX_KEY).orEmpty() else ""
             if (key.isNotBlank()) inbox.fromNotification(InboxTab.FromNotification(
                 i.getStringExtra(EXTRA_INBOX_ACTION) ?: "open", key, i.getStringExtra(EXTRA_INBOX_LETTER).orEmpty()))
             else inbox.reload()
@@ -321,7 +379,7 @@ class MainActivity : LockedActivity() {
         if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
         popup.menu.add(0, 1, 2, "Pair again (scan QR)")
         if (prefs.paired) popup.menu.add(0, 7, 3, "Pair wmux (scan its QR)")
-        popup.menu.add(0, 2, 4, "Battery: keep running")
+        popup.menu.add(0, 2, 4, if (batteryExempt()) "Battery: keep running" else "Battery: keep running (off, alerts may stop)")
         popup.menu.add(0, 3, 5, "Notification settings")
         if (prefs.lockEnabled) popup.menu.add(0, 8, 6, "Lock now")
         if (prefs.host != null) popup.menu.add(0, 4, 7, "Forget this laptop")
@@ -356,13 +414,23 @@ class MainActivity : LockedActivity() {
 
     fun refreshStatus() {
         val host = prefs.host
-        status.text = when {
+        val text = when {
             host == null -> "Not paired"
             !prefs.paired -> "Pairing with ${host.substringBefore('.')}"
             prefs.lastOkAt == 0L -> "${host.substringBefore('.')} · connecting"
             else -> "${host.substringBefore('.')} · " + Reach.statusText(System.currentTimeMillis(), prefs.lastOkAt)
         }
+        // rt-001308af7ada: without the battery exemption Android may stop the watch, and alerts with it, after a
+        // low-memory kill. Say so in the header until it is on; a tap opens the setting.
+        val batteryOff = prefs.paired && Api.preview == null && !batteryExempt()
+        status.text = if (batteryOff) "$text · alerts may stop: tap to keep running" else text
+        if (batteryOff) status.setOnClickListener { askBatteryExemption(force = false) }
+        else { status.setOnClickListener(null); status.isClickable = false }
     }
+
+    private fun batteryExempt(): Boolean = try {
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+    } catch (e: Exception) { true }
 
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
@@ -675,6 +743,9 @@ class MainActivity : LockedActivity() {
         const val EXTRA_INBOX_KEY = "inbox_key"
         const val EXTRA_INBOX_ACTION = "inbox_action"
         const val EXTRA_INBOX_LETTER = "inbox_letter"
+        const val EXTRA_NONCE = "nonce"
+        private const val STATE_CAMERA_FILE = "camera_file"
+        private const val STATE_CAMERA_KEY = "camera_key"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
         const val TAB_WMUX = 3

@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// A Tab test build (`-PsbTestBuild=true`): skips the app lock so screens can be driven over adb, and says "-test" in its
+// version. Only ever installed on the Galaxy Tab over adb; the published release is built without it, and
+// scripts/release-check.sh refuses an APK whose version ends in -test.
+val sbTestBuild = (project.findProperty("sbTestBuild") as String?) == "true"
+
 android {
     namespace = "app.pmosinbox"
     compileSdk = 36
@@ -11,8 +16,9 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.5.4"
+        versionCode = 15
+        versionName = "1.5.5"
+        buildConfigField("boolean", "TEST_NO_LOCK", sbTestBuild.toString())
     }
 
     buildFeatures {
@@ -30,6 +36,7 @@ android {
             // Sideload build, signed with the build machine's debug keystore (ANDROID_USER_HOME/debug.keystore)
             // so the APK installs directly and Obtainium updates it in place. No key or secret is in the APK.
             signingConfig = signingConfigs.getByName("debug")
+            if (sbTestBuild) versionNameSuffix = "-test"
         }
     }
     compileOptions {

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Network
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -131,10 +132,19 @@ class InboxWatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val ongoing = ongoing("Connecting to the inbox…")
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(ONGOING_ID, ongoing, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        } else {
-            startForeground(ONGOING_ID, ongoing)
+        // rt-001308af7ada: when Android restarts this sticky service from the background (after a low-memory kill),
+        // Android 12+ can refuse the foreground start unless the app is exempt from battery optimization
+        // (ForegroundServiceStartNotAllowedException). Uncaught, that crashed the app; now the service stops cleanly
+        // and the next app open, reboot or update starts it again. The app shows a hint while the exemption is off.
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(ONGOING_ID, ongoing, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            } else {
+                startForeground(ONGOING_ID, ongoing)
+            }
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
         }
         if (!prefs.paired || prefs.base == null) {
             stopSelf()
@@ -153,23 +163,38 @@ class InboxWatchService : Service() {
         running = false
         synchronized(lock) { lock.notifyAll() }
         worker?.interrupt()
-        netCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) { } }
+        // rt-001308af7ada: interrupt() does not break a blocking HTTPS read, so the old poll can finish up to 75 s later.
+        // It posts nothing once `running` is false (post() checks), and the ongoing notification goes with the service.
+        try { getSystemService(NotificationManager::class.java).cancel(ONGOING_ID) } catch (e: Exception) { }
         super.onDestroy()
     }
 
+    /**
+     * Cut a backoff short when a real network comes or goes (rt-001308af7ada). The default-network callback followed
+     * the Tailscale VPN, which stays the default network through airplane mode and Wi-Fi to mobile switches, so it
+     * rarely fired; and it only notified, so the backoff still doubled up to 5 minutes. Now a NOT_VPN request (as
+     * MainActivity's feed uses) sets `woke`, which resets the backoff to 5 s.
+     */
     private fun watchNetwork() {
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                synchronized(lock) { lock.notifyAll() }   // cut a backoff short when a network comes back
-            }
+            override fun onAvailable(network: Network) = wake()
+            override fun onLost(network: Network) = wake()
         }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         try {
-            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
+            getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, cb)
             netCallback = cb
         } catch (e: Exception) {
             netCallback = null
         }
     }
+
+    /** A run of 401s from the laptop (rt-001308af7ada): one is never enough to unpair, see Refusals. */
+    private var refusals = Refusals.State()
 
     private fun loop() {
         var backoff = 5_000L
@@ -182,22 +207,29 @@ class InboxWatchService : Service() {
             } catch (e: Exception) {
                 Result.Error(e.javaClass.simpleName)
             }
+            if (!running) break   // the service stopped while this poll was in flight: no state, no notification
             when (result) {
                 is Result.Ok -> {
                     backoff = 5_000L
                     failing = false
-                    reach(reached = true)
-                    prefs.lastOkAt = System.currentTimeMillis()
+                    refusals = Refusals.answered()
+                    reach(reached = true)   // moves lastOkAt, at most once a minute
                     updateOngoing(result.asks, result.waiting)
                 }
+                Result.Refused -> {
+                    val (next, drop) = Refusals.refused(System.currentTimeMillis(), refusals)
+                    refusals = next
+                    if (drop) { unpaired(); break }
+                    setOngoing(Refusals.STATUS)
+                    failing = true
+                    backoff = waitOut(backoff)
+                }
                 Result.Unpaired -> {
-                    prefs.paired = false
-                    notifyPlain(CH_ASKS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
-                    running = false
-                    main.post { stopSelf() }
+                    unpaired()
                     break
                 }
                 is Result.Error -> {
+                    if (result.why.startsWith("HTTP ") || result.why == "laptop changed") refusals = Refusals.answered()
                     // Other HTTP errors came from the laptop's own server; 502 to 504 mean serve found it down.
                     val serverDown = result.why in setOf("HTTP 502", "HTTP 503", "HTTP 504")
                     if (!result.why.startsWith("HTTP ") || serverDown) reach(reached = false, serverDown = serverDown)
@@ -207,14 +239,29 @@ class InboxWatchService : Service() {
                         "Can't reach the laptop for ${Reach.duration((now - since) / 60_000)} (${result.why})"
                     else "Waiting for the laptop over Tailscale (${result.why})")
                     failing = true
-                    synchronized(lock) {
-                        if (!woke) try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
-                    }
-                    backoff = if (woke) 5_000L else (backoff * 2).coerceAtMost(300_000L)
-                    woke = false
+                    backoff = waitOut(backoff)
                 }
             }
         }
+    }
+
+    /** Waits out one backoff and returns the next. A wake (a real network came or went, or the app reached the
+     *  laptop) resets it to 5 s. While the phone has a network of its own the backoff stops at 2 minutes, so a laptop
+     *  that comes back is noticed within 2 minutes; with no network (a flight) it stretches to 5 (rt-001308af7ada). */
+    private fun waitOut(backoff: Long): Long {
+        synchronized(lock) {
+            if (!woke && running) try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
+        }
+        val next = if (woke) 5_000L else (backoff * 2).coerceAtMost(if (phoneOnline()) 120_000L else 300_000L)
+        woke = false
+        return next
+    }
+
+    private fun unpaired() {
+        prefs.paired = false
+        notifyPlain(CH_ASKS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
+        running = false
+        main.post { stopSelf() }
     }
 
     /** The phone-side warning (1.5.1): once after 10 minutes without the laptop, once when it is back. */
@@ -222,7 +269,8 @@ class InboxWatchService : Service() {
     // own, and app answers update the same state (1.5.2).
     private fun reach(reached: Boolean, serverDown: Boolean = false) = synchronized(REACH_LOCK) {
         val now = System.currentTimeMillis()
-        if (reached && now - prefs.lastOkAt >= 5_000L) prefs.lastOkAt = now
+        // At most once a minute from the watch (rt-001308af7ada): the header says "connected" for 2 minutes after.
+        if (reached && now - prefs.lastOkAt >= 60_000L) prefs.lastOkAt = now
         val before = Reach.State(prefs.reachFailSince, prefs.reachWarnedAt)
         val (after, a) = Reach.decide(now, before, reached, reached || phoneOnline())
         if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince
@@ -255,6 +303,8 @@ class InboxWatchService : Service() {
     private sealed class Result {
         class Ok(val asks: Int, val waiting: Ongoing.Waiting?) : Result()
         object Unpaired : Result()
+        /** A 401 from the laptop: counted, never an unpairing on its own (rt-001308af7ada). */
+        object Refused : Result()
         class Error(val why: String) : Result()
     }
 
@@ -295,7 +345,7 @@ class InboxWatchService : Service() {
             conn.setRequestProperty("Accept", "application/json")
             DeviceZone.addTo(conn)   // the laptop follows where the owner is (1.3)
             val code = conn.responseCode
-            if (code == 401) return Result.Unpaired
+            if (code == 401) return Result.Refused
             if (code != HttpURLConnection.HTTP_OK) return Result.Error("HTTP $code")
             if (prefs.base != base) return Result.Error("laptop changed")   // never record another laptop's id
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -307,9 +357,11 @@ class InboxWatchService : Service() {
                     show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"))
                 }
             }
-            prefs.lastEventId = json.optLong("latest", after)
+            // Written only when they change (rt-001308af7ada): a write per 50 s poll was constant flash wear.
+            val latest = json.optLong("latest", after)
+            if (latest != after) prefs.lastEventId = latest
             val asks = json.optInt("asks", -1)
-            prefs.asks = asks
+            if (asks != prefs.asks) prefs.asks = asks
             return Result.Ok(asks, waiting(json.optJSONObject("waiting")))
         } finally {
             conn.disconnect()
@@ -321,7 +373,8 @@ class InboxWatchService : Service() {
         this, if (inbox) 1 else 0,
         Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(MainActivity.EXTRA_OPEN_INBOX, inbox),
+            .putExtra(MainActivity.EXTRA_OPEN_INBOX, inbox)
+            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -396,6 +449,7 @@ class InboxWatchService : Service() {
     }
 
     private fun post(id: Int, n: Notification) {
+        if (!running) return   // a poll finishing after onDestroy posts nothing (rt-001308af7ada)
         try {
             getSystemService(NotificationManager::class.java).notify(id, n)
         } catch (e: SecurityException) {
@@ -439,7 +493,8 @@ class InboxWatchService : Service() {
             .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
             .putExtra(MainActivity.EXTRA_INBOX_KEY, key)
             .putExtra(MainActivity.EXTRA_INBOX_ACTION, action)
-            .putExtra(MainActivity.EXTRA_INBOX_LETTER, letter),
+            .putExtra(MainActivity.EXTRA_INBOX_LETTER, letter)
+            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 

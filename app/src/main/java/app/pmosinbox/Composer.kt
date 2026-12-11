@@ -71,6 +71,8 @@ class Composer(
         bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send") { send() }.apply { iconTint = Ui.tint(pal.accent) })
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
+        attach.key = draftKey
+        host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)
         view.addView(chipScroll)
         view.addView(stripHolder)
         view.addView(bar)

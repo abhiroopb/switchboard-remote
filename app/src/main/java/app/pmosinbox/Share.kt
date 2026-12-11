@@ -77,7 +77,8 @@ object Share {
                     val url = f.optString("url")
                     if (!url.startsWith("/file?")) continue
                     val bytes = try { api.getBytes(url).second } catch (e: Exception) { null } ?: continue
-                    val file = cacheFile(activity, safeName(f.optString("name"), "file-$n"), bytes)
+                    // A full disk or a bad name skips that file instead of crashing the app (rt-001308af7ada).
+                    val file = try { cacheFile(activity, safeName(f.optString("name"), "file-$n"), bytes) } catch (e: Exception) { null } ?: continue
                     uris.add(uriFor(activity, file))
                     val m = f.optString("mime", "application/octet-stream")
                     mime = if (mime.isEmpty() || mime == m) m else if (mime.startsWith("image/") && m.startsWith("image/")) "image/*" else "*/*"

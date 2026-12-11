@@ -99,6 +99,29 @@ object ChatLogic {
     fun unsentIds(turns: List<Pair<String, String>>): List<String> =
         turns.filter { (id, pending) -> id.isNotBlank() && pending in DELETABLE }.map { it.first }
 
+    /**
+     * The client id a CoS send carries (rt-001308af7ada): 16 random hex characters. A send whose answer was lost (the
+     * laptop's server restarted, or the phone switched networks, after the message arrived) restores the composer;
+     * Send again then carries the same id, and the laptop answers with the message it already queued instead of
+     * typing it into CoS twice.
+     */
+    fun newClientId(): String {
+        val b = ByteArray(8)
+        java.security.SecureRandom().nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
+    }
+
+    /** The id for this send: the one kept from a failed send of the same text, else a fresh one. */
+    fun clientIdFor(text: String, kept: Pair<String, String>?): String =
+        kept?.takeIf { it.first == text }?.second ?: newClientId()
+
+    /** Most turns a chat keeps in memory (rt-001308af7ada): a CoS tab left open for a busy day grew without limit. */
+    const val MAX_ROWS = 300
+
+    /** How many of the oldest shown turns to drop after an append: none once the owner paged back in this session. */
+    fun trimFront(size: Int, loadedOlder: Boolean, max: Int = MAX_ROWS): Int =
+        if (loadedOlder || size <= max) 0 else size - max
+
     /** "thinking" or "responding" while the laptop says a turn is open (`typing` "1"); null otherwise. */
     fun typingWord(typing: String, activity: String): String? {
         if (typing != "1" && typing != "true") return null

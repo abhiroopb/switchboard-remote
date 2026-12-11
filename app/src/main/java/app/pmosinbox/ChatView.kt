@@ -70,6 +70,8 @@ class ChatView(
     private val shown = mutableListOf<ChatLogic.Entry>()
     private var hasOlder = false
     private var loadingOlder = false
+    /** The owner paged back in this session: keep every turn (the cap would drop what he just loaded). */
+    private var loadedOlder = false
     private var scrollToEnd = true
     /** Builds the tail views (set by the owner of this view). */
     var tailViews: () -> List<View> = { emptyList() }
@@ -164,6 +166,7 @@ class ChatView(
             ChatLogic.Plan.Rebuild -> {
                 list.removeAllViews()
                 shown.clear()
+                loadedOlder = false
                 for (i in 0 until turns.length()) { list.addView(turnView(turns.getJSONObject(i))); shown.add(fresh[i]) }
                 hasOlder = json.optBoolean("has_older")
             }
@@ -171,6 +174,12 @@ class ChatView(
                 while (shown.size > plan.dropFrom) { shown.removeAt(shown.size - 1); list.removeViewAt(list.childCount - 1) }
                 for (i in plan.addFrom until turns.length()) { list.addView(turnView(turns.getJSONObject(i))); shown.add(fresh[i]) }
                 if (plan.dropFrom == 0) hasOlder = json.optBoolean("has_older")
+                // Keep at most ChatLogic.MAX_ROWS turns in memory (rt-001308af7ada); the dropped ones load again on scroll up.
+                val drop = ChatLogic.trimFront(shown.size, loadedOlder)
+                if (drop > 0) {
+                    repeat(drop) { shown.removeAt(0); list.removeViewAt(0) }
+                    hasOlder = true
+                }
             }
         }
         refreshTail()
@@ -278,6 +287,7 @@ class ChatView(
                     shown.add(0, older[i])
                 }
                 hasOlder = got.optBoolean("has_older") && add.isNotEmpty()
+                if (add.isNotEmpty()) loadedOlder = true
                 atStart = !hasOlder
                 showOlderRow()
                 // Keep the message under the finger where it was.

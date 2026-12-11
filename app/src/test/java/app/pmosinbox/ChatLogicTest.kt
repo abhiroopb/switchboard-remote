@@ -3,6 +3,7 @@ package app.pmosinbox
 import app.pmosinbox.ChatLogic.Entry
 import app.pmosinbox.ChatLogic.Plan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Switchboard 1.4: chat refreshes append instead of rebuilding, older turns merge, the header never says unknown. */
@@ -138,5 +139,30 @@ class ChatLogicTest {
 
     @Test fun aDeletedLocalMessageGoes() {
         assertEquals(false, ChatLogic.localStillNeeded("a", emptySet(), "deleted"))
+    }
+
+    // --- rt-001308af7ada: client ids and the row cap ---------------------------------------------------------------
+
+    @Test fun clientIdIsSixteenHex() {
+        val id = ChatLogic.newClientId()
+        assertEquals(16, id.length)
+        assertTrue(id.all { it in "0123456789abcdef" })
+        assertTrue(ChatLogic.newClientId() != id)
+    }
+
+    @Test fun sameTextAfterAFailedSendKeepsItsId() {
+        assertEquals("abc", ChatLogic.clientIdFor("hello", "hello" to "abc"))
+    }
+
+    @Test fun editedTextGetsAFreshId() {
+        val id = ChatLogic.clientIdFor("hello there", "hello" to "abc")
+        assertTrue(id != "abc" && id.length == 16)
+        assertEquals(16, ChatLogic.clientIdFor("x", null).length)
+    }
+
+    @Test fun trimKeepsTheNewestRows() {
+        assertEquals(0, ChatLogic.trimFront(300, loadedOlder = false))
+        assertEquals(50, ChatLogic.trimFront(350, loadedOlder = false))
+        assertEquals(0, ChatLogic.trimFront(900, loadedOlder = true))
     }
 }

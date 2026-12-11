@@ -263,6 +263,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         Thread {
             val result = try { host.api.getJson("/api/worker?ref=" + java.net.URLEncoder.encode(ref, "UTF-8")) } catch (e: Exception) { null }
             host.runOnUiThread {
+                if (!host.canShowDialog()) return@runOnUiThread   // stopped, locked or gone: no sheet (rt-001308af7ada)
                 val report = result?.optString("report").orEmpty()
                 if (report.isBlank()) { host.snack(view, if (result == null) "The report could not be read." else "No report yet."); return@runOnUiThread }
                 val body = Ui.vbox(host, 20, 16)
