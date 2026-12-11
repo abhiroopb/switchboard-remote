@@ -11,8 +11,8 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.5.2"
+        versionCode = 13
+        versionName = "1.5.3"
     }
 
     buildFeatures {

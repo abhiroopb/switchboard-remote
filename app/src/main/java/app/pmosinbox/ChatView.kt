@@ -141,7 +141,8 @@ class ChatView(
 
     private fun entries(turns: JSONArray): List<ChatLogic.Entry> = (0 until turns.length()).map {
         val t = turns.getJSONObject(it)
-        ChatLogic.Entry(t.optString("id"), (t.optString("text") + "|" + t.optString("role") + "|" + t.optJSONArray("images")).hashCode())
+        ChatLogic.Entry(t.optString("id"), (t.optString("text") + "|" + t.optString("role") + "|" + t.optJSONArray("images") +
+            "|" + t.optString("pending")).hashCode())
     }
 
     private fun render(json: JSONObject, cached: Boolean) {
@@ -287,7 +288,9 @@ class ChatView(
         // An answer sent from the Inbox, echoed into CoS (1.4): the owner's own bubble with a "From Inbox" caption.
         "inbox" -> bubble("user", ChatLogic.inboxEchoText(t.optString("text")), time(t.optString("at")), "", ids(t), caption = "From Inbox")
         "report" -> reportCard(t.optString("text"), time(t.optString("at")))
-        else -> bubble(t.optString("role"), t.optString("text"), time(t.optString("at")), "", ids(t))
+        // 1.5.3: a phone message CoS has not shown yet, at the time it was sent, with its state.
+        else -> bubble(t.optString("role"), t.optString("text"), time(t.optString("at")),
+            ChatLogic.pendingNote(t.optString("pending")), ids(t), sending = t.optString("pending") in setOf("queued", "sending"))
     }
 
     fun ids(o: JSONObject): List<String> {
@@ -332,7 +335,7 @@ class ChatView(
             setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 2))
         }
         val who = if (mine) "You" else name
-        val warn = note.startsWith("Not") || note.contains("did not confirm")
+        val warn = ChatLogic.isWarning(note)
         wrap.addView(Ui.text(host, listOf(who, caption, at, note).filter { it.isNotEmpty() }.joinToString(" · "), 12f * scale,
             if (warn) pal.error else if (note.isNotEmpty()) pal.accent else pal.muted).apply {
             setPadding(Ui.dp(host, 8), 0, Ui.dp(host, 8), Ui.dp(host, 3))

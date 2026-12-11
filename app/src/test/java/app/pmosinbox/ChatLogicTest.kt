@@ -66,4 +66,37 @@ class ChatLogicTest {
         assertEquals("Trip Planning: You book the 9:40 AM", ChatLogic.inboxEchoText("From Inbox · Trip Planning: You book the 9:40 AM"))
         assertEquals("plain text", ChatLogic.inboxEchoText("plain text"))
     }
+
+    // 1.5.3 (rt-9c5526cba54b): phone messages sit at their own time with an honest state.
+
+    @Test fun pendingNotesNeverSayDelivered() {
+        for (state in listOf("queued", "sending", "typed", "checking", "unconfirmed", "expired")) {
+            val note = ChatLogic.pendingNote(state)
+            org.junit.Assert.assertTrue(state, note.isNotEmpty())
+            org.junit.Assert.assertFalse(state, note.contains("Delivered"))
+        }
+        assertEquals("", ChatLogic.pendingNote("delivered"))
+        assertEquals("", ChatLogic.pendingNote(""))
+    }
+
+    @Test fun onlyMissingAndExpiredReadAsWarnings() {
+        assertEquals(true, ChatLogic.isWarning(ChatLogic.pendingNote("unconfirmed")))
+        assertEquals(true, ChatLogic.isWarning(ChatLogic.pendingNote("expired")))
+        assertEquals(false, ChatLogic.isWarning(ChatLogic.pendingNote("queued")))
+        assertEquals(false, ChatLogic.isWarning(ChatLogic.pendingNote("checking")))
+    }
+
+    @Test fun localMessageGoesOnceTheFeedCarriesIt() {
+        assertEquals(true, ChatLogic.localStillNeeded(null, emptySet(), null))           // still being sent
+        assertEquals(true, ChatLogic.localStillNeeded("a", emptySet(), "queued"))        // feed not caught up
+        assertEquals(false, ChatLogic.localStillNeeded("a", setOf("a"), "queued"))       // a turn at its own time
+        assertEquals(false, ChatLogic.localStillNeeded("a", emptySet(), "delivered"))    // CoS's own turn shows it
+        assertEquals(false, ChatLogic.localStillNeeded("a", emptySet(), "superseded"))
+    }
+
+    @Test fun aPendingTurnLeavingTheMiddleRebuilds() {
+        // The laptop proves a message: its pending turn goes and CoS's own copy comes later in the list.
+        val shown = listOf(e("a"), e("ob-x"), e("b"))
+        assertEquals(Plan.Rebuild, ChatLogic.plan(shown, listOf(e("a"), e("b"), e("x-real"))))
+    }
 }

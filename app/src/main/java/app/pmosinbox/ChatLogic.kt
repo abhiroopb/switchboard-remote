@@ -47,6 +47,34 @@ object ChatLogic {
         return older.indices.filter { older[it] !in seen }
     }
 
+    /**
+     * Switchboard 1.5.3 (rt-9c5526cba54b; Abhi, Dec 10 2026: "Looks like something is still broken with switchboard").
+     * The laptop now puts each phone message CoS has not shown yet among the turns at the time it was sent, with its
+     * state in `pending`, instead of the app drawing them under every turn (which pinned three old messages under all
+     * of CoS's later replies). "Delivered" is never shown for a message the laptop has not found in the CoS transcript:
+     * a delivered message is CoS's own turn.
+     */
+    fun pendingNote(state: String): String = when (state) {
+        "queued" -> "Waiting, CoS is busy"
+        "sending" -> "Typing into CoS…"
+        "typed", "checking" -> "Checking CoS got it…"
+        "unconfirmed" -> "Not in CoS. Send it again if you still need it."
+        "expired" -> "Not delivered, CoS stayed busy"
+        else -> ""
+    }
+
+    /** Whether a note reads as a problem (red): not delivered, not in CoS, not sent. */
+    fun isWarning(note: String): Boolean = note.startsWith("Not") || note.contains("did not confirm")
+
+    /** A message this device sent is drawn by itself (below the turns) only until the laptop's feed carries it: as a
+     *  turn of its own (`outbox_id`), or delivered (CoS's own turn then shows it). */
+    fun localStillNeeded(localId: String?, feedOutboxIds: Set<String>, rowState: String?): Boolean = when {
+        localId == null -> true
+        localId in feedOutboxIds -> false
+        rowState == "delivered" || rowState == "superseded" -> false
+        else -> true
+    }
+
     /** "thinking" or "responding" while the laptop says a turn is open (`typing` "1"); null otherwise. */
     fun typingWord(typing: String, activity: String): String? {
         if (typing != "1" && typing != "true") return null
