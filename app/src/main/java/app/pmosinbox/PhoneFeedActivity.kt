@@ -44,12 +44,14 @@ class PhoneFeedActivity : LockedActivity() {
             minHeight = Ui.touch(this@PhoneFeedActivity)
             setOnCheckedChangeListener { _, on ->
                 prefs.feedPaused = on
+                if (on) PhoneFeed.discard(this@PhoneFeedActivity)
                 PhoneFeed.apply(this@PhoneFeedActivity)
                 refresh()
             }
         }
         box.addView(pause)
-        box.addView(muted("Pausing stops reading at once. Nothing new is read or sent until you switch it back."))
+        box.addView(muted("Pausing stops reading at once and deletes anything still waiting to go. Nothing is read " +
+            "or sent until you switch it back."))
 
         box.addView(label("Apps"))
         val today = LocalDate.now()

@@ -1,6 +1,7 @@
 package app.pmosinbox
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -99,11 +100,40 @@ class PhoneFeedTest {
         assertEquals("<b>x</b>", FeedRules.clean("<b>x</b>", 10))   // kept as typed: the laptop never renders it
     }
 
-    @Test fun keyIsHashed() {
-        val h = FeedRules.keyHash("0|com.google.android.apps.chromecast.app|7|invented-tag|10123")
+    @Test fun keyIsHashedWithThisInstallsSalt() {
+        val key = "0|com.whatsapp|7|15550100199@s.whatsapp.net|10123"   // invented
+        val a = ByteArray(32) { 1 }
+        val b = ByteArray(32) { 2 }
+        val h = FeedRules.keyHash(key, a)
         assertTrue(h.matches(Regex("^[0-9a-f]{16}$")))
-        assertEquals(h, FeedRules.keyHash("0|com.google.android.apps.chromecast.app|7|invented-tag|10123"))
-        assertFalse(h.contains("invented"))
+        assertEquals(h, FeedRules.keyHash(key, a))
+        assertNotEquals(h, FeedRules.keyHash(key, b))   // another install's hash says nothing about this one
+        assertFalse(h.contains("1555"))
+    }
+
+    // Security review, 1.7.0: each of these was kept before.
+    @Test fun moreCodeAndBankShapesAreDropped() {
+        val m = FeedRules.MESSAGES
+        assertEquals("code", FeedRules.dropReason(m, "+1 555 010 0199", "Use 482913 to sign in to Invented"))
+        assertEquals("code", FeedRules.dropReason(m, "Invented", "Your temporary password is 48291374"))
+        assertEquals("code", FeedRules.dropReason(m, "Invented", "Tap https://example.com/login?t=Zq81mWnB4kPx2LsT9vYe to sign in"))
+        assertEquals("code", FeedRules.dropReason(m, "Invented", "Your login code is QX7-TPL"))
+        assertEquals("bank", FeedRules.dropReason(m, "+1 555 010 0100", "$1,240.55 withdrawn from checking"))
+        assertEquals("bank", FeedRules.dropReason(m, "Invented", "Your payment posted to acct 00012345678"))
+        assertEquals("bank", FeedRules.dropReason(m, "INVENTBANK", "Your statement is ready"))
+        assertEquals("bank", FeedRules.dropReason(FeedRules.WHATSAPP, "Invented Friend", "My account number is 000123456789"))
+        // Still kept: ordinary messages and camera alerts.
+        assertNull(FeedRules.dropReason(m, "Sofia", "See you at 7"))
+        assertNull(FeedRules.dropReason(FeedRules.GOOGLE_HOME, "Chime", "Someone rang the doorbell"))
+        assertNull(FeedRules.dropReason(m, "Invented Friend", "Lunch was $12, I'll pay next time"))
+    }
+
+    @Test fun queuedItemsLeaveWithTheirAppOrAge() {
+        val now = 1_800_000_000_000L
+        val apps = setOf(FeedRules.GOOGLE_HOME)
+        assertTrue(FeedRules.stillWanted(FeedRules.GOOGLE_HOME, now - 1000, apps, now, false))
+        assertFalse(FeedRules.stillWanted(FeedRules.WHATSAPP, now - 1000, apps, now, false))   // switched off
+        assertFalse(FeedRules.stillWanted(FeedRules.GOOGLE_HOME, now - FeedRules.KEEP_MS - 1, apps, now, false))
     }
 
     @Test fun removalReasons() {
@@ -192,6 +222,20 @@ class PhoneFeedSourceTest {
             val text = f.readText()
             for (word in forbidden) assertFalse("${f.name} contains $word", text.contains(word))
         }
+    }
+
+    /** Security review, 1.7.0: the rest of the app could reach the bound reader. No file anywhere acts on what is on
+     *  screen, and the reader itself stays private to its own file. */
+    @Test fun noFileInTheAppActsOnNotifications() {
+        val dir = feedFiles().first().parentFile!!
+        val anywhere = listOf("cancelNotification", "cancelAllNotifications", "snoozeNotification", "getActiveNotifications",
+            "getSnoozedNotifications", "PhoneFeedListener.live")
+        for (f in dir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }) {
+            val text = f.readText()
+            for (word in anywhere) assertFalse("${f.name} contains $word", text.contains(word))
+        }
+        val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
+        assertTrue(listener.contains("@Volatile private var live"))
     }
 
     @Test fun theListenerChecksThePackageFirst() {

@@ -22,7 +22,12 @@ import java.time.LocalDate
 class PhoneFeedListener : NotificationListenerService() {
 
     companion object {
-        @Volatile var live: PhoneFeedListener? = null
+        /** Private: the rest of the app reaches the bound reader only through unbind() (security review, 1.7.0). */
+        @Volatile private var live: PhoneFeedListener? = null
+
+        fun unbind() {
+            live?.let { try { it.requestUnbind() } catch (e: Exception) { } }
+        }
     }
 
     private lateinit var prefs: Prefs
@@ -75,7 +80,7 @@ class PhoneFeedListener : NotificationListenerService() {
         val big = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)
         val text = FeedRules.clean(if (!big.isNullOrBlank()) big else extras?.getCharSequence(Notification.EXTRA_TEXT),
             FeedRules.TEXT_MAX)
-        val key = FeedRules.keyHash(sbn.key)
+        val key = PhoneFeed.keyHash(this, sbn.key)
         if (FeedRules.dropReason(pkg, title, text) != null) {
             PhoneFeed.repeats.dropped(key)
             PhoneFeed.dropped.incrementAndGet()
@@ -97,7 +102,7 @@ class PhoneFeedListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         val pkg = listed(sbn) ?: return
-        val key = FeedRules.keyHash(sbn!!.key)
+        val key = PhoneFeed.keyHash(this, sbn!!.key)
         if (PhoneFeed.repeats.wasDropped(key)) return
         val n = sbn.notification
         if (n != null && skipped(n)) return

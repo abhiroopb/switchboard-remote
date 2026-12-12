@@ -1,6 +1,5 @@
 package app.pmosinbox
 
-import java.security.MessageDigest
 import java.time.LocalDate
 
 /**
@@ -81,19 +80,37 @@ object FeedRules {
             "vanguard|paypal|venmo|cash app|credit union|discover card|barclays|hsbc|usaa|synchrony|robinhood|" +
             "e\\*?trade|merrill|sofi|chime|zelle|dbs|ocbc|uob)\\b"
     )
-    /** Money text in the body: a card or account named by its last digits, or a balance. */
+    /** Money text in the body: a card or account named by its last digits or its number, a balance, or an amount
+     *  with a banking word (security review, 1.7.0: "$1,240.55 withdrawn from checking" was kept). */
     private val MONEY_TEXT = Regex(
-        "(?i)\\b(account|card|acct)\\b[^\\n]{0,40}(ending|ending in|x+\\d{2,4}|\\*+\\d{2,4})|\\bavailable balance\\b"
+        "(?i)\\b(account|card|acct)\\b[^\\n]{0,40}(ending|ending in|x+\\d{2,4}|\\*+\\d{2,4})|\\bavailable balance\\b|" +
+            "\\b(acct|account|a/c)\\b[^\\n]{0,24}?\\d{6,}|" +
+            "(\\$|\\bUSD|\\bSGD|\\bMYR|€|£)\\s?[\\d,]+(\\.\\d{1,2})?[^\\n]{0,60}\\b(withdrawn|withdrawal|deposited|deposit|" +
+            "debited|debit|credited|credit|payment|paid|transaction|charged|charge|purchase|spent|transfer|transferred|" +
+            "checking|savings)\\b|" +
+            "\\b(withdrawn|withdrawal|deposited|debited|credited|payment|transaction|charged|purchase|transfer)\\b" +
+            "[^\\n]{0,60}(\\$|\\bUSD|\\bSGD|\\bMYR|€|£)\\s?[\\d,]+"
     )
     private val CODE_WORDS = Regex(
-        "(?i)\\b(code|codes|otp|one[- ]time|verification|verify|passcode|passcodes|pin|2fa|security code)\\b"
+        "(?i)\\b(code|codes|otp|one[- ]time|verification|verify|passcode|passcodes|pin|2fa|security code|password|" +
+            "passwords|login|log in|log-in|sign in|sign-in|signin|auth|authenticate|authentication|token|magic link)\\b"
     )
+    /** A link that carries a long token (a sign-in or reset link), kept or not by any word. */
+    private val TOKEN_LINK = Regex("(?i)https?://\\S*[?&#/][A-Za-z0-9_.=%-]*[A-Za-z0-9_-]{16,}")
+    /** A mixed letter and digit code such as QX7-TPL or A1B2C3. */
+    private val MIXED_CODE = Regex("(?<![A-Za-z0-9])(?=[A-Za-z0-9-]*\\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9]{3,4}-?[A-Za-z0-9]{3,4}(?![A-Za-z0-9])")
+    /** Bank names that show up inside a one-word SMS sender ID ("MYBANKSG", "CHASEALRT"). */
+    private val BANK_IN_SENDER = listOf("bank", "chase", "citi", "amex", "schwab", "fidelity", "paypal", "venmo", "barclays",
+        "hsbc", "usaa", "synchrony", "robinhood", "etrade", "merrill", "sofi", "chime", "zelle", "dbs", "ocbc", "uob",
+        "maybank", "cimb", "wellsfargo", "capitalone", "creditunion", "bofa")
     private val DIGIT_RUN = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
     private val SPLIT_CODE = Regex("(?<!\\d)\\d{3}[ -]\\d{3}(?!\\d)")
 
     fun looksLikeCode(title: String, text: String): Boolean {
         val all = "$title\n$text"
-        return CODE_WORDS.containsMatchIn(all) && (DIGIT_RUN.containsMatchIn(all) || SPLIT_CODE.containsMatchIn(all))
+        if (TOKEN_LINK.containsMatchIn(all)) return true
+        return CODE_WORDS.containsMatchIn(all) &&
+            (DIGIT_RUN.containsMatchIn(all) || SPLIT_CODE.containsMatchIn(all) || MIXED_CODE.containsMatchIn(all))
     }
 
     /** A sender name that is only 3 to 8 digits (SMS short codes: banks, sign-in codes, carriers). */
@@ -105,8 +122,15 @@ object FeedRules {
         return rest.isEmpty() && digits.length in 3..8
     }
 
-    fun bankSender(title: String, text: String): Boolean =
-        BANK_SENDER.containsMatchIn(title) || MONEY_TEXT.containsMatchIn(text) || MONEY_TEXT.containsMatchIn(title)
+    /** A bank by its sender name (in a chat or SMS app only: a camera app's "Chime" is a doorbell), or money text in
+     *  any app. A one-word SMS sender ID counts when a bank name is inside it. */
+    fun bankSender(title: String, text: String, chat: Boolean = true): Boolean {
+        val t = title.trim()
+        val oneWord = chat && t.isNotEmpty() && t.none { it.isWhitespace() } &&
+            BANK_IN_SENDER.any { t.lowercase().contains(it) } && t.any { it.isUpperCase() } && t == t.uppercase()
+        return oneWord || (chat && BANK_SENDER.containsMatchIn(title)) || MONEY_TEXT.containsMatchIn(text) ||
+            MONEY_TEXT.containsMatchIn(title)
+    }
 
     /** Android 15 and later replace a code notification's text with this before a reader sees it. */
     const val REDACTED = "Sensitive notification content hidden"
@@ -115,7 +139,7 @@ object FeedRules {
     fun dropReason(pkg: String, title: String, text: String): String? = when {
         bankPackage(pkg) -> "bank"
         text.trim().equals(REDACTED, ignoreCase = true) -> "code"
-        bankSender(title, text) -> "bank"
+        bankSender(title, text, chat = pkg == MESSAGES || pkg == WHATSAPP || pkg == SHELL) -> "bank"
         shortCodeSender(title) -> "short code"
         looksLikeCode(title, text) -> "code"
         else -> null
@@ -132,11 +156,21 @@ object FeedRules {
         return if (s.length <= max) s else s.substring(0, max)
     }
 
-    /** The notification key, hashed: it can carry a tag the app chose, so only a short hash leaves the phone. */
-    fun keyHash(key: String): String {
-        val d = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
-        return d.take(8).joinToString("") { "%02x".format(it) }
+    /** The notification key, hashed with this install's own salt: a key can carry a chat id (a phone number), and an
+     *  unsalted short hash of one could be reversed by trying numbers (security review, 1.7.0). */
+    fun keyHash(key: String, salt: ByteArray): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(salt, "HmacSHA256"))
+        return mac.doFinal(key.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
     }
+
+    /** Queued items the phone keeps: only apps still switched on, and nothing older than the laptop keeps. */
+    fun stillWanted(pkg: String, atMs: Long, apps: Set<String>, nowMs: Long, testBuild: Boolean): Boolean =
+        (pkg in apps || (testBuild && pkg == SHELL)) && nowMs - atMs <= KEEP_MS
+
+    const val KEEP_MS = 14L * 24 * 60 * 60 * 1000
+    /** After the laptop says the feed is off (403) or too busy (429): wait this long before posting again. */
+    const val HOLD_MS = 60L * 60 * 1000
 
     /**
      * The noise signal: opened (a tap), swiped (the owner dismissed this one), cleared (dismissed in bulk: a swiped

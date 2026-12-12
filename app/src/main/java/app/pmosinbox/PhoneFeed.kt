@@ -41,8 +41,23 @@ object PhoneFeed {
     @Volatile private var lastTry = 0L
     @Volatile private var failed = false
     @Volatile private var lastHealth = 0L
+    /** No post before this (elapsedRealtime): the laptop said off (403) or too many (429). */
+    @Volatile private var holdUntil = 0L
     private val lock = Any()
     private var queue: ArrayList<String>? = null
+    /** The queue's length, for the screen without a file read on the main thread (code review). */
+    private val count = AtomicInteger(-1)
+    @Volatile private var salt: ByteArray? = null
+
+    /** This install's salt for key hashes: 32 random bytes in the app's no-backup folder, made once. */
+    fun keyHash(ctx: Context, key: String): String = FeedRules.keyHash(key, salt ?: synchronized(lock) {
+        salt ?: run {
+            val f = File(ctx.applicationContext.noBackupFilesDir, "phone-feed-salt")
+            val bytes = try { f.readBytes().takeIf { it.size == 32 } } catch (e: Exception) { null }
+                ?: ByteArray(32).also { java.security.SecureRandom().nextBytes(it); try { f.writeBytes(it) } catch (e: Exception) { } }
+            bytes.also { salt = it }
+        }
+    })
     private val exec: ExecutorService by lazy {
         Executors.newSingleThreadExecutor { r -> Thread(r, "phone-feed").apply { isDaemon = true } }
     }
@@ -54,15 +69,18 @@ object PhoneFeed {
 
     private fun file(ctx: Context) = File(ctx.noBackupFilesDir, "phone-feed-queue.jsonl")
 
-    private fun items(ctx: Context): ArrayList<String> {
+    /** The queue, loaded once. A failed read is not cached as empty, so the file is never overwritten from it: null
+     *  then, and callers leave the file alone (code review). */
+    private fun items(ctx: Context): ArrayList<String>? {
         queue?.let { return it }
         val loaded = try {
             file(ctx).takeIf { it.exists() }?.readLines(Charsets.UTF_8)?.filter { it.isNotBlank() } ?: emptyList()
-        } catch (e: Exception) { emptyList() }
-        return ArrayList(FeedRules.trimmed(loaded)).also { queue = it }
+        } catch (e: Exception) { return null }
+        return ArrayList(FeedRules.trimmed(loaded)).also { queue = it; count.set(it.size) }
     }
 
     private fun save(ctx: Context, q: List<String>) {
+        count.set(q.size)
         try {
             val f = file(ctx)
             if (q.isEmpty()) { f.delete(); return }
@@ -72,14 +90,40 @@ object PhoneFeed {
         } catch (e: Exception) { }
     }
 
-    fun queued(ctx: Context): Int = synchronized(lock) { items(ctx.applicationContext).size }
+    /** Items waiting, without a file read on the calling thread: the first call loads the queue in the background. */
+    fun queued(ctx: Context): Int {
+        val n = count.get()
+        if (n < 0) { val app = ctx.applicationContext; exec.execute { synchronized(lock) { items(app) } } }
+        return n.coerceAtLeast(0)
+    }
+
+    /** Drops queued items of apps switched off, and items older than the laptop keeps. Executor thread only. */
+    private fun prune(app: Context, prefs: Prefs) {
+        synchronized(lock) {
+            val q = items(app) ?: return
+            val now = System.currentTimeMillis()
+            val keep = q.filter { line ->
+                try {
+                    val o = JSONObject(line)
+                    FeedRules.stillWanted(o.optString("pkg"), o.optLong("at"), prefs.feedApps, now, testBuild())
+                } catch (e: Exception) { false }
+            }
+            if (keep.size != q.size) { q.clear(); q.addAll(keep); save(app, q) }
+        }
+    }
+
+    /** Pausing deletes what waits to go (the owner pauses because something private just came in). */
+    fun discard(ctx: Context) {
+        val app = ctx.applicationContext
+        exec.execute { synchronized(lock) { val q = items(app) ?: return@synchronized; q.clear(); save(app, q) } }
+    }
 
     /** From the listener: one item, queued off the main thread. A full queue sends at once. */
     fun enqueue(ctx: Context, item: JSONObject) {
         val app = ctx.applicationContext
         exec.execute {
             val size = synchronized(lock) {
-                val q = items(app)
+                val q = items(app) ?: return@execute
                 q.add(item.toString())
                 if (q.size > FeedRules.QUEUE_MAX) q.subList(0, q.size - FeedRules.QUEUE_MAX).clear()
                 save(app, q)
@@ -98,12 +142,15 @@ object PhoneFeed {
             if (moment == FeedRules.Moment.OPEN && !connected && collecting(prefs)) apply(app)
             if (!prefs.paired || prefs.base == null) return@execute
             val now = SystemClock.elapsedRealtime()
-            val size = synchronized(lock) { items(app).size }
+            if (now < holdUntil) return@execute
+            prune(app, prefs)
+            val size = synchronized(lock) { items(app)?.size ?: 0 }
             if (FeedRules.shouldSend(size, moment, now, lastTry, failed)) {
                 send(app)
             } else if (size == 0 && !collecting(prefs) && FeedRules.shouldSendHealth(moment, now, lastHealth)) {
                 lastHealth = now
-                post(app, JSONArray())   // numbers with the reader off, to compare with it on
+                val code = post(app, JSONArray())   // numbers with the reader off, to compare with it on
+                if (code == 403 || code == 429) holdUntil = now + FeedRules.HOLD_MS
             }
         }
     }
@@ -112,10 +159,13 @@ object PhoneFeed {
     private fun send(app: Context) {
         val prefs = Prefs(app)
         if (!prefs.paired || prefs.base == null) return
+        // Paused or no app on: nothing leaves the phone, queued items included (security review, 1.7.0).
+        if (!collecting(prefs) || SystemClock.elapsedRealtime() < holdUntil) return
+        prune(app, prefs)
         lastTry = SystemClock.elapsedRealtime()
         repeat(FeedRules.BATCHES_PER_SEND) {
             val batch = synchronized(lock) {
-                val q = items(app)
+                val q = items(app) ?: return
                 q.subList(0, FeedRules.batchCount(q.map { it.toByteArray(Charsets.UTF_8).size })).toList()
             }
             if (batch.isEmpty()) return
@@ -123,10 +173,11 @@ object PhoneFeed {
             batch.forEach { line -> try { arr.put(JSONObject(line)) } catch (e: Exception) { } }
             val code = post(app, arr)
             failed = code !in 200..299 && code != 400
+            if (code == 403 || code == 429) holdUntil = SystemClock.elapsedRealtime() + FeedRules.HOLD_MS
             // 400: the laptop will never take this batch (a bad item). Anything else but 2xx: wait for the next moment.
             if (code in 200..299 || code == 400) {
                 synchronized(lock) {
-                    val q = items(app)
+                    val q = items(app) ?: return
                     if (q.size >= batch.size && q.subList(0, batch.size) == batch) q.subList(0, batch.size).clear()
                     save(app, q)
                 }
@@ -179,7 +230,7 @@ object PhoneFeed {
                 NotificationListenerService.requestRebind(ComponentName(ctx, PhoneFeedListener::class.java))
             } catch (e: Exception) { }
         } else {
-            PhoneFeedListener.live?.let { try { it.requestUnbind() } catch (e: Exception) { } }
+            PhoneFeedListener.unbind()
         }
     }
 }
