@@ -61,10 +61,75 @@ class CosTab(private val host: MainActivity) : Tab {
     /** This device's messages the laptop's feed does not carry yet. Everything else, waiting or missing, is a turn
      *  at its own time (1.5.3): never a row pinned under every later CoS reply. */
     private fun tail(): List<View> =
-        locals.map { m ->
+        listOfNotNull(chat.last?.optJSONObject("dialog")?.let { dialogCard(it) }) + locals.map { m ->
             chat.bubble("user", m.text, m.at, label(m.state), local = m.images, sending = m.state == "sending",
                 onLong = { v -> ownMenu(v, m.id.orEmpty(), if (m.id == null) "" else localPending(m.state), m.text, m) })
         }
+
+    // --- a dialog holding the CoS pane (1.7.0, rt-dcb44fd9645b) -----------------------------------------------------
+    // Abhi, Dec 12 2026 ~11:00 AM PT: "How do I respond to this in CoS? I don't even see the message in switchboard."
+    // The laptop reads the CoS pane and sends any Claude Code dialog it finds (the question and its options). Each
+    // option is a button; after a confirm the laptop presses it in the pane, only if that same dialog is still up.
+
+    private fun dialogCard(d: JSONObject): View {
+        val opts = d.optJSONArray("options") ?: JSONArray()
+        val box = Ui.vbox(host).apply {
+            setPadding(Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 14), Ui.dp(host, 10))
+            background = pal.rounded(pal.accentContainer, Ui.dpf(host, 14f))
+        }
+        box.addView(Ui.text(host, "CoS is waiting on a choice at the laptop", 13f, pal.ink, bold = true))
+        box.addView(Ui.text(host, d.optString("question"), 14f, pal.ink).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 8)) })
+        // The laptop says which options a tap may press: never one that keeps a permission for good, and on a dialog
+        // too long for the phone only the ones that decline (security review). The rest wait for the laptop.
+        val ok = d.optJSONArray("phone_ok")
+        if (d.optBoolean("cut")) box.addView(Ui.text(host, "Part of this dialog is cut off here. Read it at the laptop to say yes.",
+            12f, pal.muted).apply { setPadding(0, 0, 0, Ui.dp(host, 6)) })
+        for (i in 0 until opts.length()) {
+            val label = opts.optString(i)
+            val allowed = ok?.optBoolean(i, false) ?: false
+            val b = Ui.button(host, if (allowed) label else "$label (at the laptop)",
+                if (allowed && i == d.optInt("cursor")) "filled" else "tonal") { confirmChoice(d.optString("id"), i, label) }
+            b.isEnabled = allowed
+            box.addView(b, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        return android.widget.FrameLayout(host).apply {
+            setPadding(Ui.dp(host, 4), Ui.dp(host, 8), Ui.dp(host, 4), Ui.dp(host, 4))
+            addView(box)
+        }
+    }
+
+    private fun confirmChoice(id: String, index: Int, label: String) {
+        host.track(com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
+            .setTitle("Press \"$label\" in CoS?")
+            .setMessage("The laptop presses this option in the CoS pane, only if the same dialog is still up.")
+            .setPositiveButton("Press it") { _, _ -> answerDialog(id, index) }
+            .setNegativeButton("Cancel", null)
+            .show())
+    }
+
+    private fun answerDialog(id: String, index: Int) {
+        Thread {
+            val msg = try {
+                val (code, json) = host.api.postJson("/api/cos/dialog", JSONObject().put("id", id).put("option", index), 45)
+                when {
+                    code == 404 -> "Update the laptop first: it doesn't know how to answer CoS dialogs yet."
+                    else -> json.optString("text").ifBlank { if (json.optBoolean("ok")) "Done." else "Not done (HTTP $code)." }
+                }
+            } catch (e: Api.Unpaired) {
+                "Not paired. Open the menu and pair again."
+            } catch (e: java.net.ConnectException) {
+                "Cannot reach the laptop. Is Tailscale on? Nothing was pressed."
+            } catch (e: Exception) {
+                // A timeout may come after the laptop pressed the key: say so, so a second tap waits for the card.
+                "No answer from the laptop. The option may have been pressed: check the CoS tab before tapping again."
+            }
+            host.runOnUiThread {
+                host.snack(view, msg)
+                chat.now()
+            }
+        }.start()
+    }
 
     /** A local message's state as the laptop names it: "accepted" is a queued row on the laptop. */
     private fun localPending(state: String) = if (state == "accepted") "queued" else state

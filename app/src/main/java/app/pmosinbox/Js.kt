@@ -32,8 +32,23 @@ object Js {
      */
     fun composeAndSend(text: String): String = """
         (function(t){
+          var w = window;
           var box = document.querySelector('textarea.rc-composer__box');
-          if (!box) return 'no-composer';
+          if (!box) {
+            // wmux draws its composer only while its keys bar is open, and the app keeps that bar closed to match the
+            // owner's choice (sb.keysOpen). On a fresh page, after a wmux restart, the bar starts closed and the box
+            // is not there (1.7.0, rt-dcb44fd9645b: "Open a pane in wmux first, then send." with CoS open). Open it
+            // for this send, without saving that as his choice; it closes again once the laptop takes the text.
+            var keys = document.querySelector('.rc-bar__btn--keys');
+            if (keys && keys.getAttribute('aria-pressed') !== 'true') {
+              w.__sbSyncing = true; keys.click(); w.__sbSyncing = false; w.__sbKeysForSend = true;
+              return 'retry';
+            }
+            // A pane is open but wmux gives it no composer: the pane id is stale (wmux restarted) or this phone is
+            // view-only there.
+            if (document.querySelector('h1.rc-attach__title')) return 'unbound';
+            return 'no-composer';
+          }
           var btn = document.querySelector('[class*="rc-composer__send"]');
           if (!btn) return 'no-send';
           if (btn.disabled && box.value !== '') return 'busy';
@@ -57,6 +72,61 @@ object Js {
           var box = document.querySelector('textarea.rc-composer__box');
           if (!box) return 'gone';
           return box.value === '' ? 'done' : 'waiting';
+        })()
+    """.trimIndent()
+
+    /** After a send that opened wmux's keys bar for its composer: closed again unless the owner keeps it open. */
+    fun restoreKeys(): String = """
+        (function(){
+          var w = window;
+          if (!w.__sbKeysForSend) return 'none';
+          w.__sbKeysForSend = false;
+          var open = false;
+          try { open = w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) {}
+          var keys = document.querySelector('.rc-bar__btn--keys');
+          if (open || !keys || keys.getAttribute('aria-pressed') !== 'true') return 'kept';
+          w.__sbSyncing = true; keys.click(); w.__sbSyncing = false;
+          return 'closed';
+        })()
+    """.trimIndent()
+
+    /**
+     * Step one of a rebind (1.7.0): remember the pane this view shows (the card the owner last opened, when its label
+     * is the header's and its workspace is known) and go back to wmux's list. "back", or "unknown" when that is not
+     * certain.
+     */
+    fun wmuxRebind(): String = """
+        (function(){
+          var w = window, last = w.__sbLastPane || null;
+          if (!last) { try { last = JSON.parse(w.sessionStorage.getItem('sb.lastPane') || 'null'); } catch(e) {} }
+          var title = document.querySelector('h1.rc-attach__title');
+          var shown = title ? (title.textContent || '').trim() : '';
+          // Only the pane on screen, known by its label and workspace: the last card tapped counts only when its label
+          // is the header's, and a workspace is required, so the text never goes to another pane with that name.
+          var want = last && last.label && last.ws && last.label === shown ? last : null;
+          if (!want) return 'unknown';
+          w.__sbRebind = want;
+          var back = document.querySelector('header.rc-bar > button.rc-bar__btn');
+          if (title && back) back.click();
+          return 'back';
+        })()
+    """.trimIndent()
+
+    /** Step two: open the one card on wmux's list with that label and workspace. "opened", "waiting" (the list is not
+     *  drawn yet), "missing" or "ambiguous". */
+    fun wmuxReopen(): String = """
+        (function(){
+          var want = window.__sbRebind;
+          if (!want) return 'missing';
+          var cards = Array.prototype.slice.call(document.querySelectorAll('button.rc-card__open'));
+          if (!cards.length) return 'waiting';
+          function txt(b, sel){ var e = b.querySelector(sel); return e ? (e.textContent || '').trim() : ''; }
+          var hit = cards.filter(function(b){
+            return txt(b, '.rc-card__label') === want.label && txt(b, '.rc-card__ws') === want.ws;
+          });
+          if (hit.length !== 1) return hit.length ? 'ambiguous' : 'missing';
+          hit[0].click();
+          return 'opened';
         })()
     """.trimIndent()
 
@@ -256,6 +326,12 @@ object Js {
           document.addEventListener('click', function(e){
             var b = e.target && e.target.closest ? e.target.closest('button') : null;
             if (!b) return;
+            if (b.classList.contains('rc-card__open')) {   // the pane the owner opened, for a rebind (1.7.0)
+              var lab = b.querySelector('.rc-card__label'), ws = b.querySelector('.rc-card__ws');
+              w.__sbLastPane = {label: lab ? (lab.textContent || '').trim() : '', ws: ws ? (ws.textContent || '').trim() : ''};
+              try { w.sessionStorage.setItem('sb.lastPane', JSON.stringify(w.__sbLastPane)); } catch(x) {}
+              return;
+            }
             if (b.classList.contains('rc-bar__btn--keys') && !w.__sbSyncing) {
               var open = b.getAttribute('aria-pressed') !== 'true';
               try { w.localStorage.setItem('sb.keysOpen', open ? '1' : '0'); } catch(x) {}

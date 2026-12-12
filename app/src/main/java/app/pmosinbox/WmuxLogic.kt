@@ -37,6 +37,37 @@ object WmuxLogic {
         e is Api.Unpaired || e is java.net.ConnectException || e is java.net.UnknownHostException ||
             e is java.net.NoRouteToHostException
 
+    /** What the wmux tab does with one answer from Js.composeAndSend (1.7.0, rt-dcb44fd9645b). */
+    sealed class SendStep {
+        object Confirm : SendStep()
+        data class Again(val delayMs: Long) : SendStep()
+        object Rebind : SendStep()
+        data class GiveBack(val message: String) : SendStep()
+    }
+
+    const val SEND_TRIES = 3
+
+    /** `tries` counts the composeAndSend calls made so far for this message; `rebound` is true once a rebind ran. */
+    fun sendStep(result: String, tries: Int, rebound: Boolean): SendStep = when (result) {
+        "sent" -> SendStep.Confirm
+        "busy" -> SendStep.GiveBack("wmux is still sending the last message. Try again in a moment.")
+        "retry" -> if (tries < SEND_TRIES) SendStep.Again(350) else
+            SendStep.GiveBack("wmux did not show its send box. Pick Reload wmux in the menu, then send.")
+        "unbound" -> if (!rebound) SendStep.Rebind else
+            SendStep.GiveBack("wmux still gives this phone no send box for that pane. It may be view-only here: " +
+                "check Settings, Remote in wmux on the laptop.")
+        "no-composer" -> SendStep.GiveBack("Open a pane in wmux first, then send.")
+        else -> SendStep.GiveBack("wmux did not take the text. Try again.")
+    }
+
+    /** What a rebind's second step answered: open the pane again and send, wait for the list, or stop. */
+    fun reopenGiveBack(result: String): String? = when (result) {
+        "opened", "waiting" -> null
+        "ambiguous" -> "More than one pane in wmux has that name. Open the one you want from the list, then send."
+        "unknown" -> "wmux gives this pane no send box. Go back to the list, open the pane again, then send."
+        else -> "That pane is no longer in wmux's list (wmux restarted). Open it again from the list, then send."
+    }
+
     /** The string an evaluateJavascript callback hands back (a JSON string literal), or "" for anything else. */
     fun jsString(result: String?): String {
         val r = result?.trim() ?: return ""

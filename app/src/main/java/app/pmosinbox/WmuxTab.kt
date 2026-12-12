@@ -370,6 +370,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
     /** A send that did not go: the text back in the box (unless something new was typed meanwhile) and the images. */
     private fun giveBack(text: String, images: List<Attachments.Item>, message: String) {
         sending = false
+        web?.evaluateJavascript(Js.restoreKeys(), null)   // a keys bar opened only for this send closes again
         if (box.text.isBlank() && text.isNotEmpty()) {
             box.setText(text)
             box.setSelection(box.text.length)
@@ -378,19 +379,49 @@ class WmuxTab(private val host: MainActivity) : Tab {
         Toast.makeText(host, message, Toast.LENGTH_LONG).show()
     }
 
-    private fun type(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String> = emptyList()) {
+    private fun type(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String> = emptyList(),
+                     tries: Int = 0, rebound: Boolean = false) {
         if (!onWmux(w)) {
             giveBack(text, images, "The wmux console closed before the send. Nothing was typed.")
             return
         }
         w.evaluateJavascript(Js.composeAndSend(WmuxLogic.withImagePaths(text, paths))) { result ->
-            when (WmuxLogic.jsString(result)) {
-                "sent" -> confirm(w, text, images, 0)
-                "busy" -> giveBack(text, images, "wmux is still sending the last message. Try again in a moment.")
-                "no-composer" -> giveBack(text, images, "Open a pane in wmux first, then send.")
-                else -> giveBack(text, images, "wmux did not take the text. Try again.")
+            when (val step = WmuxLogic.sendStep(WmuxLogic.jsString(result), tries + 1, rebound)) {
+                is WmuxLogic.SendStep.Confirm -> confirm(w, text, images, 0)
+                is WmuxLogic.SendStep.Again -> ui.postDelayed({ type(w, text, images, paths, tries + 1, rebound) }, step.delayMs)
+                is WmuxLogic.SendStep.Rebind -> rebind(w, text, images, paths, tries + 1)
+                is WmuxLogic.SendStep.GiveBack -> giveBack(text, images, step.message)
             }
         }
+    }
+
+    /** The pane this view showed has no composer (1.7.0): back to wmux's list, open the same pane again (its live id
+     *  after a wmux restart), then send once more. Nothing is typed until the pane is open again. */
+    private fun rebind(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String>, tries: Int) {
+        w.evaluateJavascript(Js.wmuxRebind()) { r ->
+            if (WmuxLogic.jsString(r) != "back") {
+                giveBack(text, images, WmuxLogic.reopenGiveBack("unknown")!!)
+                return@evaluateJavascript
+            }
+            reopen(w, text, images, paths, tries, 0)
+        }
+    }
+
+    private fun reopen(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String>, tries: Int, waits: Int) {
+        ui.postDelayed({
+            if (!onWmux(w)) { giveBack(text, images, "The wmux console closed before the send. Nothing was typed."); return@postDelayed }
+            w.evaluateJavascript(Js.wmuxReopen()) { r ->
+                val got = WmuxLogic.jsString(r)
+                val stop = WmuxLogic.reopenGiveBack(got)
+                when {
+                    stop != null -> giveBack(text, images, stop)
+                    got == "waiting" && waits < 6 -> reopen(w, text, images, paths, tries, waits + 1)
+                    got == "waiting" -> giveBack(text, images, WmuxLogic.reopenGiveBack("missing")!!)
+                    // The reopened pane starts over: its keys bar may be closed again (code review).
+                    else -> ui.postDelayed({ type(w, text, images, paths, 0, rebound = true) }, 1200)
+                }
+            }
+        }, 600)
     }
 
     /** Waits for wmux to say the laptop took the send (its box empties) or failed it (its error shows). */
@@ -403,7 +434,10 @@ class WmuxTab(private val host: MainActivity) : Tab {
             w.evaluateJavascript(Js.composeState()) { result ->
                 val state = WmuxLogic.jsString(result)
                 when {
-                    state == "done" -> sending = false
+                    state == "done" -> {
+                        sending = false
+                        w.evaluateJavascript(Js.restoreKeys(), null)
+                    }
                     state.startsWith("error:") -> {
                         w.evaluateJavascript(Js.composeClear(), null)
                         giveBack(text, images, state.removePrefix("error:").ifBlank { "wmux could not send it." })

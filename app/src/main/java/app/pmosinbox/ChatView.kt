@@ -720,7 +720,9 @@ class ChatView(
         setPadding(Ui.dp(host, 10), Ui.dp(host, 4), Ui.dp(host, 10), Ui.dp(host, 4))
         addView(ImageView(host).apply { setImageResource(R.drawable.ic_terminal); imageTintList = Ui.tint(pal.muted) },
             LinearLayout.LayoutParams(Ui.dp(host, 14), Ui.dp(host, 14)))
-        addView(Ui.text(host, text, 12f * scale, pal.muted, maxLines = 2).apply { setPadding(Ui.dp(host, 6), 0, 0, 0) })
+        // Wraps in full (1.7.0; Abhi, Dec 12 2026: "This little info message is cut off" at two lines).
+        addView(Ui.text(host, text, 12f * scale, pal.muted).apply { setPadding(Ui.dp(host, 6), 0, 0, 0) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = text
     }

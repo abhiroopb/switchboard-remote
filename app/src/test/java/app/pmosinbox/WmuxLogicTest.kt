@@ -142,4 +142,43 @@ class WmuxLogicTest {
         assertEquals(null, WmuxLogic.scrollAsk("POST", null, "up"))
         assertEquals(null, WmuxLogic.scrollAsk(null, s, "up"))
     }
+
+    // 1.7.0 (rt-dcb44fd9645b): "Open a pane in wmux first, then send." with the CoS pane open after a wmux restart.
+    @Test fun aClosedKeysBarIsOpenedAndTheSendTriedAgain() {
+        assertEquals(WmuxLogic.SendStep.Again(350), WmuxLogic.sendStep("retry", 1, false))
+        assertEquals(WmuxLogic.SendStep.Again(350), WmuxLogic.sendStep("retry", 2, false))
+        assertTrue(WmuxLogic.sendStep("retry", WmuxLogic.SEND_TRIES, false) is WmuxLogic.SendStep.GiveBack)
+    }
+
+    @Test fun aPaneWithNoComposerIsReboundOnceThenTheOwnerIsTold() {
+        assertEquals(WmuxLogic.SendStep.Rebind, WmuxLogic.sendStep("unbound", 1, false))
+        val after = WmuxLogic.sendStep("unbound", 2, true)
+        assertTrue(after is WmuxLogic.SendStep.GiveBack)
+        assertTrue((after as WmuxLogic.SendStep.GiveBack).message.contains("view-only"))
+    }
+
+    @Test fun theOtherAnswersKeepTheirMeaning() {
+        assertEquals(WmuxLogic.SendStep.Confirm, WmuxLogic.sendStep("sent", 1, false))
+        assertEquals(WmuxLogic.SendStep.GiveBack("Open a pane in wmux first, then send."), WmuxLogic.sendStep("no-composer", 1, false))
+        assertTrue(WmuxLogic.sendStep("busy", 1, false) is WmuxLogic.SendStep.GiveBack)
+        assertTrue(WmuxLogic.sendStep("", 1, false) is WmuxLogic.SendStep.GiveBack)
+    }
+
+    @Test fun reopenStopsOnlyWhenThePaneCannotBeFound() {
+        assertNull(WmuxLogic.reopenGiveBack("opened"))
+        assertNull(WmuxLogic.reopenGiveBack("waiting"))
+        assertTrue(WmuxLogic.reopenGiveBack("missing")!!.contains("no longer"))
+        assertTrue(WmuxLogic.reopenGiveBack("ambiguous")!!.contains("More than one"))
+        assertTrue(WmuxLogic.reopenGiveBack("unknown")!!.contains("open the pane again"))
+    }
+
+    @Test fun theSendScriptOpensTheKeysBarWithoutSavingItAsTheOwnersChoice() {
+        val js = Js.composeAndSend("hi")
+        assertTrue(js.contains("w.__sbSyncing = true; keys.click(); w.__sbSyncing = false"))
+        assertTrue(js.contains("return 'retry'"))
+        assertTrue(js.contains("return 'unbound'"))
+        assertTrue(Js.restoreKeys().contains("sb.keysOpen"))
+        assertTrue(Js.wmuxReopen().contains("txt(b, '.rc-card__ws') === want.ws"))
+        assertTrue(Js.wmuxRebind().contains("last.label === shown"))
+    }
 }
