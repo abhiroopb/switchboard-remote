@@ -13,13 +13,11 @@
 
 So I built Switchboard Remote. It's the phone half of switchboard: answer an agent's question in line at the coffee shop, see what finished while you were out, nudge an agent that's heading the wrong way, or start a new one. It talks only to your own laptop, over your own [Tailscale](https://tailscale.com) network.
 
-Heads-up: the app needs switchboard's Inbox server on the laptop, and the current public switchboard release (v1.0.0) doesn't include it. It ships in the next switchboard release. Until then, the app has nothing to pair with.
-
 ## How it fits with switchboard
 
 - **switchboard runs on your laptop.** It's where the work happens. You chat with one lead agent, the Chief of Staff (CoS for short), and it hands each task to a worker: another agent that does that one task in its own terminal tab and reports back.
 - **Switchboard Remote runs on your phone.** It holds no agents and does no work. It shows what's going on at the laptop and sends your answers back, the same answers you'd give sitting in front of it.
-- **A small server connects the two.** It's part of switchboard from the release after v1.0.0 (`system/scripts/inbox_server.py`) and runs on the laptop. The phone reaches it only through Tailscale, a private network between your own devices, so the laptop needs to be on, awake and signed in to Tailscale.
+- **A small server connects the two.** It's part of switchboard from v1.1.0 (`system/scripts/inbox_server.py`) and runs on the laptop. The phone reaches it only through Tailscale, a private network between your own devices, so the laptop needs to be on, awake and signed in to Tailscale.
 
 On your phone the app is called Switchboard.
 
@@ -46,7 +44,7 @@ People who run [switchboard](https://github.com/abhiroopb/switchboard) on a lapt
 
 You need:
 
-- **switchboard on your laptop,** a build that includes the Inbox server (see the heads-up above).
+- **switchboard on your laptop,** v1.1.0 or later, which includes the Inbox server. On Windows, its optional [remote access setup](https://github.com/abhiroopb/switchboard/blob/main/docs/remote-access.md) installs Tailscale, shares the server on your tailnet and pairs the phone for you.
 - **Tailscale on both devices,** signed in to the same account, with the laptop sharing the Inbox server on your Tailscale network: `tailscale serve --bg --https=8443 http://127.0.0.1:9791`.
 - **An Android phone or tablet** on Android 10 or later. An iPhone and iPad version exists as source code you build yourself, covered under [iPhone and iPad](#iphone-and-ipad).
 
