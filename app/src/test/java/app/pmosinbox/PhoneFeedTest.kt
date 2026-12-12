@@ -1,0 +1,211 @@
+package app.pmosinbox
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.time.LocalDate
+
+/** Switchboard 1.7, the phone feed. Every sender, title and text here is invented. */
+class PhoneFeedTest {
+    private val home = FeedRules.GOOGLE_HOME
+    private val dec12 = LocalDate.of(2026, 12, 12)
+    private val dec27 = LocalDate.of(2026, 12, 27)
+
+    // --- the allow list --------------------------------------------------------------------------------------------
+
+    @Test fun nothingIsReadByDefault() {
+        assertFalse(FeedRules.allowed(home, emptySet(), dec12, false))
+    }
+
+    @Test fun onlySwitchedOnOfferedAppsAreRead() {
+        val on = setOf(home, "com.example.chat")
+        assertTrue(FeedRules.allowed(home, on, dec12, false))
+        assertFalse(FeedRules.allowed("com.example.chat", on, dec12, false))   // on the list, never offered
+        assertFalse(FeedRules.allowed(FeedRules.NEST, on, dec12, false))       // offered, not switched on
+        assertFalse(FeedRules.allowed(null, on, dec12, false))
+    }
+
+    @Test fun whatsAppAndMessagesWaitForDec27() {
+        val on = setOf(FeedRules.WHATSAPP, FeedRules.MESSAGES)
+        assertFalse(FeedRules.allowed(FeedRules.WHATSAPP, on, dec12, false))
+        assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, LocalDate.of(2026, 12, 26), false))
+        assertFalse(FeedRules.canEnable(FeedRules.WHATSAPP, dec12))
+        assertTrue(FeedRules.allowed(FeedRules.WHATSAPP, on, dec27, false))
+        assertTrue(FeedRules.canEnable(FeedRules.MESSAGES, dec27))
+        assertTrue(FeedRules.canEnable(home, dec12))
+    }
+
+    @Test fun shellIsATestBuildOnlyEntry() {
+        val on = setOf(FeedRules.SHELL)
+        assertFalse(FeedRules.allowed(FeedRules.SHELL, on, dec12, testBuild = false))
+        assertTrue(FeedRules.allowed(FeedRules.SHELL, on, dec12, testBuild = true))
+        assertFalse(FeedRules.canEnable(FeedRules.SHELL, dec12))
+    }
+
+    @Test fun bankAppsAreNeverOfferedOrRead() {
+        for (pkg in listOf("com.chase.sig.android", "com.wf.wellsfargomobile", "com.infonow.bofa", "com.paypal.android.p2pmobile",
+                "com.venmo", "com.squareup.cash", "com.schwab.mobile", "com.example.bank", "com.citi.citimobile")) {
+            assertTrue(pkg, FeedRules.bankPackage(pkg))
+            assertFalse(pkg, FeedRules.allowed(pkg, setOf(pkg), dec27, true))
+        }
+        assertTrue(FeedRules.OFFERED.none { FeedRules.bankPackage(it.pkg) })
+        assertEquals(listOf(home, FeedRules.NEST, FeedRules.WHATSAPP, FeedRules.MESSAGES), FeedRules.OFFERED.map { it.pkg })
+    }
+
+    // --- drops on the phone ----------------------------------------------------------------------------------------
+
+    @Test fun codesAreDropped() {
+        assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Invented Shop", "Your verification code is 482913"))
+        assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Invented Shop", "482913 is your OTP. Do not share it."))
+        assertEquals("code", FeedRules.dropReason(FeedRules.WHATSAPP, "Invented App", "Use passcode 4821 to sign in"))
+        assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Invented App", "Your sign-in code: 482 913"))
+        assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Your code", "8812"))
+        // Android 15 hides a code from readers: the placeholder carries nothing but "a code came", so it goes too.
+        assertEquals("code", FeedRules.dropReason(FeedRules.SHELL, "Shell", "Sensitive notification content hidden"))
+        // Numbers without a code word, and code words without a number, are kept.
+        assertNull(FeedRules.dropReason(home, "Front door", "Person seen at 10:42"))
+        assertNull(FeedRules.dropReason(FeedRules.MESSAGES, "Invented Friend", "Dinner at 7, table for 4 at 2310 Main"))
+        assertNull(FeedRules.dropReason(FeedRules.MESSAGES, "Invented Friend", "I'll send you the code later"))
+    }
+
+    @Test fun shortCodeSendersAreDropped() {
+        assertEquals("short code", FeedRules.dropReason(FeedRules.MESSAGES, "72975", "Thanks for your order"))
+        assertEquals("short code", FeedRules.dropReason(FeedRules.MESSAGES, "227-898", "Reply STOP to end"))
+        assertEquals("short code", FeedRules.dropReason(FeedRules.MESSAGES, "333", "Carrier notice"))
+        assertFalse(FeedRules.shortCodeSender("+1 555 010 0199"))   // a full phone number is a person
+        assertFalse(FeedRules.shortCodeSender("Invented Friend"))
+        assertFalse(FeedRules.shortCodeSender("12"))
+        assertFalse(FeedRules.shortCodeSender(""))
+    }
+
+    @Test fun bankSendersAndMoneyTextAreDropped() {
+        assertEquals("bank", FeedRules.dropReason(FeedRules.MESSAGES, "Invented Bank", "Hello"))
+        assertEquals("bank", FeedRules.dropReason(FeedRules.MESSAGES, "Chase", "A purchase was made"))
+        assertEquals("bank", FeedRules.dropReason(FeedRules.WHATSAPP, "Invented Store", "Your card ending in 4242 was charged"))
+        assertEquals("bank", FeedRules.dropReason(FeedRules.MESSAGES, "Alerts", "Acct x1234: available balance is low"))
+        assertEquals("bank", FeedRules.dropReason("com.example.bank", "Anything", "Anything"))
+        assertNull(FeedRules.dropReason(home, "Driveway", "Vehicle seen"))
+    }
+
+    // --- fields ----------------------------------------------------------------------------------------------------
+
+    @Test fun fieldsAreCappedPlainText() {
+        assertEquals(500, FeedRules.clean("x".repeat(900), FeedRules.TEXT_MAX).length)
+        assertEquals("a b", FeedRules.clean("a\u0007b", 10))
+        assertEquals("", FeedRules.clean(null, 10))
+        assertEquals("<b>x</b>", FeedRules.clean("<b>x</b>", 10))   // kept as typed: the laptop never renders it
+    }
+
+    @Test fun keyIsHashed() {
+        val h = FeedRules.keyHash("0|com.google.android.apps.chromecast.app|7|invented-tag|10123")
+        assertTrue(h.matches(Regex("^[0-9a-f]{16}$")))
+        assertEquals(h, FeedRules.keyHash("0|com.google.android.apps.chromecast.app|7|invented-tag|10123"))
+        assertFalse(h.contains("invented"))
+    }
+
+    @Test fun removalReasons() {
+        // Android's REASON_CLICK 1, REASON_CANCEL 2, REASON_CANCEL_ALL 3, REASON_APP_CANCEL 8, REASON_GROUP_SUMMARY_CANCELED 12
+        assertEquals("opened", FeedRules.removal(1, 1, 2, 3, 12))
+        assertEquals("swiped", FeedRules.removal(2, 1, 2, 3, 12))
+        assertEquals("cleared", FeedRules.removal(3, 1, 2, 3, 12))
+        assertEquals("cleared", FeedRules.removal(12, 1, 2, 3, 12))   // a swiped group: each child says this
+        assertEquals("other", FeedRules.removal(8, 1, 2, 3, 12))
+    }
+
+    @Test fun repeatsAreSkippedAndChangesAreUpdates() {
+        val seen = FeedRules.Seen(cap = 3)
+        assertEquals(FeedRules.Seen.Verdict.NEW, seen.posted("a", 1))
+        assertEquals(FeedRules.Seen.Verdict.SAME, seen.posted("a", 1))
+        assertEquals(FeedRules.Seen.Verdict.UPDATE, seen.posted("a", 2))
+        seen.dropped("b")
+        assertTrue(seen.wasDropped("b"))
+        assertFalse(seen.wasDropped("a"))
+        seen.posted("c", 1); seen.posted("d", 1); seen.posted("e", 1)
+        assertEquals(FeedRules.Seen.Verdict.NEW, seen.posted("a", 2))   // the oldest went first
+    }
+
+    // --- the queue and when it sends -------------------------------------------------------------------------------
+
+    @Test fun queueKeepsTheNewest200() {
+        val q = (1..230).toList()
+        assertEquals(200, FeedRules.trimmed(q).size)
+        assertEquals(31, FeedRules.trimmed(q).first())
+        assertEquals(listOf(1, 2), FeedRules.trimmed(listOf(1, 2)))
+    }
+
+    @Test fun batchesStayUnderTheLaptopLimit() {
+        assertEquals(20, FeedRules.batchCount(List(50) { 300 }))
+        assertEquals(10, FeedRules.batchCount(List(50) { 1100 }))          // 12 KB at most
+        assertEquals(1, FeedRules.batchCount(listOf(20_000, 10)))          // one large item still moves
+        assertEquals(0, FeedRules.batchCount(emptyList()))
+        assertTrue(FeedRules.BATCH_BYTES < 16_384)
+    }
+
+    @Test fun sendsOnlyOnExistingMoments() {
+
+        val gap = FeedRules.WATCH_GAP_MS
+        assertFalse(FeedRules.shouldSend(0, FeedRules.Moment.OPEN, 10 * gap, 0, false))
+        assertTrue(FeedRules.shouldSend(1, FeedRules.Moment.OPEN, 10 * gap, 10 * gap, true))
+        assertFalse(FeedRules.shouldSend(19, FeedRules.Moment.FULL, 10 * gap, 10 * gap, false))
+        assertTrue(FeedRules.shouldSend(20, FeedRules.Moment.FULL, 10 * gap, 10 * gap, false))
+        // After a failed send a full queue waits for the gap: never a post per alert while the laptop is away.
+        assertFalse(FeedRules.shouldSend(25, FeedRules.Moment.FULL, 10 * gap, 10 * gap - 1000, true))
+        assertTrue(FeedRules.shouldSend(25, FeedRules.Moment.FULL, 10 * gap, 9 * gap, true))
+        assertFalse(FeedRules.shouldSend(3, FeedRules.Moment.WATCH, 10 * gap, 10 * gap - 1000, false))
+        assertTrue(FeedRules.shouldSend(3, FeedRules.Moment.WATCH, 10 * gap, 9 * gap, false))
+    }
+
+    @Test fun healthOnlyPostsAtMostOncePerOpenAndHalfHour() {
+
+        assertTrue(FeedRules.shouldSendHealth(FeedRules.Moment.OPEN, 1_000, 0))
+        assertFalse(FeedRules.shouldSendHealth(FeedRules.Moment.OPEN, 1_000 + FeedRules.HEALTH_GAP_MS - 1, 1_000))
+        assertFalse(FeedRules.shouldSendHealth(FeedRules.Moment.WATCH, 10 * FeedRules.HEALTH_GAP_MS, 0))
+    }
+}
+
+/**
+ * The reader never replies, dismisses, cancels, snoozes, taps or lists what is on screen: none of those calls may
+ * appear in the phone feed code, comments included.
+ */
+class PhoneFeedSourceTest {
+    private val forbidden = listOf("cancelNotification", "cancelAllNotifications", "snoozeNotification", "actions",
+        "Notification.Action", "RemoteInput", "contentIntent", "deleteIntent", "fullScreenIntent",
+        "getActiveNotifications", "activeNotifications", "getSnoozedNotifications", "EXTRA_PICTURE", "EXTRA_LARGE_ICON",
+        "getNotificationChannels", "migrateNotificationFilter")
+
+    private fun feedFiles(): List<File> {
+        val dir = listOf(File("src/main/java/app/pmosinbox"), File("app/src/main/java/app/pmosinbox")).first { it.isDirectory }
+        return dir.listFiles { f -> f.name.startsWith("PhoneFeed") && f.name.endsWith(".kt") }!!.sortedBy { it.name }
+    }
+
+    @Test fun feedCodeExists() {
+        val names = feedFiles().map { it.name }
+        assertTrue(names.toString(), names.containsAll(listOf("PhoneFeed.kt", "PhoneFeedListener.kt", "PhoneFeedRules.kt",
+            "PhoneFeedActivity.kt")))
+    }
+
+    @Test fun noForbiddenCallsInTheFeedCode() {
+        for (f in feedFiles()) {
+            val text = f.readText()
+            for (word in forbidden) assertFalse("${f.name} contains $word", text.contains(word))
+        }
+    }
+
+    @Test fun theListenerChecksThePackageFirst() {
+        val src = File(feedFiles().first { it.name == "PhoneFeedListener.kt" }.path).readText()
+        val posted = src.substringAfter("override fun onNotificationPosted(")
+        val firstRead = posted.indexOf("listed(sbn)")
+        for (field in listOf(".notification", ".key", ".postTime", "extras", "channelId")) {
+            val at = posted.indexOf(field)
+            assertTrue("$field is read before the allow list", at < 0 || at > firstRead)
+        }
+        val listed = src.substringAfter("private fun listed(").substringBefore("\n    }")
+        assertTrue(listed.indexOf("packageName") < listed.indexOf("FeedRules.allowed"))
+        assertTrue(listed.indexOf("FeedRules.allowed") < listed.indexOf("sbn.user"))
+        val removed = src.substringAfter("override fun onNotificationRemoved(")
+        assertTrue(removed.indexOf("listed(sbn)") < removed.indexOf(".key"))
+    }
+}

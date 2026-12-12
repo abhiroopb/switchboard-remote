@@ -1,0 +1,210 @@
+package app.pmosinbox
+
+import java.security.MessageDigest
+import java.time.LocalDate
+
+/**
+ * The phone feed's rules (Switchboard 1.7), kept free of Android so the JVM tests run them: which apps may be read,
+ * what is dropped on the phone before anything is stored or sent, and how the small queue is batched.
+ *
+ * The approved design (proactive assistant deep dive, section 3, option a): only apps the owner switches on, Google
+ * Home first; WhatsApp and Messages not before Dec 27 2026; bank apps never offered; codes, short-code senders and
+ * bank texts dropped on the phone.
+ */
+object FeedRules {
+    const val GOOGLE_HOME = "com.google.android.apps.chromecast.app"
+    const val NEST = "com.nest.android"
+    const val WHATSAPP = "com.whatsapp"
+    const val MESSAGES = "com.google.android.apps.messaging"
+    /** The emulator test pass posts with `cmd notification post` as the shell: a sandbox debug build only. */
+    const val SHELL = "com.android.shell"
+
+    /** WhatsApp and Messages stay off while the owner travels (the phase plan). */
+    val LATER: LocalDate = LocalDate.of(2026, 12, 27)
+
+    data class Offer(val pkg: String, val label: String, val opens: LocalDate? = null)
+
+    /** The apps the Phone feed screen offers, in order. Nest shows only when installed. No bank app is ever here. */
+    val OFFERED = listOf(
+        Offer(GOOGLE_HOME, "Google Home"),
+        Offer(NEST, "Nest"),
+        Offer(WHATSAPP, "WhatsApp", LATER),
+        Offer(MESSAGES, "Messages", LATER),
+    )
+
+    const val TITLE_MAX = 200
+    const val TEXT_MAX = 500
+    const val CHANNEL_MAX = 100
+    const val QUEUE_MAX = 200
+    /** The listener sends at once when this many items wait; otherwise items ride on the app's own network moments. */
+    const val FLUSH_AT = 20
+    const val BATCH_ITEMS = 20
+    /** The laptop's app_body() stops at 16 KB: a batch stays well under it. */
+    const val BATCH_BYTES = 12_000
+    /** At most this many batches per send, so a full queue never turns into a long run of posts. */
+    const val BATCHES_PER_SEND = 5
+    /** The inbox watch's own cycle sends what waits at most this often (no timer of its own). */
+    const val WATCH_GAP_MS = 5 * 60_000L
+    /** A health-only post while the feed is paused or off: at most one per app open, and this far apart. */
+    const val HEALTH_GAP_MS = 30 * 60_000L
+
+    fun canEnable(pkg: String, today: LocalDate): Boolean {
+        if (bankPackage(pkg)) return false
+        val offer = OFFERED.firstOrNull { it.pkg == pkg } ?: return false
+        return offer.opens == null || !today.isBefore(offer.opens)
+    }
+
+    /** The first check on every notification: the package name only, before any other field is read. */
+    fun allowed(pkg: String?, enabled: Set<String>, today: LocalDate, testBuild: Boolean): Boolean {
+        if (pkg == null || pkg !in enabled) return false
+        if (pkg == SHELL) return testBuild
+        return canEnable(pkg, today)
+    }
+
+    // --- drops on the phone ----------------------------------------------------------------------------------------
+
+    private val BANK_PACKAGE_PARTS = listOf(
+        "bank", "chase", "wellsfargo", "wf.wellsfargo", "bofa", "citi", "americanexpress", "amex", "capitalone",
+        "schwab", "fidelity", "vanguard", "paypal", "venmo", "squareup.cash", "discover", "barclays", "hsbc", "usaa",
+        "synchrony", "robinhood", "etrade", "merrill", "sofi", "chime", "zelle", "creditunion", "dbs", "ocbc", "uob",
+        "wise", "revolut", "coinbase", "intuit", "turbotax", "mint",
+    )
+
+    fun bankPackage(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        val parts = p.split('.')
+        return BANK_PACKAGE_PARTS.any { part -> if (part.contains('.')) p.contains(part) else parts.any { it.startsWith(part) } }
+    }
+
+    private val BANK_SENDER = Regex(
+        "(?i)\\b(bank|banking|chase|wells fargo|citi|citibank|amex|american express|capital one|schwab|fidelity|" +
+            "vanguard|paypal|venmo|cash app|credit union|discover card|barclays|hsbc|usaa|synchrony|robinhood|" +
+            "e\\*?trade|merrill|sofi|chime|zelle|dbs|ocbc|uob)\\b"
+    )
+    /** Money text in the body: a card or account named by its last digits, or a balance. */
+    private val MONEY_TEXT = Regex(
+        "(?i)\\b(account|card|acct)\\b[^\\n]{0,40}(ending|ending in|x+\\d{2,4}|\\*+\\d{2,4})|\\bavailable balance\\b"
+    )
+    private val CODE_WORDS = Regex(
+        "(?i)\\b(code|codes|otp|one[- ]time|verification|verify|passcode|passcodes|pin|2fa|security code)\\b"
+    )
+    private val DIGIT_RUN = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
+    private val SPLIT_CODE = Regex("(?<!\\d)\\d{3}[ -]\\d{3}(?!\\d)")
+
+    fun looksLikeCode(title: String, text: String): Boolean {
+        val all = "$title\n$text"
+        return CODE_WORDS.containsMatchIn(all) && (DIGIT_RUN.containsMatchIn(all) || SPLIT_CODE.containsMatchIn(all))
+    }
+
+    /** A sender name that is only 3 to 8 digits (SMS short codes: banks, sign-in codes, carriers). */
+    fun shortCodeSender(title: String): Boolean {
+        val t = title.trim()
+        if (t.isEmpty() || t.any { it.isLetter() }) return false
+        val digits = t.filter { it.isDigit() }
+        val rest = t.filterNot { it.isDigit() || it == ' ' || it == '-' || it == '+' || it == '(' || it == ')' }
+        return rest.isEmpty() && digits.length in 3..8
+    }
+
+    fun bankSender(title: String, text: String): Boolean =
+        BANK_SENDER.containsMatchIn(title) || MONEY_TEXT.containsMatchIn(text) || MONEY_TEXT.containsMatchIn(title)
+
+    /** Android 15 and later replace a code notification's text with this before a reader sees it. */
+    const val REDACTED = "Sensitive notification content hidden"
+
+    /** Why this notification is dropped on the phone, or null to keep it. */
+    fun dropReason(pkg: String, title: String, text: String): String? = when {
+        bankPackage(pkg) -> "bank"
+        text.trim().equals(REDACTED, ignoreCase = true) -> "code"
+        bankSender(title, text) -> "bank"
+        shortCodeSender(title) -> "short code"
+        looksLikeCode(title, text) -> "code"
+        else -> null
+    }
+
+    // --- fields ----------------------------------------------------------------------------------------------------
+
+    private val CONTROL = Regex("[\\u0000-\\u0008\\u000B-\\u001F\\u007F]")
+
+    /** Plain text, control characters out, at most `max` characters. */
+    fun clean(value: CharSequence?, max: Int): String {
+        if (value == null) return ""
+        val s = CONTROL.replace(value.toString(), " ").trim()
+        return if (s.length <= max) s else s.substring(0, max)
+    }
+
+    /** The notification key, hashed: it can carry a tag the app chose, so only a short hash leaves the phone. */
+    fun keyHash(key: String): String {
+        val d = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        return d.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * The noise signal: opened (a tap), swiped (the owner dismissed this one), cleared (dismissed in bulk: a swiped
+     * group, which Google Home makes of camera alerts, or Clear all), or other (the app or the system).
+     */
+    fun removal(reason: Int, click: Int, cancel: Int, cancelAll: Int, groupCancel: Int): String = when (reason) {
+        click -> "opened"
+        cancel -> "swiped"
+        cancelAll, groupCancel -> "cleared"
+        else -> "other"
+    }
+
+    // --- queue -----------------------------------------------------------------------------------------------------
+
+    /** The newest `max` items: the oldest are dropped first. */
+    fun <T> trimmed(items: List<T>, max: Int = QUEUE_MAX): List<T> = if (items.size > max) items.takeLast(max) else items
+
+    /** How many queued items (their sizes in bytes, oldest first) go in the next batch. At least one. */
+    fun batchCount(sizes: List<Int>, maxItems: Int = BATCH_ITEMS, maxBytes: Int = BATCH_BYTES): Int {
+        var n = 0
+        var bytes = 0
+        for (s in sizes) {
+            if (n >= maxItems || (n > 0 && bytes + s + 1 > maxBytes)) break
+            bytes += s + 1
+            n++
+        }
+        return n
+    }
+
+    enum class Moment { OPEN, WATCH, FULL }
+
+    /**
+     * Whether this moment sends what waits. No moment of its own: app open, the watch's cycle, or a full queue. After
+     * a failed send, a full queue waits out WATCH_GAP_MS too, so a laptop that is away never costs a post per alert.
+     */
+    fun shouldSend(queued: Int, moment: Moment, now: Long, lastTry: Long, failed: Boolean): Boolean =
+        queued > 0 && when (moment) {
+            Moment.OPEN -> true
+            Moment.FULL -> queued >= FLUSH_AT && (!failed || now - lastTry >= WATCH_GAP_MS)
+            Moment.WATCH -> (queued >= FLUSH_AT && !failed) || now - lastTry >= WATCH_GAP_MS
+        }
+
+    /** A health-only post (the feed paused or off): once per app open, at most every HEALTH_GAP_MS. */
+    fun shouldSendHealth(moment: Moment, now: Long, lastHealth: Long): Boolean =
+        moment == Moment.OPEN && (lastHealth == 0L || now - lastHealth >= HEALTH_GAP_MS)
+
+    /** Repeat posts of one notification: the same text is skipped, changed text is an update. */
+    class Seen(private val cap: Int = 300) {
+        enum class Verdict { NEW, UPDATE, SAME }
+        private val map = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > cap
+        }
+
+        @Synchronized fun posted(key: String, content: Int): Verdict {
+            val before = map[key]
+            map[key] = content
+            return when (before) {
+                null, DROPPED -> Verdict.NEW
+                content -> Verdict.SAME
+                else -> Verdict.UPDATE
+            }
+        }
+
+        @Synchronized fun dropped(key: String) { map[key] = DROPPED }
+
+        /** A removal is sent unless its notification was dropped on the phone. */
+        @Synchronized fun wasDropped(key: String): Boolean = map[key] == DROPPED
+
+        private companion object { const val DROPPED = Int.MIN_VALUE }
+    }
+}

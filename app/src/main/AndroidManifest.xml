@@ -17,6 +17,8 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
+        <package android:name="com.nest.android" />
     </queries>
 
     <application
@@ -88,6 +90,27 @@
             android:name=".InboxWatchService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- 1.7 phone feed: reads notifications from the apps the owner switches on, and only to log them on the
+             laptop. Bound by Android once the owner allows notification access; it unbinds itself while paused. -->
+        <service
+            android:name=".PhoneFeedListener"
+            android:exported="true"
+            android:label="Switchboard phone feed"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <!-- No ongoing notifications at all (media, calls, timers): Android does not even hand them over. -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+        </service>
+
+        <activity
+            android:name=".PhoneFeedActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
         <receiver
             android:name=".BootReceiver"

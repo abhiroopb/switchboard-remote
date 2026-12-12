@@ -101,6 +101,18 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("mic_denied_for_good", false)
         set(v) = sp.edit().putBoolean("mic_denied_for_good", v).apply()
 
+    /** Phone feed (1.7): the apps the notification reader may read (empty: off), its pause switch, and when a batch
+     *  last reached the laptop. The listener reads `feedApps` on every notification, so it is not copied. */
+    var feedApps: Set<String>
+        get() = sp.getStringSet("feed_apps", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("feed_apps", HashSet(v)).apply()
+    var feedPaused: Boolean
+        get() = sp.getBoolean("feed_paused", false)
+        set(v) = sp.edit().putBoolean("feed_paused", v).apply()
+    var feedLastSent: Long
+        get() = sp.getLong("feed_last_sent", 0L)
+        set(v) = sp.edit().putLong("feed_last_sent", v).apply()
+
     val base: String? get() = host?.let { "${scheme(it)}://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }
