@@ -54,8 +54,6 @@ class Composer(
             minHeight = Ui.touch(host)
             setTextColor(pal.ink)
             setHintTextColor(pal.muted)
-            background = pal.rounded(pal.cardHigh, Ui.dpf(host, 24f))
-            setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 18), Ui.dp(host, 12))
             if (draftKey != null) setText(host.prefs.draft(draftKey))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -65,14 +63,10 @@ class Composer(
                 }
             })
         }
-        val bar = Ui.hbox(host).apply {
-            gravity = Gravity.BOTTOM
-            setPadding(Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 10))
-        }
-        if (withImages) bar.addView(attach.button().apply { iconTint = Ui.tint(pal.muted) })
-        bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(host.dictation.micButton(box))   // 1.5.5: dictate instead of typing (rt-001308af7ada)
-        bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send") { send() }.apply { iconTint = Ui.tint(pal.accent) })
+        // 1.5.7 (rt-32c7f3a31907): attach, field and mic in one pill, a round send beside it.
+        val leading = if (withImages) listOf<View>(attach.button().apply { iconTint = Ui.tint(pal.muted) }) else emptyList()
+        val bar = Ui.pillRow(host, box, leading, listOf(host.dictation.micButton(box)),
+            Ui.iconButton(host, R.drawable.ic_send, "Send") { send() })
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         attach.key = draftKey
         if (withImages) host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)

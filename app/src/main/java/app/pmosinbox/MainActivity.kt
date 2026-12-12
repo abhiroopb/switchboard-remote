@@ -53,6 +53,7 @@ class MainActivity : LockedActivity() {
     lateinit var api: Api
     private lateinit var content: FrameLayout
     private lateinit var status: TextView
+    private lateinit var header: View
     private lateinit var nav: NavigationBarView
     private val tabs = mutableListOf<Tab>()
     private var current = -1
@@ -390,16 +391,22 @@ class MainActivity : LockedActivity() {
         val pal = Palette(this)
         val tablet = Ui.isTablet(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
-        val bar = Ui.hbox(this).apply { setPadding(dp(16), dp(8), dp(4), dp(8)) }
+        // 1.5.7 (rt-32c7f3a31907; Abhi, Dec 11 2026: "Theres a lot at the top and bottom here which minimizes what I
+        // can view on the page itself. Cut out the extra stuff or combine into a single row"): one slim row, the name
+        // and the laptop's state on one line. The wmux tab hides it and keeps only wmux's own pane bar.
+        val bar = Ui.hbox(this).apply { setPadding(dp(14), 0, dp(2), 0); minimumHeight = dp(44) }
         bar.addView(ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null },
-            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(12) })
-        val titles = Ui.vbox(this)
-        titles.addView(Ui.text(this, getString(R.string.app_name), 20f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
-        status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        titles.addView(status)
-        bar.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        bar.addView(Ui.text(this, getString(R.string.app_name), 17f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
+        status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(8), 0, 0, 0)
+        }
+        bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Ui.iconButton(this, R.drawable.ic_folder, "Files") { openFiles() })   // 1.5.4
         bar.addView(Ui.iconButton(this, R.drawable.ic_more, "Menu") { menu(it) })
+        header = bar
         root.addView(bar)
         content = FrameLayout(this)
         nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
@@ -435,9 +442,13 @@ class MainActivity : LockedActivity() {
         else nav.removeBadge(tab)
     }
 
-    private fun menu(anchor: View) {
+    /** The header's menu. The wmux tab, which hides the header, opens it from its own button with its own items
+     *  first and the laptop's state as the top line (1.5.7). */
+    fun menu(anchor: View, extra: List<Pair<String, () -> Unit>> = emptyList(), withStatus: Boolean = false) {
         val popup = PopupMenu(this, anchor)
         track(popup)
+        if (withStatus && status.text.isNotBlank()) popup.menu.add(0, 100, 0, status.text).isEnabled = false
+        extra.forEachIndexed { i, (label, _) -> popup.menu.add(0, 200 + i, 0, label) }
         popup.menu.add(0, 5, 0, "Settings")
         if (prefs.paired) popup.menu.add(0, 9, 0, "Files")
         if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
@@ -449,6 +460,7 @@ class MainActivity : LockedActivity() {
         if (prefs.host != null) popup.menu.add(0, 4, 7, "Forget this laptop")
         if (prefs.paired && tabs.getOrNull(current) === cos) popup.menu.add(0, 10, 1, "Clear unsent messages")   // 1.5.4
         popup.setOnMenuItemClickListener {
+            if (it.itemId >= 200) { extra.getOrNull(it.itemId - 200)?.second?.invoke(); return@setOnMenuItemClickListener true }
             when (it.itemId) {
                 1 -> scan()
                 9 -> openFiles()
@@ -521,6 +533,7 @@ class MainActivity : LockedActivity() {
             syncingNav = true
             try { nav.selectedItemId = n } finally { syncingNav = false }
         }
+        header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
         if (n == current) { tabs[n].shown(); return }
         if (current >= 0) tabs[current].hidden()
         current = n
@@ -534,6 +547,7 @@ class MainActivity : LockedActivity() {
         if (current >= 0) tabs[current].hidden()
         current = -1
         setupShown = true
+        if (::header.isInitialized) header.visibility = View.VISIBLE
         nav.visibility = View.GONE
         content.removeAllViews()
         val pal = Palette(this)
@@ -774,6 +788,7 @@ class MainActivity : LockedActivity() {
                 prefs.lastOkAt = 0
                 CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                 android.webkit.WebView(this).apply { clearCache(true); destroy() }
+                WmuxAssets.clear(this)
                 android.webkit.WebStorage.getInstance().deleteAllData()
                 wmux.destroy()
                 showSetup()

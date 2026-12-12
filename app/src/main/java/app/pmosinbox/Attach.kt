@@ -31,6 +31,8 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
     class Item(val jpeg: ByteArray, val thumb: Bitmap) {
         /** The laptop's id once uploaded; a retry never uploads the same image twice. */
         @Volatile var id: String? = null
+        /** Where the laptop keeps it (1.5.7: the wmux tab types it into the pane). */
+        @Volatile var path: String? = null
     }
 
     val items = mutableListOf<Item>()
@@ -165,8 +167,16 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
                 }, code, json)
             }
             item.id = json.optString("id")
+            item.path = json.optString("path").ifBlank { null }
         }
         return list.mapNotNull { it.id }
+    }
+
+    /** upload, then the laptop's path for each image (1.5.7). Throws Api.Failed when the laptop gives no path. */
+    fun uploadPaths(list: List<Item>): List<String> {
+        list.forEach { if (it.path == null) it.id = null }   // sent to an older server: upload again for its path
+        upload(list)
+        return list.map { it.path ?: throw Api.Failed("The laptop is still on the older server. Try again once it updates.", 0, org.json.JSONObject()) }
     }
 
     companion object {

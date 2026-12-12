@@ -235,4 +235,6 @@ interface Tab {
     fun shown()
     fun hidden()
     fun textSizeChanged() {}
+    /** True for a tab that draws its own top row, so the app header hides while it shows (1.5.7: wmux). */
+    val fullBleed: Boolean get() = false
 }

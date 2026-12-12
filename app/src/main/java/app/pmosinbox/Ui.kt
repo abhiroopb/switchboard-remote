@@ -8,6 +8,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -223,6 +224,39 @@ object Ui {
     }
 
     fun tint(color: Int): ColorStateList = ColorStateList.valueOf(color)
+
+    /**
+     * The one composer shape (1.5.7, rt-32c7f3a31907; Abhi, Dec 11 2026, with Google Messages as the reference: "In
+     * CoS incorporate the image mic and send buttons into the text box"): one rounded pill holding the leading
+     * buttons (attach, keys), the text field and the trailing buttons (mic), with one round send button beside it.
+     * The field keeps its own padding but loses its background: the pill is the box.
+     */
+    fun pillRow(c: Context, box: EditText, leading: List<View>, trailing: List<View>, send: MaterialButton): LinearLayout {
+        val pal = Palette(c)
+        val pill = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            background = pal.rounded(pal.cardHigh, dpf(c, 24f))
+            setPadding(dp(c, 2), 0, dp(c, 2), 0)
+            minimumHeight = touch(c)
+        }
+        for (v in leading) pill.addView(v, LinearLayout.LayoutParams(dp(c, 44), touch(c)))
+        box.background = null
+        box.setPadding(if (leading.isEmpty()) dp(c, 16) else dp(c, 2), dp(c, 12), dp(c, 2), dp(c, 12))
+        pill.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for (v in trailing) pill.addView(v, LinearLayout.LayoutParams(dp(c, 44), touch(c)))
+        send.backgroundTintList = tint(pal.accent)
+        send.iconTint = tint(pal.onAccent)
+        send.cornerRadius = dp(c, 24)
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 6))
+        }
+        row.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(send, LinearLayout.LayoutParams(touch(c), touch(c)).apply { marginStart = dp(c, 6) })
+        return row
+    }
 
     /** Window insets on Android 10 too (WindowInsets.Type is API 30; minSdk is 29). */
     fun barInsets(insets: android.view.WindowInsets, withIme: Boolean): android.graphics.Insets =

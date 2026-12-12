@@ -30,6 +30,15 @@ import android.widget.Toast
  * the laptop, through adb, see WmuxPairActivity) and the app submits wmux's pair form itself, or scan wmux's pairing
  * QR code (wmux Settings, Remote, Pair a device) with the QR button. The name is "Pixel" on the phone and
  * "Samsung Tab" on the tablet (the laptop allows exactly those two).
+ *
+ * 1.5.7 (rt-32c7f3a31907; Abhi, Dec 11 2026 on the Pixel: "Theres a lot at the top and bottom here which minimizes
+ * what I can view on the page itself. Cut out the extra stuff or combine into a single row. I also can't scroll up. It
+ * stops after a little bit and the pgup button doesn't work"): the app header and the zoom, reload and QR row are
+ * gone from this tab. wmux's own pane bar is the one top row, with the app's menu button over its right end (the
+ * laptop's state, text size, reload, pairing and the app menu). One composer at the bottom: keys and image on the left
+ * inside the pill, the mic on the right, a round send beside it; wmux's own text box hides. An image goes up to the
+ * laptop and its path is typed after the text, so the agent in the pane can open it. The terminal keeps
+ * Js.SCROLLBACK lines and wmux's Page up and Page down scroll the phone's view (Js.wmuxSetup).
  */
 class WmuxTab(private val host: MainActivity) : Tab {
 
@@ -37,24 +46,30 @@ class WmuxTab(private val host: MainActivity) : Tab {
     private val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
     private val webFrame = FrameLayout(host)
     private val box = EditText(host)
+    private val attach = Attachments(host) { showStrip() }
+    private val stripHolder = FrameLayout(host)
     private var web: WebView? = null
+    private var sending = false
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     override val view: View get() = root
+    override val fullBleed: Boolean get() = true
 
     init {
-        val tools = Ui.hbox(host).apply { setPadding(Ui.dp(host, 4), 0, Ui.dp(host, 4), 0) }
-        tools.addView(Ui.iconButton(host, R.drawable.ic_zoom_out, "Smaller text") { zoom(-10) })
-        tools.addView(Ui.iconButton(host, R.drawable.ic_zoom_in, "Larger text") { zoom(10) })
-        tools.addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
-        tools.addView(Ui.iconButton(host, R.drawable.ic_refresh, "Reload wmux") { web?.reload() ?: load(null) })
-        tools.addView(Ui.iconButton(host, R.drawable.ic_qr, "Pair wmux by scanning its QR code") { host.scanWmuxPairing() })
-        root.addView(tools)
-        root.addView(webFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        val bar = Ui.hbox(host).apply {
-            gravity = Gravity.BOTTOM
-            setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 8), Ui.dp(host, 10))
+        val page = FrameLayout(host)
+        page.addView(webFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // The app's menu, over the right end of wmux's pane bar (the page leaves it room, Js.wmuxSetup).
+        val more = Ui.iconButton(host, R.drawable.ic_more, "Menu") { menu(it) }.apply {
+            backgroundTintList = Ui.tint(pal.cardHigh)
+            iconTint = Ui.tint(pal.ink)
+            cornerRadius = Ui.dp(host, 20)
+            alpha = 0.92f
         }
+        page.addView(more, FrameLayout.LayoutParams(Ui.dp(host, 40), Ui.dp(host, 40), Gravity.TOP or Gravity.END).apply {
+            topMargin = Ui.dp(host, 4); marginEnd = Ui.dp(host, 4)
+        })
+        root.addView(page, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.apply {
-            hint = "Type to the focused pane"
+            hint = "Message the focused pane"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
             imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
@@ -63,18 +78,58 @@ class WmuxTab(private val host: MainActivity) : Tab {
             minHeight = Ui.touch(host)
             setTextColor(pal.ink)
             setHintTextColor(pal.muted)
-            background = pal.rounded(pal.cardHigh, Ui.dpf(host, 24f))
-            setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 18), Ui.dp(host, 12))
         }
-        bar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(host.dictation.micButton(box))   // 1.5.5 (rt-001308af7ada)
-        bar.addView(Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }.apply { iconTint = Ui.tint(pal.accent) })
-        root.addView(bar)
+        val keys = Ui.iconButton(host, R.drawable.ic_keyboard, "Show or hide wmux's keys") { toggleKeys() }
+            .apply { iconTint = Ui.tint(pal.muted) }
+        val image = attach.button().apply { iconTint = Ui.tint(pal.muted) }
+        stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
+        root.addView(stripHolder)
+        root.addView(Ui.pillRow(host, box, listOf(keys, image), listOf(host.dictation.micButton(box)),
+            Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }))
+        showStrip()
+    }
+
+    private fun showStrip() {
+        stripHolder.removeAllViews()
+        stripHolder.addView(attach.strip())
+    }
+
+    private fun menu(anchor: View) {
+        host.menu(anchor, listOf(
+            "Page up" to { scroll(-1) },
+            "Page down" to { scroll(1) },
+            "Smaller text" to { zoom(-10) },
+            "Larger text" to { zoom(10) },
+            "Reload wmux" to { web?.reload() ?: load(null) },
+        ), withStatus = true)
+    }
+
+    private fun toggleKeys() {
+        val w = web ?: return
+        w.evaluateJavascript(Js.wmuxToggleKeys()) { r ->
+            if (r?.trim('"') == "none") Toast.makeText(host, "Open a pane first: the keys belong to a pane.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun scroll(dir: Int) {
+        val w = web ?: return
+        w.evaluateJavascript(Js.wmuxScroll(dir)) { r ->
+            when (r?.trim('"')) {
+                "alternate" -> Toast.makeText(host, "A full-screen app: use Page up and Page down in wmux's keys.", Toast.LENGTH_SHORT).show()
+                "none" -> Toast.makeText(host, "Open a pane first.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun setup(view: WebView) {
+        val url = view.url ?: return
+        if (inWmux(Uri.parse(url))) view.evaluateJavascript(Js.wmuxSetup(), null)
     }
 
     override fun shown() {
         if (web == null) load(null)
         web?.onResume()
+        web?.let { setup(it) }
     }
 
     override fun hidden() {
@@ -90,6 +145,8 @@ class WmuxTab(private val host: MainActivity) : Tab {
         }
         web?.destroy()
         web = null
+        ui.removeCallbacksAndMessages(null)
+        sending = false
     }
 
     fun back(): Boolean {
@@ -206,12 +263,27 @@ class WmuxTab(private val host: MainActivity) : Tab {
                 /** Every request the page makes (scripts, images, fetches, form posts) stays on the wmux origin. */
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val u = request.url
-                    if (inWmux(u) || u.scheme == "data" || u.scheme == "blob") return null
+                    if (inWmux(u)) return WmuxAssets.patched(host, request)
+                    if (u.scheme == "data" || u.scheme == "blob") return null
                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (url != null && inWmux(Uri.parse(url))) startAutoPair(view)
+                    if (url != null && inWmux(Uri.parse(url))) {
+                        startAutoPair(view)
+                        setup(view)
+                    }
+                }
+
+                /** The page's renderer died (the phone ran short of memory): a fresh page instead of the app closing. */
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    if (view !== web) { view.destroy(); return true }
+                    destroy()
+                    if (webFrame.isShown) {
+                        load(null)
+                        Toast.makeText(host, "The wmux page restarted.", Toast.LENGTH_SHORT).show()
+                    }
+                    return true
                 }
 
                 /** A navigation that skipped shouldOverrideUrlLoading (a form post) is stopped before it renders. */
@@ -240,19 +312,87 @@ class WmuxTab(private val host: MainActivity) : Tab {
         host.dictation.stopIf(box)
         val text = box.text.toString().trim()
         val w = web ?: return
-        if (text.isEmpty()) return
-        val at = w.url
-        if (at == null || !inWmux(Uri.parse(at))) {   // never type into a page that is not the laptop's wmux
-            Toast.makeText(host, "The wmux console is not open. Tap Reload.", Toast.LENGTH_LONG).show()
+        if (text.isEmpty() && attach.isEmpty) return
+        if (sending) {
+            Toast.makeText(host, "Still sending the last message.", Toast.LENGTH_SHORT).show()
             return
         }
-        w.evaluateJavascript(Js.composeAndSend(text)) { result ->
-            when (result?.trim('"')) {
-                "sent" -> box.setText("")
-                "no-composer" -> Toast.makeText(host, "Open a pane in wmux first, then send.", Toast.LENGTH_LONG).show()
-                "no-send" -> Toast.makeText(host, "The text is in the wmux box; tap its send button.", Toast.LENGTH_LONG).show()
-                else -> Toast.makeText(host, "wmux did not take the text. Is the console open?", Toast.LENGTH_LONG).show()
+        if (!onWmux(w)) {   // never type into a page that is not the laptop's wmux
+            Toast.makeText(host, "The wmux console is not open. Pick Reload wmux in the menu.", Toast.LENGTH_LONG).show()
+            return
+        }
+        sending = true
+        val images = attach.take()
+        box.setText("")   // cleared now, like the CoS composer; it comes back on failure while the box is still empty
+        if (images.isEmpty()) { type(w, text, images); return }
+        // Images go up to the laptop first (each once, even across a retry); their paths follow the text.
+        Thread {
+            val result = try { Result.success(attach.uploadPaths(images)) } catch (e: Exception) { Result.failure(e) }
+            host.runOnUiThread {
+                result.onSuccess { paths -> type(w, text, images, paths) }.onFailure { e ->
+                    giveBack(text, images, (e as? Api.Failed)?.message ?: "The image did not reach the laptop. Is Tailscale on?")
+                }
+            }
+        }.start()
+    }
+
+    private fun onWmux(w: WebView): Boolean = web === w && w.url?.let { inWmux(Uri.parse(it)) } == true
+
+    /** A send that did not go: the text back in the box (unless something new was typed meanwhile) and the images. */
+    private fun giveBack(text: String, images: List<Attachments.Item>, message: String) {
+        sending = false
+        if (box.text.isBlank() && text.isNotEmpty()) {
+            box.setText(text)
+            box.setSelection(box.text.length)
+        }
+        attach.restore(images)
+        Toast.makeText(host, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun type(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String> = emptyList()) {
+        if (!onWmux(w)) {
+            giveBack(text, images, "The wmux console closed before the send. Nothing was typed.")
+            return
+        }
+        w.evaluateJavascript(Js.composeAndSend(WmuxLogic.withImagePaths(text, paths))) { result ->
+            when (WmuxLogic.jsString(result)) {
+                "sent" -> confirm(w, text, images, 0)
+                "busy" -> giveBack(text, images, "wmux is still sending the last message. Try again in a moment.")
+                "no-composer" -> giveBack(text, images, "Open a pane in wmux first, then send.")
+                else -> giveBack(text, images, "wmux did not take the text. Try again.")
             }
         }
+    }
+
+    /** Waits for wmux to say the laptop took the send (its box empties) or failed it (its error shows). */
+    private fun confirm(w: WebView, text: String, images: List<Attachments.Item>, tries: Int) {
+        ui.postDelayed({
+            if (web !== w) {
+                giveBack(text, images, "The wmux console closed before the laptop confirmed. Check the pane before sending again.")
+                return@postDelayed
+            }
+            w.evaluateJavascript(Js.composeState()) { result ->
+                val state = WmuxLogic.jsString(result)
+                when {
+                    state == "done" -> sending = false
+                    state.startsWith("error:") -> {
+                        w.evaluateJavascript(Js.composeClear(), null)
+                        giveBack(text, images, state.removePrefix("error:").ifBlank { "wmux could not send it." })
+                    }
+                    state == "gone" -> giveBack(text, images, "The pane closed before the laptop confirmed. Check it before sending again.")
+                    tries + 1 >= CONFIRM_TRIES -> {
+                        // Still unconfirmed: wmux keeps the text, and shows its own Send button with it if it fails.
+                        sending = false
+                        Toast.makeText(host, "The laptop has not confirmed the send yet.", Toast.LENGTH_LONG).show()
+                    }
+                    else -> confirm(w, text, images, tries + 1)
+                }
+            }
+        }, CONFIRM_EVERY_MS)
+    }
+
+    private companion object {
+        const val CONFIRM_EVERY_MS = 500L
+        const val CONFIRM_TRIES = 120   // a minute, room for wmux's confirm sheet
     }
 }
