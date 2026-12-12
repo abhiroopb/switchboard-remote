@@ -18,6 +18,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 
 /**
  * The laptop's wmux Remote Console, as in Chrome ("It replicated exactly the app which was handy"), with the
@@ -39,6 +41,9 @@ import android.widget.Toast
  * inside the pill, the mic on the right, a round send beside it; wmux's own text box hides. An image goes up to the
  * laptop and its path is typed after the text, so the agent in the pane can open it. The terminal keeps
  * Js.SCROLLBACK lines and wmux's Page up and Page down scroll the phone's view (Js.wmuxSetup).
+ *
+ * 1.5.9 (rt-7a003e78689b): Page Up and Page Down for a full-screen pane (Claude Code) are typed by the laptop. The page
+ * asks at Js.SCROLL_PATH, this tab answers it (scrollKey) with the laptop's POST /api/wmux/scroll.
  */
 class WmuxTab(private val host: MainActivity) : Tab {
 
@@ -114,10 +119,8 @@ class WmuxTab(private val host: MainActivity) : Tab {
     private fun scroll(dir: Int) {
         val w = web ?: return
         w.evaluateJavascript(Js.wmuxScroll(dir)) { r ->
-            when (r?.trim('"')) {
-                "viewer" -> Toast.makeText(host, "This device can only watch, so it cannot scroll a full-screen app.", Toast.LENGTH_SHORT).show()
-                "none" -> Toast.makeText(host, "Open a pane first.", Toast.LENGTH_SHORT).show()
-            }
+            // "key": the page's pill says whether it went (1.5.9).
+            if (r?.trim('"') == "none") Toast.makeText(host, "Open a pane first.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -263,6 +266,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
                 /** Every request the page makes (scripts, images, fetches, form posts) stays on the wmux origin. */
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val u = request.url
+                    if (inWmux(u) && u.path == Js.SCROLL_PATH) return scrollKey(request)
                     if (inWmux(u)) return WmuxAssets.patched(host, request)
                     if (u.scheme == "data" || u.scheme == "blob") return null
                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
@@ -299,6 +303,31 @@ class WmuxTab(private val host: MainActivity) : Tab {
             web = w
         }
         w.loadUrl(target)
+    }
+
+    /**
+     * The page's Page Up or Page Down (Js.wmuxSetup, 1.5.9, rt-7a003e78689b), answered here and never sent on to wmux:
+     * the laptop types it into the pane (POST /api/wmux/scroll), only when that pane is on the full-screen screen.
+     * Runs on the WebView's request thread. "unavailable" (an older laptop server, or an ask that never reached the
+     * laptop) tells the page to fall back to wmux's own connection; "unknown" (no answer after the ask went) does not.
+     */
+    private fun scrollKey(request: WebResourceRequest): WebResourceResponse {
+        val ask = WmuxLogic.scrollAsk(request.method, request.url.getQueryParameter("s"), request.url.getQueryParameter("dir"))
+        val out = if (ask == null) {
+            JSONObject().put("state", "refused").put("text", "not a page key")
+        } else try {
+            val (code, json) = host.api.postJson("/api/wmux/scroll", JSONObject().put("surface", ask.first).put("dir", ask.second), 15)
+            if (json.has("state")) json
+            else JSONObject().put("state", "unavailable").put("text", "the laptop's server answered HTTP $code")
+        } catch (e: Exception) {
+            // wmux's own connection is tried only when the ask surely never reached the laptop: a key that may
+            // already have been typed is never sent twice.
+            if (WmuxLogic.neverArrived(e)) JSONObject().put("state", "unavailable").put("text", "the laptop did not answer")
+            else JSONObject().put("state", "unknown").put("text", "no answer from the laptop, so it may have gone")
+        }
+        return WebResourceResponse("application/json", "utf-8", 200, "OK",
+            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+            ByteArrayInputStream(out.toString().toByteArray(Charsets.UTF_8)))
     }
 
     private fun zoom(delta: Int) {

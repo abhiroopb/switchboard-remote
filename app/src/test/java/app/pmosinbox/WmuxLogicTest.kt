@@ -84,13 +84,12 @@ class WmuxLogicTest {
         // xterm's scroll box below the text follows the wrap's touch rule instead of letting the browser take the swipe.
         assertTrue(js.contains(".rc-term__wrap--pan *{touch-action:pan-x!important}"))
         assertTrue(js.contains(".rc-term__wrap:not(.rc-term__wrap--pan) *{touch-action:none!important}"))
-        // The keys go through wmux's own connection, as its PgUp and PgDn buttons send them, never for a watch-only device.
+        // wmux's own connection stays as the fallback, as its PgUp and PgDn buttons send them, never for a watch-only device.
         assertTrue(js.contains("p.client.request({t: 'key', s: p.s, nonce: nonce(), key: dir < 0 ? 'pageup' : 'pagedown'})"))
-        assertTrue(js.contains("if (p.operator !== true) return 'viewer';"))
-        // Finger down is Page Up; only a full-screen app gets keys; wmux's own key button is never doubled.
+        assertTrue(js.contains("if (p.operator !== true) { pill('This device can only watch the pane', true); return; }"))
+        // Finger down is Page Up; wmux's own key button is never doubled (its click stops here when the key is sent).
         assertTrue(js.contains("var dir = g.acc > 0 ? -1 : 1;"))
-        assertTrue(js.contains("if (t.buffer.active.type === 'alternate') return w.__sbKey(dir);"))
-        assertTrue(js.contains("if (!tk || tk.buffer.active.type === 'alternate') return;"))
+        assertTrue(js.contains("else if (w.__sbKey(dir) !== 'key') return;"))
         // At most one key per 120 ms (wmux allows 20 a second) and two pages of travel banked at most.
         assertTrue(js.contains("Date.now() - g.last >= 120"))
         assertTrue(js.contains("g.acc = Math.max(-2 * s, Math.min(2 * s, g.acc + d));"))
@@ -99,5 +98,48 @@ class WmuxLogicTest {
         assertTrue(js.contains("if (g.sent === 0 && Math.abs(g.free) >= 48)"))
         // Only fingers counted at touch-down end the gesture.
         assertTrue(js.contains("if (!g || e.pointerType !== 'touch' || !g.ids[e.pointerId]) return;"))
+    }
+
+    /** 1.5.9: every page key goes to the laptop through the app, which types it with wmux's own command. */
+    @Test fun pageKeysGoThroughTheLaptop() {
+        val js = Js.wmuxSetup()
+        assertTrue(js.contains("var url = '/__switchboard/scroll?s=' + encodeURIComponent(p.s)"))
+        assertTrue(js.contains("fetch(url, {method: 'POST', cache: 'no-store', credentials: 'omit'})"))
+        // A normal screen scrolls the phone's copy; an unreachable laptop falls back to wmux's connection.
+        assertTrue(js.contains("if (j.state === 'normal') { var t = term(); if (t) t.scrollPages(dir); return; }"))
+        assertTrue(js.contains("if (j.state === 'unavailable') { viaSocket(p, dir, label); return; }"))
+        // Keys go one at a time, and the menu and wmux's PgUp scroll the phone only while it has more to show.
+        assertTrue(js.contains("keys = keys.then(function(){"))
+        assertTrue(js.contains("if (canScroll(t, dir)) { t.scrollPages(dir); return 'ok'; }"))
+        // A swipe asks when the phone's copy is full screen or has no history at all.
+        assertTrue(js.contains("t.buffer.active.type === 'alternate' || t.buffer.active.baseY === 0"))
+        assertTrue(js.contains("#sb-pill{"))
+    }
+
+    @Test fun wmuxsConnectionIsTriedOnlyWhenTheAskNeverArrived() {
+        assertTrue(WmuxLogic.neverArrived(Api.Unpaired()))
+        assertTrue(WmuxLogic.neverArrived(java.net.ConnectException("refused")))
+        assertTrue(WmuxLogic.neverArrived(java.net.UnknownHostException("x")))
+        assertTrue(!WmuxLogic.neverArrived(java.net.SocketTimeoutException("read")))
+        assertTrue(!WmuxLogic.neverArrived(java.io.IOException("reset")))
+        val js = Js.wmuxSetup()
+        // The key queue can never stay rejected, a watch-only device types nothing, and at most 3 keys wait.
+        assertTrue(js.contains(".catch(function(){ pill(label + ' did not go', true); })"))
+        assertTrue(js.contains("if (p.operator !== true) { pill('This device can only watch the pane', true); return 'key'; }"))
+        assertTrue(js.contains("if (waiting >= 3) return 'key';"))
+        // wmux's own refusal shows as a red pill.
+        assertTrue(js.contains("var ok = !x || x.ok !== false;"))
+    }
+
+    @Test fun onlyAPostNamingOnePaneAndOneDirectionIsAPageKey() {
+        val s = "surf-0cdffb7c-3e26-444f-a962-1e7373d69bd5"
+        assertEquals(s to "up", WmuxLogic.scrollAsk("POST", s, "up"))
+        assertEquals(s to "down", WmuxLogic.scrollAsk("post", s, "down"))
+        assertEquals(null, WmuxLogic.scrollAsk("GET", s, "up"))
+        assertEquals(null, WmuxLogic.scrollAsk("POST", s, "left"))
+        assertEquals(null, WmuxLogic.scrollAsk("POST", s + "x", "up"))
+        assertEquals(null, WmuxLogic.scrollAsk("POST", "surf-x", "up"))
+        assertEquals(null, WmuxLogic.scrollAsk("POST", null, "up"))
+        assertEquals(null, WmuxLogic.scrollAsk(null, s, "up"))
     }
 }

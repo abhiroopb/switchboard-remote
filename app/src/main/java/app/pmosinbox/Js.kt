@@ -111,6 +111,13 @@ object Js {
      *  - 1.5.8 (rt-9d789ac3ab49): a full-screen app such as Claude Code has no scrollback on the phone (it keeps its
      *    history itself), so a finger swipe on it types Page Up or Page Down into the pane, and so do the app menu's
      *    Page up and Page down. A shell or log pane still scrolls the phone's own view.
+     *  - 1.5.9 (rt-7a003e78689b; Abhi on the Pixel, Dec 11 2026 ~11:30 PM PT: "I can't scroll up or down in the Wmux
+     *    tab. Even if I click pg up and down"): the laptop's wmux logged no key at all from the Pixel on 1.5.8. Every
+     *    Page Up and Page Down (swipe, the app menu, wmux's own PgUp and PgDn) now goes to the app at SCROLL_PATH, and
+     *    the app asks the laptop to type it with wmux's own command, only into a pane on the full-screen screen.
+     *    wmux's phone connection is the fallback when the laptop's server cannot be reached. A pill over the pane says
+     *    each key that went ("▲ Page up") and why one did not. A swipe also asks when the phone's copy has no history
+     *    at all, so a full-screen pane the phone shows as a normal screen still scrolls.
      *
      * The terminal object is found through React's own fiber links from the .xterm element (a hook ref holding an
      * object with scrollPages and buffer); when it cannot be found, every key goes to wmux as before.
@@ -148,25 +155,73 @@ object Js {
             try { if (w.crypto && w.crypto.randomUUID) return w.crypto.randomUUID(); } catch(e) {}
             return 'sb' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
           }
-          // Page Up (-1) or Page Down (1) typed into the pane, as wmux's own PgUp and PgDn keys send it (no confirm).
-          // A full-screen app such as Claude Code keeps its history itself and scrolls it with these keys.
+          // One pill over the pane saying what a page key did (1.5.9): a short "▲ Page up", or why it did not go.
+          function pill(text, bad){
+            var el = document.getElementById('sb-pill');
+            if (!el) {
+              el = document.createElement('div');
+              el.id = 'sb-pill';
+              el.setAttribute('role', 'status');
+              el.setAttribute('aria-live', 'polite');
+              (document.body || document.documentElement).appendChild(el);
+            }
+            el.textContent = text;
+            el.className = bad ? 'sb-bad' : '';
+            el.style.opacity = '1';
+            clearTimeout(w.__sbPillT);
+            w.__sbPillT = setTimeout(function(){ el.style.opacity = '0'; }, bad ? 3000 : 900);
+          }
+          // wmux's own phone connection, as its PgUp and PgDn keys send them: the fallback when the laptop's server
+          // cannot be reached. Never for a watch-only device (a viewer's key trips wmux).
+          function viaSocket(p, dir, label){
+            if (p.operator !== true) { pill('This device can only watch the pane', true); return; }
+            var via = ' (through wmux: the laptop server did not answer)';
+            try {
+              var r = p.client.request({t: 'key', s: p.s, nonce: nonce(), key: dir < 0 ? 'pageup' : 'pagedown'});
+              if (!r || !r.then) { pill(label + via); return; }
+              r.then(function(x){
+                var ok = !x || x.ok !== false;   // wmux answers {ok:false, code} when it refuses a key
+                pill(ok ? label + via : label + ' did not go: wmux said ' + (x.code || 'no'), !ok);
+              }, function(){ pill(label + ' did not go: wmux is not connected', true); });
+            } catch(e) { pill(label + ' did not go: wmux is not connected', true); }
+          }
+          var keys = Promise.resolve(), waiting = 0;   // one key at a time, in order, at most 3 waiting
+          // Page Up (-1) or Page Down (1) for the open pane, typed by the laptop (1.5.9). The app answers SCROLL_PATH
+          // (WmuxTab); the laptop types the key only into a pane on the full-screen screen and says "normal" for any
+          // other, which the phone then scrolls itself. A watch-only device types nothing, as wmux rules. Returns at
+          // once: 'key' (handled, the pill says how), or 'none' with no pane open.
           w.__sbKey = function(dir){
             var p = view();
             if (!p) return 'none';
-            if (p.operator !== true) return 'viewer';   // only an operator device may type; a viewer's key trips wmux
-            try {
-              var r = p.client.request({t: 'key', s: p.s, nonce: nonce(), key: dir < 0 ? 'pageup' : 'pagedown'});
-              if (r && r.catch) r.catch(function(){});
-            } catch(e) { return 'none'; }
+            if (p.operator !== true) { pill('This device can only watch the pane', true); return 'key'; }
+            if (waiting >= 3) return 'key';   // a long swipe while the laptop is slow: never type pages late
+            waiting++;
+            var label = (dir < 0 ? '▲ Page up' : '▼ Page down');
+            var url = '$SCROLL_PATH?s=' + encodeURIComponent(p.s) + '&dir=' + (dir < 0 ? 'up' : 'down');
+            keys = keys.then(function(){
+              return fetch(url, {method: 'POST', cache: 'no-store', credentials: 'omit'})
+                .then(function(r){ return r.json(); })
+                .then(function(j){
+                  if (j.state === 'sent') { pill(label); return; }
+                  if (j.state === 'normal') { var t = term(); if (t) t.scrollPages(dir); return; }
+                  if (j.state === 'unavailable') { viaSocket(p, dir, label); return; }
+                  pill(label + ' did not go: ' + (j.text || 'the laptop said no'), true);
+                }, function(){ pill(label + ' did not go: the app did not answer', true); });
+            }).catch(function(){ pill(label + ' did not go', true); })
+              .then(function(){ waiting--; });
             return 'key';
           };
           w.__sbTerm = term;
+          // True when the phone's own copy has more to show that way.
+          function canScroll(t, dir){
+            var b = t.buffer.active;
+            return b.type !== 'alternate' && (dir < 0 ? b.viewportY > 0 : b.viewportY < b.baseY);
+          }
           w.__sbScroll = function(dir){
             var t = term();
             if (!t) return 'none';
-            if (t.buffer.active.type === 'alternate') return w.__sbKey(dir);
-            t.scrollPages(dir);
-            return 'ok';
+            if (canScroll(t, dir)) { t.scrollPages(dir); return 'ok'; }
+            return w.__sbKey(dir);
           };
           var t0 = term();
           if (t0 && t0.options.scrollback < limit) t0.options.scrollback = limit;
@@ -183,7 +238,11 @@ object Js {
             // so wmux's touch rule on the wrap stopped at it and the browser took every swipe that started below the
             // last line, before wmux's swipe code saw it (1.5.8). Inside the wrap, every element follows the wrap.
             '.rc-term__wrap--pan *{touch-action:pan-x!important}' +
-            '.rc-term__wrap:not(.rc-term__wrap--pan) *{touch-action:none!important}';
+            '.rc-term__wrap:not(.rc-term__wrap--pan) *{touch-action:none!important}' +
+            '#sb-pill{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:2147483000;padding:6px 14px;' +
+            'border-radius:16px;background:rgba(32,33,36,.9);color:#fff;font:600 14px/1.3 system-ui,sans-serif;' +
+            'max-width:80vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}' +
+            '#sb-pill.sb-bad{background:rgba(179,38,30,.94)}';
           (document.head || document.documentElement).appendChild(st);
           function want(){ try { return w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) { return false; } }
           function sync(){
@@ -211,10 +270,11 @@ object Js {
               return dir !== 0;
             });
             if (!dir) return;
-            // A full-screen app gets wmux's own key (wmux sends it); only the normal screen scrolls the phone's view.
+            // The phone's own copy scrolls while it has more to show; otherwise the laptop types the key (1.5.9).
             var tk = term();
-            if (!tk || tk.buffer.active.type === 'alternate') return;
-            tk.scrollPages(dir);
+            if (!tk) return;   // no terminal found: wmux sends its own key, as before
+            if (canScroll(tk, dir)) tk.scrollPages(dir);
+            else if (w.__sbKey(dir) !== 'key') return;
             e.preventDefault(); e.stopPropagation();
           }, true);
           // Finger swipes on a full-screen app (1.5.8; Abhi, Dec 11 2026: "I can't seem to scroll on Wmux though").
@@ -226,7 +286,8 @@ object Js {
           // a tall screen to show, its own pan takes the travel and no key is typed for it.
           var g = null;
           function wrapOf(el){ return el && el.closest ? el.closest('.rc-term__wrap') : null; }
-          function alt(){ var t = term(); return !!t && t.buffer.active.type === 'alternate'; }
+          // A full-screen app, or a phone copy with no history at all (the laptop then says which it is, 1.5.9).
+          function alt(){ var t = term(); return !!t && (t.buffer.active.type === 'alternate' || t.buffer.active.baseY === 0); }
           function step(){ return Math.max(60, (g && g.wr ? g.wr.clientHeight : 600) / 3); }
           function page(dir){ g.last = Date.now(); g.sent++; w.__sbKey(dir); }
           // True when wmux's own pan still has room to move a tall screen this way (finger down: d > 0).
@@ -300,8 +361,11 @@ object Js {
         })()
     """.trimIndent()
 
-    /** A screen up (-1) or down (1): "ok" (the phone's view scrolled), "key" (Page Up or Page Down typed into a
-     *  full-screen app, 1.5.8), "viewer" (this device may only watch) or "none". */
+    /** A screen up (-1) or down (1): "ok" (the phone's view scrolled), "key" (Page Up or Page Down on its way to the
+     *  pane; the page's pill says how it went, 1.5.9) or "none" (no pane open). */
+    /** Where the page asks the app for a Page Up or Page Down (1.5.9); WmuxTab answers it and never lets it out. */
+    const val SCROLL_PATH = "/__switchboard/scroll"
+
     fun wmuxScroll(dir: Int): String = "(window.__sbScroll ? window.__sbScroll(${if (dir < 0) -1 else 1}) : 'none')"
 
     /**

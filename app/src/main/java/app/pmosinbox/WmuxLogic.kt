@@ -20,6 +20,23 @@ object WmuxLogic {
     /** A script that carries the raised line limit (WmuxAssets keeps only these). */
     fun isPatched(body: ByteArray): Boolean = body.toString(Charsets.UTF_8).contains("scrollback:${Js.SCROLLBACK}")
 
+    private val SURFACE = Regex("^surf-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+    /** The page's page-key ask (1.5.9, Js.SCROLL_PATH) as (pane id, "up" or "down"), or null for anything else: a POST
+     *  naming one wmux pane and one direction. */
+    fun scrollAsk(method: String?, surface: String?, dir: String?): Pair<String, String>? {
+        if (!method.equals("POST", ignoreCase = true)) return null
+        if (surface == null || !SURFACE.matches(surface)) return null
+        if (dir != "up" && dir != "down") return null
+        return surface to dir
+    }
+
+    /** True when a failed laptop ask surely never reached the laptop (not paired, no connection, no such host), so
+     *  the key can go over wmux's own connection instead. A timeout or a reset after sending may have reached it. */
+    fun neverArrived(e: Throwable): Boolean =
+        e is Api.Unpaired || e is java.net.ConnectException || e is java.net.UnknownHostException ||
+            e is java.net.NoRouteToHostException
+
     /** The string an evaluateJavascript callback hands back (a JSON string literal), or "" for anything else. */
     fun jsString(result: String?): String {
         val r = result?.trim() ?: return ""

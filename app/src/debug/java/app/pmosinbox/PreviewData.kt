@@ -53,6 +53,7 @@ object PreviewData {
                     path == "/api/session/send" -> 202 to JSONObject().put("state", "accepted").put("id", "s1")
                     path == "/api/workers/new" -> 202 to JSONObject().put("state", "accepted").put("id", "l1")
                     path == "/api/workers/dismiss" -> 200 to JSONObject().put("ok", true).also { dismissPreview(body) }
+                    path == "/api/wmux/scroll" -> 200 to JSONObject().put("ok", true).put("state", "sent").put("text", "Page Up")
                     path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
                     else -> 404 to JSONObject()
                 }
