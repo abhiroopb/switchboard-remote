@@ -236,6 +236,7 @@ class MainActivity : LockedActivity() {
     override fun onUnlockedContent() {
         if (Api.preview == null) askNotificationPermission()
         if (prefs.paired && Api.preview == null) InboxWatchService.start(this)
+        if (prefs.paired) PhoneFeed.moment(this, FeedRules.Moment.OPEN)   // 1.7: what waits rides the app open
         if (!consumeIntent()) showHome()
         refreshStatus()
         startNetworkWatch()
@@ -456,6 +457,7 @@ class MainActivity : LockedActivity() {
         if (prefs.paired) popup.menu.add(0, 7, 3, "Pair wmux (scan its QR)")
         popup.menu.add(0, 2, 4, if (batteryExempt()) "Battery: keep running" else "Battery: keep running (off, alerts may stop)")
         popup.menu.add(0, 3, 5, "Notification settings")
+        popup.menu.add(0, 11, 5, "Phone feed")   // 1.7
         if (prefs.lockEnabled) popup.menu.add(0, 8, 6, "Lock now")
         if (prefs.host != null) popup.menu.add(0, 4, 7, "Forget this laptop")
         if (prefs.paired && tabs.getOrNull(current) === cos) popup.menu.add(0, 10, 1, "Clear unsent messages")   // 1.5.4
@@ -472,6 +474,7 @@ class MainActivity : LockedActivity() {
                 7 -> scanWmuxPairing()
                 8 -> lockNow()
                 10 -> cos.clearUnsent()
+                11 -> startActivity(Intent(this, PhoneFeedActivity::class.java))
             }
             true
         }
