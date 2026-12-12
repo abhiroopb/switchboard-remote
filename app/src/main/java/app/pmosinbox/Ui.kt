@@ -240,14 +240,16 @@ object Ui {
             setPadding(dp(c, 2), 0, dp(c, 2), 0)
             minimumHeight = touch(c)
         }
-        for (v in leading) pill.addView(v, LinearLayout.LayoutParams(dp(c, 44), touch(c)))
+        for (v in leading + trailing) fullIcon(c, v)
+        for (v in leading) pill.addView(v, LinearLayout.LayoutParams(touch(c), touch(c)))
         box.background = null
         box.setPadding(if (leading.isEmpty()) dp(c, 16) else dp(c, 2), dp(c, 12), dp(c, 2), dp(c, 12))
         pill.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        for (v in trailing) pill.addView(v, LinearLayout.LayoutParams(dp(c, 44), touch(c)))
+        for (v in trailing) pill.addView(v, LinearLayout.LayoutParams(touch(c), touch(c)))
+        fullIcon(c, send)
         send.backgroundTintList = tint(pal.accent)
         send.iconTint = tint(pal.onAccent)
-        send.cornerRadius = dp(c, 24)
+        send.cornerRadius = touch(c) / 2   // a circle at 48 dp, and at 56 dp on a tablet
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
@@ -256,6 +258,19 @@ object Ui {
         row.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(send, LinearLayout.LayoutParams(touch(c), touch(c)).apply { marginStart = dp(c, 6) })
         return row
+    }
+
+    /** A composer button's icon at full size (1.5.8; Abhi, Dec 11 2026: "The image and mic icons are oddly small"):
+     *  a 24 dp icon centred in a 48 dp target, like send. In the old 44 dp slot Material shrank it to about 17 dp. */
+    private fun fullIcon(c: Context, v: View) {
+        val b = v as? MaterialButton ?: return
+        b.iconSize = dp(c, 24)
+        b.iconPadding = 0
+        b.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        // The style's 4 dp insets stay on all four sides, so send's fill stays a circle (zeroing only top and bottom
+        // made it a tall oval) and the 48 dp touch target is unchanged.
+        val side = (touch(c) - dp(c, 24)) / 2
+        b.setPadding(side, 0, side, 0)
     }
 
     /** Window insets on Android 10 too (WindowInsets.Type is API 30; minSdk is 29). */

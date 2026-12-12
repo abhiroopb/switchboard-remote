@@ -108,6 +108,9 @@ object Js {
      *  - Page Up and Page Down in wmux's key row scroll the phone's view of the pane, a screen at a time. Only a
      *    full-screen app (the alternate screen) still gets the keys, as wmux meant.
      *  - The terminal keeps SCROLLBACK lines.
+     *  - 1.5.8 (rt-9d789ac3ab49): a full-screen app such as Claude Code has no scrollback on the phone (it keeps its
+     *    history itself), so a finger swipe on it types Page Up or Page Down into the pane, and so do the app menu's
+     *    Page up and Page down. A shell or log pane still scrolls the phone's own view.
      *
      * The terminal object is found through React's own fiber links from the .xterm element (a hook ref holding an
      * object with scrollPages and buffer); when it cannot be found, every key goes to wmux as before.
@@ -128,11 +131,40 @@ object Js {
             }
             return null;
           }
+          // wmux's terminal view's own props (its connection, the pane id, whether this device may type), found the
+          // same way: the fiber whose props hold a client with request() and the pane's id.
+          function view(){
+            var el = document.querySelector('.xterm');
+            for (var n = el, up = 0; n && up < 8; n = n.parentElement, up++) {
+              var k = Object.keys(n).find(function(x){ return x.indexOf('__reactFiber$') === 0; });
+              for (var f = k ? n[k] : null, d = 0; f && d < 40; f = f.return, d++) {
+                var p = f.memoizedProps;
+                if (p && typeof p === 'object' && p.client && typeof p.client.request === 'function' && typeof p.s === 'string') return p;
+              }
+            }
+            return null;
+          }
+          function nonce(){
+            try { if (w.crypto && w.crypto.randomUUID) return w.crypto.randomUUID(); } catch(e) {}
+            return 'sb' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+          }
+          // Page Up (-1) or Page Down (1) typed into the pane, as wmux's own PgUp and PgDn keys send it (no confirm).
+          // A full-screen app such as Claude Code keeps its history itself and scrolls it with these keys.
+          w.__sbKey = function(dir){
+            var p = view();
+            if (!p) return 'none';
+            if (p.operator !== true) return 'viewer';   // only an operator device may type; a viewer's key trips wmux
+            try {
+              var r = p.client.request({t: 'key', s: p.s, nonce: nonce(), key: dir < 0 ? 'pageup' : 'pagedown'});
+              if (r && r.catch) r.catch(function(){});
+            } catch(e) { return 'none'; }
+            return 'key';
+          };
           w.__sbTerm = term;
           w.__sbScroll = function(dir){
             var t = term();
             if (!t) return 'none';
-            if (t.buffer.active.type === 'alternate') return 'alternate';
+            if (t.buffer.active.type === 'alternate') return w.__sbKey(dir);
             t.scrollPages(dir);
             return 'ok';
           };
@@ -146,7 +178,12 @@ object Js {
             '.rc-composer:has(> .rc-composer__error[role="alert"]) > .rc-composer__row{display:flex!important}' +
             '.rc-attach__stack:has(> .rc-composer:only-child > .rc-composer__row:only-child){display:none!important}' +
             '.rc-bar{padding-right:48px!important;box-sizing:border-box}' +
-            '.rc-attach__restore{right:calc(52px + var(--safe-right, 0px))!important}';
+            '.rc-attach__restore{right:calc(52px + var(--safe-right, 0px))!important}' +
+            // xterm's own scroll box under the text (.xterm-viewport) is a scroll container with touch-action auto,
+            // so wmux's touch rule on the wrap stopped at it and the browser took every swipe that started below the
+            // last line, before wmux's swipe code saw it (1.5.8). Inside the wrap, every element follows the wrap.
+            '.rc-term__wrap--pan *{touch-action:pan-x!important}' +
+            '.rc-term__wrap:not(.rc-term__wrap--pan) *{touch-action:none!important}';
           (document.head || document.documentElement).appendChild(st);
           function want(){ try { return w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) { return false; } }
           function sync(){
@@ -174,8 +211,79 @@ object Js {
               return dir !== 0;
             });
             if (!dir) return;
-            if (w.__sbScroll(dir) === 'ok') { e.preventDefault(); e.stopPropagation(); }
+            // A full-screen app gets wmux's own key (wmux sends it); only the normal screen scrolls the phone's view.
+            var tk = term();
+            if (!tk || tk.buffer.active.type === 'alternate') return;
+            tk.scrollPages(dir);
+            e.preventDefault(); e.stopPropagation();
           }, true);
+          // Finger swipes on a full-screen app (1.5.8; Abhi, Dec 11 2026: "I can't seem to scroll on Wmux though").
+          // Claude Code runs on the terminal's alternate screen, which has no scrollback, so wmux's own swipe has
+          // nothing to scroll. A vertical swipe there types Page Up (finger down) or Page Down (finger up) into the
+          // pane, one per `step` of finger travel (a third of the terminal's height), at most one per 120 ms; a short
+          // flick (48 px or more) still gives one page, and a page held back by the 120 ms limit goes out on lift.
+          // A second finger (pinch) or a sideways start leaves the gesture to wmux, and while wmux still has part of
+          // a tall screen to show, its own pan takes the travel and no key is typed for it.
+          var g = null;
+          function wrapOf(el){ return el && el.closest ? el.closest('.rc-term__wrap') : null; }
+          function alt(){ var t = term(); return !!t && t.buffer.active.type === 'alternate'; }
+          function step(){ return Math.max(60, (g && g.wr ? g.wr.clientHeight : 600) / 3); }
+          function page(dir){ g.last = Date.now(); g.sent++; w.__sbKey(dir); }
+          // True when wmux's own pan still has room to move a tall screen this way (finger down: d > 0).
+          function wmuxTakes(d){
+            var wr = g.wr, room = wr.scrollHeight - wr.clientHeight;
+            return room > 1 && ((d > 0 && wr.scrollTop > 0) || (d < 0 && wr.scrollTop < room - 1));
+          }
+          document.addEventListener('pointerdown', function(e){
+            if (e.pointerType !== 'touch') return;
+            var wr = wrapOf(e.target);
+            if (!wr) return;
+            if (g && Date.now() - g.seen > 1500) g = null;   // a lift the page never saw
+            if (g) { g.off = true; g.ids[e.pointerId] = 1; g.fingers++; g.seen = Date.now(); return; }
+            var ids = {}; ids[e.pointerId] = 1;
+            g = {seen: Date.now(), id: e.pointerId, ids: ids, fingers: 1, x: e.clientX, y: e.clientY, ly: e.clientY,
+                 acc: 0, free: 0, on: false, off: false, alt: alt(), wr: wr, last: 0, sent: 0};
+          }, true);
+          document.addEventListener('pointermove', function(e){
+            if (!g || e.pointerId !== g.id) return;
+            g.seen = Date.now();
+            if (g.off) return;
+            if (!g.alt) { g.off = true; return; }
+            if (!g.on) {
+              var dx = e.clientX - g.x, dy = e.clientY - g.y;
+              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+              if (Math.abs(dy) <= Math.abs(dx)) { g.off = true; return; }
+              g.on = true; g.ly = e.clientY;
+              if (!wmuxTakes(dy)) g.free = dy;   // the start travel counts toward a flick, unless wmux panned it
+              return;
+            }
+            var d = e.clientY - g.ly;
+            g.ly = e.clientY;
+            if (wmuxTakes(d)) return;
+            g.free += d;
+            var s = step();
+            g.acc = Math.max(-2 * s, Math.min(2 * s, g.acc + d));
+            if (Math.abs(g.acc) >= s && Date.now() - g.last >= 120) {
+              var dir = g.acc > 0 ? -1 : 1;
+              g.acc -= dir < 0 ? s : -s;
+              page(dir);
+            }
+          }, true);
+          function lift(e){
+            if (!g || e.pointerType !== 'touch' || !g.ids[e.pointerId]) return;
+            delete g.ids[e.pointerId];
+            if (e.pointerId === g.id) {
+              var s = step();
+              if (e.type === 'pointerup' && g.on && !g.off && alt()) {
+                if (g.sent === 0 && Math.abs(g.free) >= 48) page(g.free > 0 ? -1 : 1);   // a quick flick
+                else if (Math.abs(g.acc) >= s) page(g.acc > 0 ? -1 : 1);               // a page held back by the limit
+              }
+              g.off = true; g.id = -1;
+            }
+            if (--g.fingers <= 0) g = null;
+          }
+          document.addEventListener('pointerup', lift, true);
+          document.addEventListener('pointercancel', lift, true);
           new MutationObserver(sync).observe(document.documentElement, {childList: true, subtree: true});
           sync();
           return 'set';
@@ -192,7 +300,8 @@ object Js {
         })()
     """.trimIndent()
 
-    /** A screen up (-1) or down (1) in the phone's view of the pane: "ok", "alternate" (a full-screen app) or "none". */
+    /** A screen up (-1) or down (1): "ok" (the phone's view scrolled), "key" (Page Up or Page Down typed into a
+     *  full-screen app, 1.5.8), "viewer" (this device may only watch) or "none". */
     fun wmuxScroll(dir: Int): String = "(window.__sbScroll ? window.__sbScroll(${if (dir < 0) -1 else 1}) : 'none')"
 
     /**

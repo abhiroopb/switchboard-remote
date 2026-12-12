@@ -77,4 +77,27 @@ class WmuxLogicTest {
         val js = Js.wmuxSetup()
         assertTrue(js.indexOf("b.textContent, b.getAttribute('aria-label')") > 0)
     }
+
+    /** 1.5.8: swipes reach wmux from anywhere in the pane, and a full-screen app gets Page Up and Page Down. */
+    @Test fun swipesOnAFullScreenAppTypePageKeys() {
+        val js = Js.wmuxSetup()
+        // xterm's scroll box below the text follows the wrap's touch rule instead of letting the browser take the swipe.
+        assertTrue(js.contains(".rc-term__wrap--pan *{touch-action:pan-x!important}"))
+        assertTrue(js.contains(".rc-term__wrap:not(.rc-term__wrap--pan) *{touch-action:none!important}"))
+        // The keys go through wmux's own connection, as its PgUp and PgDn buttons send them, never for a watch-only device.
+        assertTrue(js.contains("p.client.request({t: 'key', s: p.s, nonce: nonce(), key: dir < 0 ? 'pageup' : 'pagedown'})"))
+        assertTrue(js.contains("if (p.operator !== true) return 'viewer';"))
+        // Finger down is Page Up; only a full-screen app gets keys; wmux's own key button is never doubled.
+        assertTrue(js.contains("var dir = g.acc > 0 ? -1 : 1;"))
+        assertTrue(js.contains("if (t.buffer.active.type === 'alternate') return w.__sbKey(dir);"))
+        assertTrue(js.contains("if (!tk || tk.buffer.active.type === 'alternate') return;"))
+        // At most one key per 120 ms (wmux allows 20 a second) and two pages of travel banked at most.
+        assertTrue(js.contains("Date.now() - g.last >= 120"))
+        assertTrue(js.contains("g.acc = Math.max(-2 * s, Math.min(2 * s, g.acc + d));"))
+        // Travel wmux's own pan takes on a tall screen never counts toward a key, and a flick needs 48 px of the rest.
+        assertTrue(js.contains("if (wmuxTakes(d)) return;\n") || js.contains("if (wmuxTakes(d)) return;"))
+        assertTrue(js.contains("if (g.sent === 0 && Math.abs(g.free) >= 48)"))
+        // Only fingers counted at touch-down end the gesture.
+        assertTrue(js.contains("if (!g || e.pointerType !== 'touch' || !g.ids[e.pointerId]) return;"))
+    }
 }

@@ -69,7 +69,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
         })
         root.addView(page, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.apply {
-            hint = "Message the focused pane"
+            hint = "Message the pane"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
             imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
@@ -115,7 +115,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
         val w = web ?: return
         w.evaluateJavascript(Js.wmuxScroll(dir)) { r ->
             when (r?.trim('"')) {
-                "alternate" -> Toast.makeText(host, "A full-screen app: use Page up and Page down in wmux's keys.", Toast.LENGTH_SHORT).show()
+                "viewer" -> Toast.makeText(host, "This device can only watch, so it cannot scroll a full-screen app.", Toast.LENGTH_SHORT).show()
                 "none" -> Toast.makeText(host, "Open a pane first.", Toast.LENGTH_SHORT).show()
             }
         }
