@@ -94,6 +94,8 @@ object PhoneFeed {
         val app = ctx.applicationContext
         exec.execute {
             val prefs = Prefs(app)
+            // After a force stop Android does not bind the reader again on its own: the app open asks once.
+            if (moment == FeedRules.Moment.OPEN && !connected && collecting(prefs)) apply(app)
             if (!prefs.paired || prefs.base == null) return@execute
             val now = SystemClock.elapsedRealtime()
             val size = synchronized(lock) { items(app).size }

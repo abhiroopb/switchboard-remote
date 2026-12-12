@@ -63,6 +63,8 @@ class PhoneFeedTest {
         assertEquals("code", FeedRules.dropReason(FeedRules.WHATSAPP, "Invented App", "Use passcode 4821 to sign in"))
         assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Invented App", "Your sign-in code: 482 913"))
         assertEquals("code", FeedRules.dropReason(FeedRules.MESSAGES, "Your code", "8812"))
+        // Android 15 hides a code from readers: the placeholder carries nothing but "a code came", so it goes too.
+        assertEquals("code", FeedRules.dropReason(FeedRules.SHELL, "Shell", "Sensitive notification content hidden"))
         // Numbers without a code word, and code words without a number, are kept.
         assertNull(FeedRules.dropReason(home, "Front door", "Person seen at 10:42"))
         assertNull(FeedRules.dropReason(FeedRules.MESSAGES, "Invented Friend", "Dinner at 7, table for 4 at 2310 Main"))
@@ -105,9 +107,12 @@ class PhoneFeedTest {
     }
 
     @Test fun removalReasons() {
-        assertEquals("opened", FeedRules.removal(1, 1, 2))
-        assertEquals("swiped", FeedRules.removal(2, 1, 2))
-        assertEquals("other", FeedRules.removal(8, 1, 2))
+        // Android's REASON_CLICK 1, REASON_CANCEL 2, REASON_CANCEL_ALL 3, REASON_APP_CANCEL 8, REASON_GROUP_SUMMARY_CANCELED 12
+        assertEquals("opened", FeedRules.removal(1, 1, 2, 3, 12))
+        assertEquals("swiped", FeedRules.removal(2, 1, 2, 3, 12))
+        assertEquals("cleared", FeedRules.removal(3, 1, 2, 3, 12))
+        assertEquals("cleared", FeedRules.removal(12, 1, 2, 3, 12))   // a swiped group: each child says this
+        assertEquals("other", FeedRules.removal(8, 1, 2, 3, 12))
     }
 
     @Test fun repeatsAreSkippedAndChangesAreUpdates() {

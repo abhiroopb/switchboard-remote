@@ -107,6 +107,7 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("pkg", pkg)
             .put("channel", FeedRules.clean(n?.channelId, FeedRules.CHANNEL_MAX))
             .put("at", System.currentTimeMillis())
-            .put("reason", FeedRules.removal(reason, REASON_CLICK, REASON_CANCEL)))
+            .put("reason", FeedRules.removal(reason, REASON_CLICK, REASON_CANCEL, REASON_CANCEL_ALL,
+                REASON_GROUP_SUMMARY_CANCELED)))
     }
 }

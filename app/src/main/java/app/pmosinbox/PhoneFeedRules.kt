@@ -108,9 +108,13 @@ object FeedRules {
     fun bankSender(title: String, text: String): Boolean =
         BANK_SENDER.containsMatchIn(title) || MONEY_TEXT.containsMatchIn(text) || MONEY_TEXT.containsMatchIn(title)
 
+    /** Android 15 and later replace a code notification's text with this before a reader sees it. */
+    const val REDACTED = "Sensitive notification content hidden"
+
     /** Why this notification is dropped on the phone, or null to keep it. */
     fun dropReason(pkg: String, title: String, text: String): String? = when {
         bankPackage(pkg) -> "bank"
+        text.trim().equals(REDACTED, ignoreCase = true) -> "code"
         bankSender(title, text) -> "bank"
         shortCodeSender(title) -> "short code"
         looksLikeCode(title, text) -> "code"
@@ -134,10 +138,14 @@ object FeedRules {
         return d.take(8).joinToString("") { "%02x".format(it) }
     }
 
-    /** The noise signal: opened (a tap), swiped (dismissed by the owner), or other (the app or the system). */
-    fun removal(reason: Int, click: Int, cancel: Int): String = when (reason) {
+    /**
+     * The noise signal: opened (a tap), swiped (the owner dismissed this one), cleared (dismissed in bulk: a swiped
+     * group, which Google Home makes of camera alerts, or Clear all), or other (the app or the system).
+     */
+    fun removal(reason: Int, click: Int, cancel: Int, cancelAll: Int, groupCancel: Int): String = when (reason) {
         click -> "opened"
         cancel -> "swiped"
+        cancelAll, groupCancel -> "cleared"
         else -> "other"
     }
 
