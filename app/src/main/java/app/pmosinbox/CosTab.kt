@@ -90,6 +90,7 @@ class CosTab(private val host: MainActivity) : Tab {
             val b = Ui.button(host, if (allowed) label else "$label (at the laptop)",
                 if (allowed && i == d.optInt("cursor")) "filled" else "tonal") { confirmChoice(d.optString("id"), i, label) }
             b.isEnabled = allowed
+            if (!allowed) b.alpha = 0.5f   // a disabled tonal button looks like the others otherwise
             box.addView(b, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         }
