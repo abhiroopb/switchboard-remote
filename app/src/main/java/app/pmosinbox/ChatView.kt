@@ -27,6 +27,16 @@ import java.time.format.DateTimeFormatter
  * - A refresh appends new turns and replaces only the turn still being written (ChatLogic.plan), and keeps the
  *   scroll position; scrolling to the top loads older turns.
  * - The composer is built once and never rebuilt, so it keeps focus and the keyboard while the feed refreshes.
+ *
+ * 1.6.0 (rt-c92591a346dd; Abhi, Dec 12 2026: "When I reopen CoS in switchboard after some time start me at the last
+ * message I sent or read and clearly show a "unread" section with a dashed line kind of how Slack does it. Provide a
+ * jump to bottom button"):
+ * - The chat remembers the newest turn he saw on screen (`readKey`, per device, shared through the laptop's
+ *   /api/read so the Pixel and the Tab agree). His own messages count as read.
+ * - On opening, when something new arrived, the last read turn sits at the top of the screen and a dashed line
+ *   ("3 new messages") sits above the first new one. The line stays put while he reads and clears when he leaves.
+ * - A round jump-to-bottom button shows whenever he is scrolled up, with a count of new messages below.
+ * - At the bottom, new turns still scroll into view; scrolled up, they only bump the count.
  */
 class ChatView(
     private val host: MainActivity,
@@ -40,6 +50,8 @@ class ChatView(
     header: View?,
     /** Shown when the feed answers 404 for good (a worker whose tab closed); null keeps retrying (CoS). */
     private val goneText: String? = null,
+    /** 1.6.0: the chat's name for its read point ("cos", "w:<ref>"); null keeps the old open-at-the-bottom. */
+    private val readKey: String? = null,
     onSend: (ChatView, String, List<Attachments.Item>) -> Unit,
 ) {
     private val pal = Palette(host)
@@ -72,7 +84,47 @@ class ChatView(
     private var loadingOlder = false
     /** The owner paged back in this session: keep every turn (the cap would drop what he just loaded). */
     private var loadedOlder = false
-    private var scrollToEnd = true
+    private var scrollToEnd = false
+
+    // --- 1.6.0: read point, the dashed line, the jump button ---------------------------------------------------------
+    /** Between start() and stop(): the chat is on screen. */
+    private var active = false
+    /** The opening position is final: from now on what shows on screen moves the read point. */
+    private var positioned = true
+    /** The live feed answered since this opening (the cached list only showed until then). */
+    private var liveSinceEnter = false
+    /** The other device's read point answered (or was given up on) since this opening. */
+    private var sharedDone = false
+    /** He dragged the chat during this opening: it never moves under his finger after that. */
+    private var userMoved = false
+    /** Counts openings and leavings, so a layout callback from an earlier visit does nothing (code review). */
+    private var visit = 0
+    /** The jump button's own smooth scroll is running: the button stays hidden until it ends. */
+    private var jumping = false
+    /** He was at the bottom when he left (a cold start counts): with nothing new, open at the bottom again. */
+    private var wasAtBottom = true
+    /** The read point when he left: one that moved on since (his other device read on) also opens at the bottom. */
+    private var readAtLeave: ReadLogic.Point? = null
+    private var read: ReadLogic.Point? = readKey?.let { host.prefs.readPoint(it) }
+    private var posted: ReadLogic.Point? = null
+    /** The turn the dashed line sits above, fixed for this visit. */
+    private var dividerId: String? = null
+    private var dividerUnread: ReadLogic.Unread? = null
+    private val dividerLabel = Ui.text(host, "", 12f, pal.error, bold = true)
+    private val divider: View = buildDivider()
+    private val stage = android.widget.FrameLayout(host)
+    private val jumpBadge = TextView(host)
+    private val jump: View = buildJump()
+    private var jumpShown = false
+    private val postSoon = Runnable { postRead() }
+    /** 4 s into an opening: stop waiting for the other device's point. The opening ends only once the live list
+     *  drew, never on a stale cached list (code review: that marked unseen turns read). */
+    private val settle = Runnable {
+        if (active && !positioned && !sharedDone) {
+            sharedDone = true
+            if (liveSinceEnter) position(final = true)
+        }
+    }
     /** Builds the tail views (set by the owner of this view). */
     var tailViews: () -> List<View> = { emptyList() }
     /** Called with each fresh feed before it is drawn (CoS uses it to move its local messages along). */
@@ -106,15 +158,59 @@ class ChatView(
         scroll.isFillViewport = true
         // Focus never moves into the bubbles on a refresh: the field keeps it and the keyboard stays up.
         scroll.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        scroll.setOnScrollChangeListener { _, _, y, _, _ -> if (y < Ui.dp(host, 48)) loadOlder() }
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (y < Ui.dp(host, 48)) loadOlder()
+            trackSeen()
+            updateJump()
+        }
+        // His own scroll ends the opening: the chat never moves under his finger after that.
+        scroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) jumping = false
+            if (e.actionMasked == android.view.MotionEvent.ACTION_MOVE && active && !positioned) {
+                userMoved = true
+                positioned = true
+                host.window.decorView.removeCallbacks(settle)
+                trackSeen()
+            }
+            false
+        }
+        // 1.6.0: the jump button floats over the chat, just above the composer, clear of its image and mic icons.
+        stage.addView(scroll, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        stage.addView(jump, android.widget.FrameLayout.LayoutParams(Ui.dp(host, 56), Ui.dp(host, 56),
+            Gravity.BOTTOM or Gravity.END).apply { marginEnd = Ui.dp(host, 10); bottomMargin = Ui.dp(host, 6) })
+        stage.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            // The keyboard opening shrinks the chat: at the bottom before, at the bottom after (code review).
+            val oldH = oldBottom - oldTop
+            if (bottom - top != oldH) {
+                val wasBottom = oldH > 0 && content.height - (scroll.scrollY + oldH) <= Ui.dp(host, 48)
+                if (wasBottom && (positioned || !active)) scroll.post { scroll.scrollTo(0, content.height); updateJump() }
+                else updateJump()
+            }
+        }
+        root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(composer.view)
         view = Ui.column(root, 820)
         cacheFile?.let { readCache(it) }?.let { render(it, cached = true) }
     }
 
-    fun start() { if (!gone) poller.start() }
-    fun stop() = poller.stop()
+    /** The chat comes on screen (opening the tab, or back from another tab or app). */
+    fun start() {
+        if (!active) enter()
+        if (!gone) poller.start()
+    }
+
+    /** The chat leaves the screen: the dashed line clears and the read point goes to the laptop. */
+    fun stop() {
+        poller.stop()
+        if (active) leave()
+    }
+
+    /** A fresh request with the chat still on screen (a network change, Refresh): no new visit. */
+    fun restart() {
+        poller.stop()
+        if (!gone) poller.start()
+    }
+
     fun now() = poller.now()
 
     private val scale get() = host.prefs.textPercent / 100f
@@ -147,7 +243,7 @@ class ChatView(
     private fun entries(turns: JSONArray): List<ChatLogic.Entry> = (0 until turns.length()).map {
         val t = turns.getJSONObject(it)
         ChatLogic.Entry(t.optString("id"), (t.optString("text") + "|" + t.optString("role") + "|" + t.optJSONArray("images") +
-            "|" + t.optString("pending")).hashCode())
+            "|" + t.optString("pending")).hashCode(), t.optString("at"), t.optString("role"))
     }
 
     private fun render(json: JSONObject, cached: Boolean) {
@@ -160,7 +256,8 @@ class ChatView(
         status.setTextColor(if (cached) pal.muted else pal.stateColor(st?.optString("state") ?: ""))
         val turns = json.optJSONArray("turns") ?: JSONArray()
         val fresh = entries(turns)
-        val atBottom = !scroll.canScrollVertically(1)
+        val atBottom = atBottom()
+        detachDivider()
         when (val plan = ChatLogic.plan(shown, fresh)) {
             ChatLogic.Plan.Same -> {}
             ChatLogic.Plan.Rebuild -> {
@@ -182,12 +279,318 @@ class ChatView(
                 }
             }
         }
+        attachDivider()
         refreshTail()
         showTyping(word)
         showOlderRow()
         if (cacheFile != null && !cached) writeCache(cacheFile, json)
-        if (atBottom || scrollToEnd) toEnd()
+        if (!cached) liveSinceEnter = true
+        when {
+            // The opening place, again with each list until the live one has drawn (1.6.0).
+            active && !positioned -> position(final = !cached && sharedDone)
+            atBottom || scrollToEnd -> toEnd()
+            // Scrolled up: never pulled down; the jump button's count goes up instead.
+        }
         scrollToEnd = false
+        scroll.post { trackSeen(); updateJump() }
+    }
+
+    // --- 1.6.0: read point, dashed line, jump button --------------------------------------------------------------
+
+    /** Within a couple of lines of the newest message (the jump button hides; new turns scroll into view). */
+    private fun atBottom(): Boolean = remaining() <= Ui.dp(host, 48)
+
+    private fun remaining(): Int = content.height - (scroll.scrollY + scroll.height)
+
+    private fun readTurns(): List<ReadLogic.Turn> = shown.map { ReadLogic.Turn(it.id, it.at, it.role) }
+
+    private fun enter() {
+        active = true
+        visit++
+        liveSinceEnter = false
+        userMoved = false
+        jumping = false
+        dividerId = null
+        dividerUnread = null
+        readKey?.let { read = ReadLogic.later(read, host.prefs.readPoint(it)) }
+        if (readKey == null) {
+            positioned = true
+            sharedDone = true
+            if (wasAtBottom) toEnd()
+        } else {
+            positioned = false
+            sharedDone = Api.preview != null
+            position(final = false)   // at once from the cached list, so the chat never flashes at the bottom first
+            fetchShared()
+            host.window.decorView.removeCallbacks(settle)
+            host.window.decorView.postDelayed(settle, 4_000)   // the laptop is slow: stop waiting for the other device
+        }
+    }
+
+    private fun leave() {
+        wasAtBottom = atBottom()
+        trackSeen(force = true)
+        active = false
+        visit++
+        host.window.decorView.removeCallbacks(settle)
+        readAtLeave = read
+        postRead()
+        dividerId = null
+        dividerUnread = null
+        detachDivider()
+        setJump(false)
+    }
+
+    /**
+     * Places the chat for this visit: with something new, the last read turn at the top and the dashed line above the
+     * first new turn; with nothing new, the bottom (or where he left it, when he left it scrolled up). `final` ends
+     * the opening, once both the live list and the other device's point are in: from then on what shows on screen
+     * moves the read point. A drag of his own ends it at once and is never undone.
+     */
+    private fun position(final: Boolean) {
+        if (!active || userMoved) return
+        val turns = readTurns()
+        val u = ReadLogic.unread(turns, read, hasOlder, ownIsRead)
+        detachDivider()
+        if (u == null || shown.isEmpty()) {
+            dividerId = null
+            dividerUnread = null
+            if (wasAtBottom || read != readAtLeave) toEnd()
+        } else {
+            dividerId = shown[u.first].id
+            dividerUnread = u
+            attachDivider()
+            val readId = if (u.first > 0) shown[u.first - 1].id else null
+            afterLayout {
+                if (userMoved || dividerId == null || divider.parent !== list) return@afterLayout
+                val dividerTop = list.top + divider.top
+                val i = readId?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
+                val readTop = if (i >= 0) viewsOfTurns()[i]?.let { list.top + it.top } else null
+                scroll.scrollTo(0, ReadLogic.entryScroll(readTop, dividerTop, scroll.height, Ui.dp(host, 8)))
+            }
+        }
+        if (final) {
+            afterLayout {
+                if (positioned) return@afterLayout
+                positioned = true
+                host.window.decorView.removeCallbacks(settle)
+                trackSeen()
+                updateJump()
+            }
+        }
+    }
+
+    /** Whether his own turns count as read: in CoS they are his messages; in a worker's chat they are the brief and
+     *  CoS's steers, not him (code review). */
+    private val ownIsRead get() = readKey == "cos"
+
+    /** Runs `f` once the next layout pass is done (a requested one, so it always comes), and only while this visit
+     *  lasts. The listener is removed from the observer it was added to, so a dropped chat is never kept alive. */
+    private fun afterLayout(f: () -> Unit) {
+        val v = visit
+        val vto = content.viewTreeObserver
+        vto.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                if (vto.isAlive) vto.removeOnGlobalLayoutListener(this)
+                else content.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                scroll.post { if (active && visit == v) f() }
+            }
+        })
+        content.requestLayout()
+    }
+
+    /** The view of each shown turn, in order, the dashed line skipped (one pass: the code review found a per-turn
+     *  search here made scrolling a long chat stutter). */
+    private fun viewsOfTurns(): Array<View?> {
+        val d = list.indexOfChild(divider)
+        return Array(shown.size) { i -> list.getChildAt(if (d in 0..i) i + 1 else i) }
+    }
+
+    private fun detachDivider() { if (divider.parent === list) list.removeView(divider) }
+
+    /** The line above its turn, with the count; gone when that turn left the list. */
+    private fun attachDivider() {
+        val id = dividerId ?: return
+        if (!active) return
+        val i = shown.indexOfFirst { it.id == id }
+        if (i < 0) return
+        dividerUnread?.let {
+            // The count follows what came in since, while the line itself stays put for this visit.
+            val now = ReadLogic.Unread(i, (i until shown.size).count { k -> ReadLogic.counts(shown[k].role) }, it.more && hasOlder)
+            dividerLabel.text = ReadLogic.label(now)
+            divider.contentDescription = ReadLogic.label(now) + " below"
+        }
+        if (divider.parent !== list) list.addView(divider, i)
+    }
+
+    /** Moves the read point to the newest turn on screen (a turn whose top and first lines show), once the opening
+     *  place is final. `force` (leaving) reads it too, on the same terms. */
+    private fun trackSeen(force: Boolean = false) {
+        if (readKey == null || shown.isEmpty() || !positioned) return
+        if (!active && !force) return
+        if (!userMoved && !liveSinceEnter) return   // only the cached list has drawn: nothing on it is proven seen
+        val views = viewsOfTurns()
+        val n = shown.size
+        val tops = IntArray(n)
+        val heights = IntArray(n)
+        for (i in 0 until n) {
+            val v = views[i] ?: return
+            tops[i] = list.top + v.top
+            heights[i] = v.height
+        }
+        val seen = ReadLogic.lastSeen(tops, heights, scroll.scrollY + scroll.height, Ui.dp(host, 40))
+        val next = ReadLogic.advance(readTurns(), read, seen) ?: return
+        read = next
+        host.prefs.setReadPoint(readKey, next)
+        host.window.decorView.removeCallbacks(postSoon)
+        host.window.decorView.postDelayed(postSoon, 5_000)
+    }
+
+    /** Sends the read point to the laptop, so his other device opens at the same place. */
+    private fun postRead() {
+        host.window.decorView.removeCallbacks(postSoon)
+        val key = readKey ?: return
+        val p = read ?: return
+        if (p == posted || Api.preview != null) return
+        posted = p
+        Thread {
+            // An older laptop answers 404 (nothing to retry); any other refusal or no answer tries again next time.
+            val ok = try {
+                host.api.postJson("/api/read", org.json.JSONObject().put("chat", key).put("id", p.id).put("at", p.at), 10)
+                    .first.let { it in 200..299 || it == 404 }
+            } catch (e: Exception) { false }
+            if (!ok) host.runOnUiThread { if (posted == p) posted = null }
+        }.start()
+    }
+
+    /** The point the other device left on the laptop; the later of the two wins. The opening waits for it (up to the
+     *  4 s settle), so the dashed line never covers what he already read on the other device. */
+    private fun fetchShared() {
+        val key = readKey ?: return
+        if (Api.preview != null) return
+        val v = visit
+        Thread {
+            val got = try {
+                host.api.getJson("/api/read?chat=" + java.net.URLEncoder.encode(key, "UTF-8"), 8)
+            } catch (e: Exception) { null }
+            val p = got?.let { j -> ReadLogic.Point(j.optString("id"), j.optString("at")).takeIf { it.id.isNotBlank() && it.at.isNotBlank() } }
+            host.runOnUiThread {
+                val merged = ReadLogic.later(read, p)
+                val changed = merged != read
+                if (changed) {
+                    read = merged
+                    merged?.let { host.prefs.setReadPoint(key, it) }
+                    posted = merged
+                } else if (p != null && p != read) {
+                    postRead()   // this device is ahead: tell the laptop
+                }
+                if (!active || visit != v) return@runOnUiThread
+                val wasWaiting = !sharedDone
+                sharedDone = true
+                when {
+                    positioned -> updateJump()
+                    wasWaiting || changed -> position(final = liveSinceEnter)
+                }
+            }
+        }.start()
+    }
+
+    private fun buildDivider(): View {
+        val row = Ui.hbox(host).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(host, 4), Ui.dp(host, 10), Ui.dp(host, 4), Ui.dp(host, 6))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val dash = View(host).apply {
+            // A dashed stroke draws only in software on some GPUs; the line is tiny, so it costs nothing.
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.LINE
+                setStroke(Ui.dp(host, 2), pal.error, Ui.dpf(host, 7f), Ui.dpf(host, 5f))
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        row.addView(dash, LinearLayout.LayoutParams(0, Ui.dp(host, 8), 1f))
+        dividerLabel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        dividerLabel.setPadding(Ui.dp(host, 10), 0, Ui.dp(host, 4), 0)
+        row.addView(dividerLabel)
+        return row
+    }
+
+    private fun buildJump(): View {
+        val frame = android.widget.FrameLayout(host).apply {
+            contentDescription = "Jump to the newest message"
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener { jumpToEnd() }
+        }
+        val circle = android.widget.ImageView(host).apply {
+            setImageResource(R.drawable.ic_arrow_down)
+            imageTintList = Ui.tint(pal.ink)
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(pal.line),
+                pal.rounded(pal.cardHigh, Ui.dpf(host, 24f), Ui.dp(host, 1), pal.line), null)
+            elevation = Ui.dpf(host, 4f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            isDuplicateParentStateEnabled = true
+        }
+        frame.addView(circle, android.widget.FrameLayout.LayoutParams(Ui.dp(host, 48), Ui.dp(host, 48), Gravity.CENTER))
+        jumpBadge.apply {
+            textSize = 11f
+            setTextColor(pal.onAccent)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            minWidth = Ui.dp(host, 20)
+            minHeight = Ui.dp(host, 20)
+            setPadding(Ui.dp(host, 5), 0, Ui.dp(host, 5), 0)
+            background = pal.rounded(pal.accent, Ui.dpf(host, 10f))
+            elevation = Ui.dpf(host, 5f)
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        frame.addView(jumpBadge, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            Ui.dp(host, 20), Gravity.TOP or Gravity.END))
+        return frame
+    }
+
+    /** Shown whenever he is scrolled up from the bottom, with the count of new messages below. */
+    private fun updateJump() {
+        if (!active || shown.isEmpty()) { setJump(false); return }
+        if (jumping && atBottom()) jumping = false
+        val n = ReadLogic.badge(readTurns(), read, ownIsRead)
+        jumpBadge.text = ReadLogic.badgeText(n)
+        jumpBadge.visibility = if (n > 0) View.VISIBLE else View.GONE
+        jump.contentDescription = if (n > 0) "Jump to the newest message, $n new" else "Jump to the newest message"
+        setJump(!jumping && remaining() > Ui.dp(host, 96))
+    }
+
+    private fun setJump(show: Boolean) {
+        if (show == jumpShown) return
+        jumpShown = show
+        jump.animate().cancel()
+        if (show) {
+            jump.visibility = View.VISIBLE
+            jump.alpha = 0f
+            jump.scaleX = 0.8f
+            jump.scaleY = 0.8f
+            jump.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150).start()
+        } else {
+            jump.animate().alpha(0f).scaleX(0.8f).scaleY(0.8f).setDuration(120)
+                .withEndAction { if (!jumpShown) jump.visibility = View.GONE }.start()
+        }
+    }
+
+    /** The jump button: a smooth scroll to the newest message; the button hides on the way. */
+    private fun jumpToEnd() {
+        userMoved = true
+        positioned = true
+        jumping = true
+        host.window.decorView.removeCallbacks(settle)
+        setJump(false)
+        scroll.post { scroll.smoothScrollTo(0, content.height) }
     }
 
     /** Rebuilds only the tail (messages on their way); never the turns. */
@@ -289,6 +692,7 @@ class ChatView(
                 hasOlder = got.optBoolean("has_older") && add.isNotEmpty()
                 if (add.isNotEmpty()) loadedOlder = true
                 atStart = !hasOlder
+                if (divider.parent === list) { detachDivider(); attachDivider() }   // "More than N" no longer, once all loaded
                 showOlderRow()
                 // Keep the message under the finger where it was.
                 scroll.post { scroll.scrollTo(0, y + (content.height - before)) }

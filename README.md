@@ -26,7 +26,7 @@ On your phone the app is called Switchboard.
 The app has four screens, picked from the bar at the bottom (a side rail on a tablet):
 
 - **Inbox.** Three lists. **Needs you** holds the questions workers have asked you, each with its options as big rows and the worker's default marked. The worker keeps going on that default until you answer. Tap one to answer, with a few seconds to undo. **Done** shows the work that finished while you were away and what you picked on earlier questions. **To-do** is your switchboard to-do list: tick things off or add one by typing or speaking.
-- **CoS.** Your chat with the Chief of Staff, the same conversation you'd have at the laptop: its replies, finished reports as compact cards, and a delivery status under each of your messages. You can attach up to 10 images.
+- **CoS.** Your chat with the Chief of Staff, the same conversation you'd have at the laptop: its replies, finished reports as compact cards, and a delivery status under each of your messages. You can attach up to 10 images. When you come back to it, it opens where you stopped reading, with a dashed line above what's new, and a round button takes you to the newest message. Your phone and tablet share that place through the laptop.
 - **Workers.** Every worker on the laptop, whether it's running, idle or waiting on you, and for how long. Open one to read what it's doing and send it a correction mid-task when the laptop allows it, or tap **New worker** to start one from a short description of the task.
 - **wmux.** For a Windows laptop: the terminal panes switchboard runs in ([wmux](https://wmux.org) is that terminal), with pinch zoom and a compose bar that types into the focused pane.
 

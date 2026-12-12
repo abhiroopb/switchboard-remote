@@ -323,7 +323,7 @@ class MainActivity : LockedActivity() {
         when (val tab = tabs.getOrNull(current)) {
             null, wmux -> {}
             inbox -> inbox.reload()
-            else -> { tab.hidden(); tab.shown() }
+            else -> tab.reconnect()
         }
     }
 
@@ -482,7 +482,7 @@ class MainActivity : LockedActivity() {
         when (tabs.getOrNull(current)) {
             inbox -> inbox.reload()
             wmux -> wmux.load(null)
-            else -> { tabs.getOrNull(current)?.hidden(); tabs.getOrNull(current)?.shown() }
+            else -> tabs.getOrNull(current)?.reconnect()
         }
     }
 

@@ -41,7 +41,7 @@ class CosTab(private val host: MainActivity) : Tab {
      *  so the tab shows at once, and a composer that keeps its focus and draft across refreshes. */
     private val chat = ChatView(host, "CoS", "/api/cos?n=50&activity=1&timeline=1",
         { "/api/cos/older?before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50&timeline=1" }, "cos-cache.json",
-        "Message CoS", "cos", null) { _, text, images -> doSend(text, images) }
+        "Message CoS", "cos", null, readKey = "cos") { _, text, images -> doSend(text, images) }
     override val view: View get() = chat.view
 
     init {
@@ -54,6 +54,8 @@ class CosTab(private val host: MainActivity) : Tab {
 
     override fun shown() = chat.start()
     override fun hidden() = chat.stop()
+    /** 1.6.0: a network change or Refresh asks again without ending the visit (the dashed line stays). */
+    override fun reconnect() = chat.restart()
     override fun textSizeChanged() = chat.textSizeChanged()
 
     /** This device's messages the laptop's feed does not carry yet. Everything else, waiting or missing, is a turn
@@ -237,4 +239,6 @@ interface Tab {
     fun textSizeChanged() {}
     /** True for a tab that draws its own top row, so the app header hides while it shows (1.5.7: wmux). */
     val fullBleed: Boolean get() = false
+    /** A fresh request for the open tab (a network change, Refresh). 1.6.0: chats keep the visit (and its dashed line). */
+    fun reconnect() { hidden(); shown() }
 }

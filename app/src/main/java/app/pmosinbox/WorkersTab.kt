@@ -143,6 +143,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
         frame.removeCallbacks(tick); frame.postDelayed(tick, 60_000)
     }
     override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick) }
+    /** 1.6.0: a network change or Refresh keeps an open worker's visit (and its dashed line). */
+    override fun reconnect() { poller.stop(); poller.start(); chat?.restart() }
     override fun textSizeChanged() { last?.let { render(it) } }
 
     /** Back closes an open worker first (phone). */
@@ -572,7 +574,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         top.addView(Ui.button(host, "Latest report", "text", compact = true) { latestReport(ref, title) })
         val c = ChatView(host, title.ifBlank { "Worker" }, "/api/session?ref=$enc&n=50&activity=1",
             { "/api/session/older?ref=$enc&before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50" }, null,
-            "Message this worker", "worker:$ref", top, "This worker's tab has closed.") { cv, text, images -> steer(cv, ref, text, images) }
+            "Message this worker", "worker:$ref", top, "This worker's tab has closed.", readKey = "w:$ref") { cv, text, images -> steer(cv, ref, text, images) }
         c.onFeed = { json ->
             json.optString("title").takeIf { it.isNotBlank() }?.let { titleView.text = it; c.name = it }
             c.composer.setVisible(json.optBoolean("can_send", false))

@@ -63,6 +63,15 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putInt("wmux_text_percent", v.coerceIn(50, 250)).apply()
 
     /** A composer's unsent text (1.4): kept across refreshes, tab reloads and app restarts, per composer. */
+    /** 1.6.0 (rt-c92591a346dd): where the owner stopped reading a chat on this device ("cos", "w:<ref>"). */
+    fun readPoint(key: String): ReadLogic.Point? {
+        val v = sp.getString("read_$key", null) ?: return null
+        val id = v.substringBefore('\n')
+        val at = v.substringAfter('\n', "")
+        return if (id.isBlank() || at.isBlank()) null else ReadLogic.Point(id, at)
+    }
+    fun setReadPoint(key: String, p: ReadLogic.Point) { sp.edit().putString("read_$key", p.id + "\n" + p.at).apply() }
+
     fun draft(key: String): String = sp.getString("draft_$key", "") ?: ""
     fun setDraft(key: String, value: String) {
         if (value.isEmpty()) sp.edit().remove("draft_$key").apply() else sp.edit().putString("draft_$key", value.take(8000)).apply()

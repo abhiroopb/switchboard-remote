@@ -11,7 +11,8 @@ package app.pmosinbox
  */
 object ChatLogic {
 
-    data class Entry(val id: String, val hash: Int)
+    /** A shown turn: its id, a hash of what is drawn, and (1.6.0) its time and role for the read point. */
+    data class Entry(val id: String, val hash: Int, val at: String = "", val role: String = "")
 
     sealed class Plan {
         /** Nothing changed. */
