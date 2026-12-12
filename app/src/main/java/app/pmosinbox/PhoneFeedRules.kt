@@ -95,8 +95,10 @@ object FeedRules {
         "(?i)\\b(code|codes|otp|one[- ]time|verification|verify|passcode|passcodes|pin|2fa|security code|password|" +
             "passwords|login|log in|log-in|sign in|sign-in|signin|auth|authenticate|authentication|token|magic link)\\b"
     )
-    /** A link that carries a long token (a sign-in or reset link), kept or not by any word. */
-    private val TOKEN_LINK = Regex("(?i)https?://\\S*[?&#/][A-Za-z0-9_.=%-]*[A-Za-z0-9_-]{16,}")
+    /** A link that carries a long token (a sign-in or reset link), kept or not by any word: a run of 16 or more letters
+     *  and digits with both in it. A hyphenated slug ("how-to-make-sourdough-bread") is an ordinary link. */
+    private val LINK = Regex("(?i)https?://\\S+")
+    private val TOKEN_RUN = Regex("(?<![A-Za-z0-9_])(?=[A-Za-z_]*\\d)(?=[0-9_]*[A-Za-z])[A-Za-z0-9_]{16,}")
     /** A mixed letter and digit code such as QX7-TPL or A1B2C3. */
     private val MIXED_CODE = Regex("(?<![A-Za-z0-9])(?=[A-Za-z0-9-]*\\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9]{3,4}-?[A-Za-z0-9]{3,4}(?![A-Za-z0-9])")
     /** Bank names that show up inside a one-word SMS sender ID ("MYBANKSG", "CHASEALRT"). */
@@ -108,7 +110,7 @@ object FeedRules {
 
     fun looksLikeCode(title: String, text: String): Boolean {
         val all = "$title\n$text"
-        if (TOKEN_LINK.containsMatchIn(all)) return true
+        if (LINK.findAll(all).any { TOKEN_RUN.containsMatchIn(it.value) }) return true
         return CODE_WORDS.containsMatchIn(all) &&
             (DIGIT_RUN.containsMatchIn(all) || SPLIT_CODE.containsMatchIn(all) || MIXED_CODE.containsMatchIn(all))
     }

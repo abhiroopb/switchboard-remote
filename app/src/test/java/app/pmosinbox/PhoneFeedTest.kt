@@ -126,6 +126,8 @@ class PhoneFeedTest {
         assertNull(FeedRules.dropReason(m, "Sofia", "See you at 7"))
         assertNull(FeedRules.dropReason(FeedRules.GOOGLE_HOME, "Chime", "Someone rang the doorbell"))
         assertNull(FeedRules.dropReason(m, "Invented Friend", "Lunch was $12, I'll pay next time"))
+        assertNull(FeedRules.dropReason(m, "Invented Friend", "Try this https://example.com/how-to-make-sourdough-bread"))
+        assertNull(FeedRules.dropReason(m, "Invented Friend", "Here: https://maps.example.com/AbCdEfGh12"))
     }
 
     @Test fun queuedItemsLeaveWithTheirAppOrAge() {

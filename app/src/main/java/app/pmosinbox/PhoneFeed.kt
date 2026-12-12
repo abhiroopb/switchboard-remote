@@ -115,7 +115,14 @@ object PhoneFeed {
     /** Pausing deletes what waits to go (the owner pauses because something private just came in). */
     fun discard(ctx: Context) {
         val app = ctx.applicationContext
-        exec.execute { synchronized(lock) { val q = items(app) ?: return@synchronized; q.clear(); save(app, q) } }
+        exec.execute {
+            synchronized(lock) {
+                // No read first: a file that failed to read is deleted too, and so is a temp copy a failed rename left.
+                queue = ArrayList()
+                count.set(0)
+                try { file(app).delete(); File(file(app).path + ".tmp").delete() } catch (e: Exception) { }
+            }
+        }
     }
 
     /** From the listener: one item, queued off the main thread. A full queue sends at once. */
@@ -164,6 +171,11 @@ object PhoneFeed {
         prune(app, prefs)
         lastTry = SystemClock.elapsedRealtime()
         repeat(FeedRules.BATCHES_PER_SEND) {
+            // Paused or an app switched off mid-send: stop before the next batch (security review, 1.7.0). The switch
+            // writes the setting on the main thread at once, while its discard waits behind this send.
+            val now = Prefs(app)
+            if (!collecting(now)) return
+            prune(app, now)
             val batch = synchronized(lock) {
                 val q = items(app) ?: return
                 q.subList(0, FeedRules.batchCount(q.map { it.toByteArray(Charsets.UTF_8).size })).toList()
