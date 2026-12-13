@@ -2,10 +2,12 @@ package app.pmosinbox
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -14,14 +16,21 @@ import android.text.TextWatcher
 import android.view.View
 import android.widget.EditText
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.snackbar.Snackbar
+import org.json.JSONObject
+import java.io.File
+import java.lang.ref.WeakReference
 import java.util.Locale
 
 /**
- * Pure logic for dictation (Switchboard 1.5.5, rt-001308af7ada; the owner, Dec 11 2026: "For Switchboard can you add
- * the option to dictate so I don't have to type"), unit-tested on the JVM.
+ * Pure logic for dictation, unit-tested on the JVM.
  *
- * The dictated words are one span in the box: they start after what was already typed (with a space when needed),
- * each partial result replaces only that span, and nothing is ever sent on its own.
+ * 1.5.5 (rt-001308af7ada; the owner, Dec 11 2026: "For Switchboard can you add the option to dictate so I don't have to
+ * type"): the phone's own recognizer, live words in one span of the box. 1.8.0 (rt-9294da759418; the owner, Dec 13
+ * 2026: "Can you make dictation use a real llm model. Right now it's not very good"): a tap records until he taps
+ * again, and Whisper on his laptop transcribes it over Tailscale, primed with PM OS words and his workstream names.
+ * Holding the mic keeps the phone's live recognizer, which also takes over when the laptop can't transcribe.
+ * Nothing is ever sent on its own.
  */
 object DictationLogic {
 
@@ -38,11 +47,28 @@ object DictationLogic {
     const val NO_AUDIO = "The microphone isn't available. Another app may be using it."
     const val STOPPED = "Dictation stopped. Tap the mic to try again."
 
+    // 1.8.0: the laptop's Whisper.
+    const val TRANSCRIBING = "Transcribing on the laptop…"
+    const val STILL_TRANSCRIBING = "Still transcribing the last dictation. One moment."
+    const val UNREACHABLE = "Couldn't reach the laptop to transcribe that."
+    const val PHONE_INSTEAD = "The laptop can't transcribe right now, so the phone's own dictation is listening instead."
+    const val COPIED = "Your dictation is copied. Paste it where you want it."
+    const val RETRY = "Retry"
+    const val CANCEL = "Cancel"
+    const val MIC_LABEL = "Dictate (hold for the phone's live dictation)"
+    /** The longest recording: the laptop refuses past 5.5 minutes, so the phone stops at 5. */
+    const val MAX_RECORD_MS = 5 * 60 * 1000
+    /** A warm-up refusal this soon after the tap switches to the phone's recognizer, losing at most these seconds. */
+    const val FALLBACK_WINDOW_MS = 5_000L
+
     /** A space before the dictated words, unless the box is empty or already ends in white space. */
     fun separator(before: String): String = if (before.isEmpty() || before.last().isWhitespace()) "" else " "
 
     /** What the dictated span holds for these words: nothing while there are none, else the separator and the words. */
     fun spanText(sep: String, words: String): String = words.trim().let { if (it.isEmpty()) "" else sep + it }
+
+    /** The box after the laptop's words land at its end. */
+    fun appended(before: String, words: String): String = before + spanText(separator(before), words)
 
     /** The span [start, start + len) clamped to the box, which the owner may have edited meanwhile. */
     fun clamp(textLength: Int, start: Int, len: Int): Pair<Int, Int> {
@@ -83,6 +109,46 @@ object DictationLogic {
     fun errorLine(code: Int, online: Boolean, dictated: Int): String? =
         if ((code == 6 || code == 7) && dictated > 0) null else message(code, online)
 
+    /** "0:07", "1:05": the recording's length. */
+    fun clock(ms: Long): String {
+        val s = (ms.coerceAtLeast(0) / 1000).toInt()
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    fun recordingLine(ms: Long): String = "Recording ${clock(ms)}. Tap the mic when you're done."
+
+    enum class Outcome { TEXT, PHONE_INSTEAD, RETRY, SHOW }
+
+    /**
+     * What the laptop's answer to POST /api/dictate means. 404 is a laptop still on protocol 12 (no Whisper) and 503
+     * one with dictation off or not set up: the phone's recognizer instead. 429 (busy) and other 5xx can be retried
+     * with the same recording; a refusal (400, 403, 413, 422) is said as the laptop words it.
+     */
+    fun outcome(code: Int): Outcome = when {
+        code in 200..299 -> Outcome.TEXT
+        code == 404 || code == 503 -> Outcome.PHONE_INSTEAD
+        code == 429 || code >= 500 -> Outcome.RETRY
+        else -> Outcome.SHOW
+    }
+
+    /** The laptop's own sentence when it sent one (short, one line), else a plain fallback for the code. */
+    fun laptopLine(code: Int, text: String?): String {
+        val said = text?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        if (said.isNotEmpty()) return if (said.length <= 200) said else said.take(199) + "…"
+        return when {
+            code == 404 || code == 503 -> "The laptop can't transcribe right now. Hold the mic to dictate on the phone."
+            code == 403 -> "The laptop refused the recording. Pair again from the menu if it keeps happening."
+            code == 413 -> "That recording is too long. Split it into shorter messages."
+            code == 429 -> "The laptop is still transcribing. Try again in a moment."
+            else -> "The laptop couldn't transcribe that (HTTP $code). Try again."
+        }
+    }
+
+    /** A refusal of the warm-up (or no answer) right after the tap switches to the phone's recognizer; later, the
+     *  recording carries on and the upload says what happened, so no speech is lost. */
+    fun phoneInsteadAfterWarm(code: Int?, elapsedMs: Long): Boolean =
+        elapsedMs < FALLBACK_WINDOW_MS && (code == null || code == 404 || code == 503)
+
     enum class Asked { GRANTED, DENIED, SETTINGS }
 
     /**
@@ -108,12 +174,25 @@ object DictationLogic {
 }
 
 /**
- * One dictation at a time across the app, on the main thread. A mic button beside every composer starts it; a second
- * tap, the end of speech, leaving the screen, the lock, or the box going away stops it. The words already in the box
- * stay. No audio is kept and no transcript text is logged.
+ * One dictation at a time across the app, on the main thread. A mic button beside every composer starts it.
+ *
+ * Tap: the laptop's Whisper (1.8.0). The phone records Opus (16 kHz mono, 24 kbps, about 180 KB a minute) into one
+ * file in the app's private cache, until a second tap, five minutes, leaving the screen or the lock. The file is read
+ * into memory and deleted at once, and the bytes go to the paired laptop only (POST /api/dictate, Tailscale, the image
+ * upload's gates). The words land at the end of the box. A failed upload keeps the bytes in memory for one Retry, and
+ * a new dictation drops them.
+ *
+ * Hold, or a laptop that can't transcribe (an older laptop, dictation off, no answer to the warm-up within 5 s): the
+ * phone's own recognizer, live words in one span of the box, as in 1.5.5. A second tap, the end of speech, leaving the
+ * screen, the lock, an edit of the owner's or the box going away stops it, and the words already in the box stay.
+ *
+ * No audio is kept past a transcription and no transcript text is logged.
  */
 class Dictation(private val host: MainActivity) {
 
+    private enum class Mode { PHONE, RECORD }
+
+    private var mode = Mode.PHONE
     private var recognizer: SpeechRecognizer? = null
     private var box: EditText? = null
     private var button: MaterialButton? = null
@@ -127,17 +206,41 @@ class Dictation(private val host: MainActivity) {
     /** Each mic button's own background tint, put back when a dictation ends. */
     private val baseTint = java.util.WeakHashMap<MaterialButton, ColorStateList?>()
 
-    /** The mic button for a box: tap to dictate, tap again to stop. */
+    // Recording for the laptop (1.8.0).
+    private var recorder: MediaRecorder? = null
+    private var recFile: File? = null
+    private var recStarted = 0L
+    /** Bumped by every new recording, so a late warm-up answer acts only on the recording that asked. */
+    private var session = 0
+    private var bar: Snackbar? = null
+    /** The box waiting on the laptop's words, while an upload is in flight. */
+    private var waiting: WeakReference<EditText>? = null
+    /** A recording whose upload failed, kept in memory for one Retry. */
+    private var retryAudio: ByteArray? = null
+    private val tick = object : Runnable {
+        override fun run() {
+            if (recorder == null) return
+            bar?.setText(DictationLogic.recordingLine(SystemClock.elapsedRealtime() - recStarted))
+            box?.postDelayed(this, 1000)
+        }
+    }
+
+    /** The mic button for a box: tap to dictate through the laptop, hold for the phone's live words. */
     fun micButton(box: EditText): MaterialButton {
-        val b = Ui.iconButton(host, R.drawable.ic_mic, "Dictate") { toggle(box, it as MaterialButton) }
+        val b = Ui.iconButton(host, R.drawable.ic_mic, "Dictate") { toggle(box, it as MaterialButton, phone = false) }
+        b.tooltipText = DictationLogic.MIC_LABEL
+        b.setOnLongClickListener { toggle(box, it as MaterialButton, phone = true); true }
         b.iconTint = Ui.tint(Palette(host).muted)
         baseTint[b] = b.backgroundTintList
-        // Any edit the dictation did not make (the owner typing, a draft restore, a send clearing the box) ends it,
-        // so a later partial never writes over a span that has moved. The box keeps what is in it.
+        // Any edit the phone recognizer did not make (the owner typing, a draft restore, a send clearing the box) ends
+        // it, so a later partial never writes over a span that has moved. The box keeps what is in it. A recording for
+        // the laptop goes on: its words land at the end of whatever the box holds then.
         box.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) { if (!writing && this@Dictation.box === box) stop() }
+            override fun afterTextChanged(s: Editable?) {
+                if (!writing && this@Dictation.box === box && mode == Mode.PHONE) stop()
+            }
         })
         box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
@@ -148,20 +251,29 @@ class Dictation(private val host: MainActivity) {
 
     fun isActive(box: EditText): Boolean = this.box === box
 
-    /** Stops a dictation into this box (before a send reads it, so no late words land in an emptied box). */
+    /** Ends a dictation into this box (before a send reads it). A recording goes to the laptop, and its words land in
+     *  the box afterwards, so a tap on Send mid-sentence never loses them. */
     fun stopIf(box: EditText) { if (this.box === box) stop() }
 
-    fun toggle(box: EditText, button: MaterialButton) {
+    fun toggle(box: EditText, button: MaterialButton, phone: Boolean = false) {
         if (this.box === box) { stop(); return }
+        if (waiting?.get() != null) { host.snack(box, DictationLogic.STILL_TRANSCRIBING, long = false); return }
         stop()
-        if (!host.micAllowed()) { host.askMic { begin(box, button) }; return }
-        begin(box, button)
+        if (!host.micAllowed()) { host.askMic { begin(box, button, phone) }; return }
+        begin(box, button, phone)
     }
 
-    private fun begin(box: EditText, button: MaterialButton) {
+    private fun begin(box: EditText, button: MaterialButton, phone: Boolean) {
         if (host.isFinishing || host.isDestroyed || host.isLocked || !box.isAttachedToWindow) return
+        if (phone || !host.prefs.paired) beginPhone(box, button) else beginRecording(box, button)
+    }
+
+    // --- the phone's recognizer (1.5.5) --------------------------------------------------------------------------
+
+    private fun beginPhone(box: EditText, button: MaterialButton) {
         val r = create(preferOnDevice = true)
         if (r == null) { host.snack(box, DictationLogic.NO_RECOGNIZER); return }
+        mode = Mode.PHONE
         this.box = box
         this.button = button
         val text = box.text.toString()
@@ -201,13 +313,189 @@ class Dictation(private val host: MainActivity) {
         }
     }
 
-    /** Ends the dictation now: the recognizer is destroyed (no late results), and the box keeps its words. */
+    // --- recording for the laptop (1.8.0) ------------------------------------------------------------------------
+
+    private fun beginRecording(box: EditText, button: MaterialButton) {
+        retryAudio = null
+        val file = File(host.cacheDir, "dictation.ogg")
+        file.delete()
+        @Suppress("DEPRECATION")
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(host) else MediaRecorder()
+        try {
+            r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            r.setOutputFormat(MediaRecorder.OutputFormat.OGG)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS)
+            r.setAudioSamplingRate(16_000)
+            r.setAudioChannels(1)
+            r.setAudioEncodingBitRate(24_000)
+            r.setMaxDuration(DictationLogic.MAX_RECORD_MS)
+            r.setOutputFile(file.absolutePath)
+            r.setOnInfoListener { _, what, _ ->
+                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) box.post { if (recorder === r) stop() }
+            }
+            r.prepare()
+            r.start()
+        } catch (e: Exception) {
+            try { r.release() } catch (x: Exception) { }
+            file.delete()
+            host.snack(box, DictationLogic.NO_AUDIO)
+            return
+        }
+        mode = Mode.RECORD
+        recorder = r
+        recFile = file
+        recStarted = SystemClock.elapsedRealtime()
+        session += 1
+        this.box = box
+        this.button = button
+        listening(true)
+        bar = host.snackBar(box, DictationLogic.recordingLine(0), Snackbar.LENGTH_INDEFINITE).also { s ->
+            s.setAction(DictationLogic.CANCEL) { cancel() }
+            s.show()
+        }
+        box.postDelayed(tick, 1000)
+        warmUp(session, box, button)
+    }
+
+    /** Loads the laptop's model while he speaks. A laptop that can't transcribe, or no answer, right after the tap:
+     *  the phone's recognizer takes over at once, so he loses at most a few seconds of speech. */
+    private fun warmUp(mine: Int, box: EditText, button: MaterialButton) {
+        Thread {
+            val code: Int? = try { host.api.postJson("/api/dictate/warm", JSONObject(), 5).first } catch (e: Exception) { null }
+            host.runOnUiThread {
+                if (host.isDestroyed || session != mine || recorder == null) return@runOnUiThread
+                if (code != null && code in 200..299) return@runOnUiThread
+                if (DictationLogic.phoneInsteadAfterWarm(code, SystemClock.elapsedRealtime() - recStarted)) {
+                    cancel()
+                    host.snack(box, DictationLogic.PHONE_INSTEAD, long = false)
+                    if (box.isAttachedToWindow && !host.isLocked) beginPhone(box, button)
+                }
+            }
+        }.start()
+    }
+
+    /** Stops the recorder and returns the recording's bytes, the file already deleted; null when nothing was heard. */
+    private fun endRecording(): ByteArray? {
+        val r = recorder ?: return null
+        recorder = null
+        box?.removeCallbacks(tick)
+        bar?.dismiss()
+        bar = null
+        val ok = try { r.stop(); true } catch (e: Exception) { false }   // too short: stop() throws
+        try { r.release() } catch (e: Exception) { }
+        val file = recFile
+        recFile = null
+        val bytes = if (ok && file != null) try { file.readBytes() } catch (e: Exception) { null } else null
+        file?.delete()
+        return bytes?.takeIf { it.size > 200 }
+    }
+
+    private fun transcribe(audio: ByteArray, target: EditText) {
+        waiting = WeakReference(target)
+        val wait = host.snackBar(target, DictationLogic.TRANSCRIBING, Snackbar.LENGTH_INDEFINITE).also { it.show() }
+        Thread {
+            var code = 0
+            var body: JSONObject? = null
+            try {
+                val (c, b) = host.api.postBytes("/api/dictate", audio, "audio/ogg", timeoutS = 240)
+                code = c
+                body = b
+            } catch (e: Exception) {
+                code = -1
+            }
+            host.runOnUiThread {
+                wait.dismiss()
+                if (waiting?.get() === target) waiting = null
+                if (host.isDestroyed) return@runOnUiThread
+                landed(audio, target, code, body)
+            }
+        }.start()
+    }
+
+    private fun landed(audio: ByteArray, target: EditText, code: Int, body: JSONObject?) {
+        val anchor: View = if (target.isAttachedToWindow) target else host.window.decorView
+        if (code == -1) { offerRetry(audio, target, anchor, DictationLogic.UNREACHABLE); return }
+        when (DictationLogic.outcome(code)) {
+            DictationLogic.Outcome.TEXT -> {
+                val words = body?.optString("text").orEmpty().trim()
+                if (words.isEmpty()) { host.snack(anchor, DictationLogic.NO_MATCH); return }
+                land(target, words)
+            }
+            DictationLogic.Outcome.RETRY ->
+                offerRetry(audio, target, anchor, DictationLogic.laptopLine(code, body?.optString("text")))
+            DictationLogic.Outcome.PHONE_INSTEAD, DictationLogic.Outcome.SHOW ->
+                host.snack(anchor, DictationLogic.laptopLine(code, body?.optString("text")))
+        }
+    }
+
+    private fun offerRetry(audio: ByteArray, target: EditText, anchor: View, line: String) {
+        retryAudio = audio
+        host.snackAction(anchor, line, DictationLogic.RETRY, 15_000) {
+            val again = retryAudio ?: return@snackAction
+            if (waiting?.get() != null || recorder != null) return@snackAction
+            retryAudio = null
+            transcribe(again, target)
+        }
+    }
+
+    /** The laptop's words at the end of the box, or on the clipboard when the box has gone (another tab, a closed
+     *  sheet), so a long dictation is never lost. */
+    private fun land(target: EditText, words: String) {
+        if (!target.isAttachedToWindow) {
+            try {
+                val cm = host.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Dictation", words))
+                host.snack(host.window.decorView, DictationLogic.COPIED)
+            } catch (e: Exception) { }
+            return
+        }
+        val e = target.text ?: return
+        e.append(DictationLogic.spanText(DictationLogic.separator(e.toString()), words))
+        if (target.hasFocus()) try { target.setSelection(e.length) } catch (x: Exception) { }
+    }
+
+    // --- both ----------------------------------------------------------------------------------------------------
+
+    /**
+     * Ends the dictation now. The phone recognizer is destroyed (no late results) and the box keeps its words. A
+     * recording is sent to the laptop, so leaving the screen or the lock mid-sentence keeps what he said.
+     */
     fun stop() {
         recognizer?.let { r -> try { r.cancel() } catch (e: Exception) { }; try { r.destroy() } catch (e: Exception) { } }
         recognizer = null
+        val target = box
+        val recording = mode == Mode.RECORD && recorder != null
+        val audio = if (recording) endRecording() else null
         listening(false)
         box = null
         button = null
+        mode = Mode.PHONE
+        if (!recording || target == null || host.isDestroyed || host.isFinishing) return
+        if (audio == null) { host.snack(target, DictationLogic.NO_MATCH, long = false); return }
+        transcribe(audio, target)
+    }
+
+    /** Throws the recording away (Cancel, the screen closing): nothing goes to the laptop. */
+    fun cancel() {
+        if (mode == Mode.RECORD) {
+            val r = recorder
+            recorder = null
+            box?.removeCallbacks(tick)
+            bar?.dismiss()
+            bar = null
+            if (r != null) {
+                try { r.stop() } catch (e: Exception) { }
+                try { r.release() } catch (e: Exception) { }
+            }
+            recFile?.delete()
+            recFile = null
+            listening(false)
+            box = null
+            button = null
+            mode = Mode.PHONE
+            return
+        }
+        stop()
     }
 
     private fun listening(on: Boolean) {
@@ -215,8 +503,12 @@ class Dictation(private val host: MainActivity) {
         val pal = Palette(host)
         b.iconTint = Ui.tint(if (on) pal.onAccentContainer else pal.muted)
         b.backgroundTintList = if (on) Ui.tint(pal.accentContainer) else baseTint[b]
-        b.contentDescription = if (on) "Stop dictation" else "Dictate"
-        b.tooltipText = b.contentDescription
+        b.contentDescription = when {
+            on && mode == Mode.RECORD -> "Finish dictation"
+            on -> "Stop dictation"
+            else -> "Dictate"
+        }
+        b.tooltipText = if (on) b.contentDescription else DictationLogic.MIC_LABEL
     }
 
     private fun put(words: String) {

@@ -90,4 +90,51 @@ class DictationLogicTest {
         assertTrue(d(DictationLogic.Asked.DENIED, false, true))
         assertFalse(d(DictationLogic.Asked.DENIED, false, false))
     }
+
+    // 1.8.0 (rt-9294da759418): the laptop's Whisper.
+
+    @Test fun laptopWordsLandAtTheEnd() {
+        assertEquals("Hello world", DictationLogic.appended("", "  Hello world "))
+        assertEquals("Reply: ship it", DictationLogic.appended("Reply:", "ship it"))
+        assertEquals("Reply: ship it", DictationLogic.appended("Reply: ", "ship it"))
+        assertEquals("Reply:", DictationLogic.appended("Reply:", "   "))
+    }
+
+    @Test fun recordingClock() {
+        assertEquals("0:00", DictationLogic.clock(0))
+        assertEquals("0:07", DictationLogic.clock(7_900))
+        assertEquals("1:05", DictationLogic.clock(65_000))
+        assertEquals("5:00", DictationLogic.clock(DictationLogic.MAX_RECORD_MS.toLong()))
+        assertEquals("0:00", DictationLogic.clock(-5))
+        assertEquals("Recording 0:12. Tap the mic when you're done.", DictationLogic.recordingLine(12_000))
+    }
+
+    @Test fun laptopOutcomes() {
+        assertEquals(DictationLogic.Outcome.TEXT, DictationLogic.outcome(200))
+        assertEquals(DictationLogic.Outcome.PHONE_INSTEAD, DictationLogic.outcome(404))   // laptop on protocol 12
+        assertEquals(DictationLogic.Outcome.PHONE_INSTEAD, DictationLogic.outcome(503))   // off or not set up
+        assertEquals(DictationLogic.Outcome.RETRY, DictationLogic.outcome(429))
+        assertEquals(DictationLogic.Outcome.RETRY, DictationLogic.outcome(500))
+        assertEquals(DictationLogic.Outcome.SHOW, DictationLogic.outcome(403))
+        assertEquals(DictationLogic.Outcome.SHOW, DictationLogic.outcome(413))
+        assertEquals(DictationLogic.Outcome.SHOW, DictationLogic.outcome(422))
+    }
+
+    @Test fun laptopLinesPreferTheLaptopsSentence() {
+        assertEquals("That recording is longer than 5 minutes.",
+            DictationLogic.laptopLine(422, "  That recording is\nlonger than 5 minutes. "))
+        assertTrue(DictationLogic.laptopLine(422, "x".repeat(500)).length <= 200)
+        assertTrue(DictationLogic.laptopLine(404, null).contains("Hold the mic"))
+        assertTrue(DictationLogic.laptopLine(413, "").contains("too long"))
+        assertTrue(DictationLogic.laptopLine(500, null).contains("HTTP 500"))
+    }
+
+    @Test fun warmRefusalSwitchesOnlyRightAfterTheTap() {
+        assertTrue(DictationLogic.phoneInsteadAfterWarm(null, 1_000))      // no answer: laptop unreachable
+        assertTrue(DictationLogic.phoneInsteadAfterWarm(404, 800))
+        assertTrue(DictationLogic.phoneInsteadAfterWarm(503, 4_900))
+        assertFalse(DictationLogic.phoneInsteadAfterWarm(200, 500))
+        assertFalse(DictationLogic.phoneInsteadAfterWarm(429, 500))       // busy: the upload waits its turn
+        assertFalse(DictationLogic.phoneInsteadAfterWarm(null, 6_000))     // he's been talking: keep the recording
+    }
 }

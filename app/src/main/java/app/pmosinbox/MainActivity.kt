@@ -269,7 +269,7 @@ class MainActivity : LockedActivity() {
     override fun onPause() {
         InboxWatchService.onWaiting = null
         window.decorView.removeCallbacks(statusTick)
-        dictation.stop()   // leaving the screen ends a dictation; the words stay in the box
+        dictation.stop()   // leaving the screen ends a dictation; the words stay in the box (a recording is transcribed)
         super.onPause()
     }
 
@@ -330,7 +330,7 @@ class MainActivity : LockedActivity() {
 
     override fun onDestroy() {
         if (Api.onReached === reachedHook) Api.onReached = null   // never keep a closed screen alive (code review)
-        dictation.stop()
+        dictation.cancel()   // a closing screen sends nothing to the laptop
         inbox.destroy()
         wmux.destroy()
         super.onDestroy()
@@ -757,6 +757,13 @@ class MainActivity : LockedActivity() {
             if (long) com.google.android.material.snackbar.Snackbar.LENGTH_LONG else com.google.android.material.snackbar.Snackbar.LENGTH_SHORT)
         if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
         bar.show()
+    }
+
+    /** A snackbar anchored like snack(), not shown yet, for a caller that updates or dismisses it (1.8.0 dictation). */
+    fun snackBar(on: View, text: String, ms: Int): com.google.android.material.snackbar.Snackbar {
+        val bar = com.google.android.material.snackbar.Snackbar.make(on, text, ms)
+        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
+        return bar
     }
 
     /** A snackbar with one action (1.4: Undo after a send, a swipe or an action), shown for `ms`. */
