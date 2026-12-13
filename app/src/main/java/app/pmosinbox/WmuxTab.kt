@@ -338,7 +338,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
     }
 
     private fun send() {
-        host.dictation.stopIf(box)
+        if (host.dictation.holdSend(box)) return
         val text = box.text.toString().trim()
         val w = web ?: return
         if (text.isEmpty() && attach.isEmpty) return

@@ -723,7 +723,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         actions.addView(android.widget.Space(host), LinearLayout.LayoutParams(0, 1, 1f))
         actions.addView(Ui.button(host, "Cancel", "text", compact = true) { d.dismiss() })
         actions.addView(Ui.button(host, "Start", "filled", R.drawable.ic_add, compact = true) {
-            host.dictation.stopIf(brief)
+            if (host.dictation.holdSend(brief)) return@button
             val text = brief.text?.toString()?.trim() ?: ""
             if (text.isEmpty()) { briefLayout.error = "Write what the worker should do."; return@button }
             if (text.length > 4000) { briefLayout.error = "Keep it under 4,000 characters."; return@button }

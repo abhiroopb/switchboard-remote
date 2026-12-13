@@ -33,6 +33,7 @@ class RemoteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ViewerActivity.clearLeftovers(cacheDir)
+        java.io.File(cacheDir, Dictation.FILE).delete()   // 1.8.0: a recording left by a crash or force-stop (security review)
         // The preview build (debug only) fills the app with invented sample data; a release build has no such class.
         if (BuildConfig.DEBUG) try {
             Class.forName("app.pmosinbox.PreviewData").getMethod("install", android.content.Context::class.java).invoke(null, this)

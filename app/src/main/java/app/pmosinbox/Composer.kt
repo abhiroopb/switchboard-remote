@@ -110,7 +110,7 @@ class Composer(
     }
 
     private fun send() {
-        host.dictation.stopIf(box)   // never sends on its own; a send ends the dictation first
+        if (host.dictation.holdSend(box)) return   // never sends on its own; a recording's words land first
         val text = box.text.toString().trim()
         if (text.isEmpty() && attach.isEmpty) return
         box.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM

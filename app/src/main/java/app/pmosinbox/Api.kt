@@ -37,12 +37,12 @@ class Api(private val prefs: Prefs) {
         }
     }
 
-    private fun open(path: String, timeoutS: Int): Pair<HttpURLConnection, String> {
+    private fun open(path: String, timeoutS: Int, connectS: Int = 15): Pair<HttpURLConnection, String> {
         val base = prefs.base ?: throw Unpaired()
         require(path.startsWith("/")) { "path" }
         val cookie = prefs.inboxCookie ?: throw Unpaired()
         val conn = URL(base + path).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
+        conn.connectTimeout = connectS * 1000
         conn.readTimeout = timeoutS * 1000
         conn.instanceFollowRedirects = false
         conn.useCaches = false
@@ -78,9 +78,9 @@ class Api(private val prefs: Prefs) {
     }
 
     /** POST JSON with the app header and this origin, which the server requires for every app write. */
-    fun postJson(path: String, body: JSONObject, timeoutS: Int = 30): Pair<Int, JSONObject> {
+    fun postJson(path: String, body: JSONObject, timeoutS: Int = 30, connectS: Int = 15): Pair<Int, JSONObject> {
         preview?.let { return it.post(path, body) }
-        val (conn, base) = open(path, timeoutS)
+        val (conn, base) = open(path, timeoutS, connectS)
         try {
             conn.requestMethod = "POST"
             conn.doOutput = true
