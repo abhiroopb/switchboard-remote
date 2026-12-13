@@ -78,7 +78,8 @@ class PhoneFeedActivity : LockedActivity() {
 
         box.addView(label("What is read"))
         box.addView(Ui.text(this, "For the apps you switch on: the app, the notification channel, the title, the text " +
-            "(up to 500 characters), the time, and whether you opened it or swiped it away. Never pictures, replies " +
+            "(up to 500 characters), the time, whether it's a group chat, and whether you opened it or swiped it " +
+            "away. A sender shown only as a phone number goes as \"Unknown number\". Never pictures, replies " +
             "or other apps. Codes, short-code senders and bank messages are dropped on the phone.\n\n" +
             "It goes only to your laptop, over Tailscale, through the same pairing as the inbox. The laptop keeps it " +
             "14 days in its private folder, then keeps only daily counts.", 15f, pal.ink).apply {

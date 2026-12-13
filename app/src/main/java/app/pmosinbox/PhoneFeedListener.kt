@@ -90,17 +90,21 @@ class PhoneFeedListener : NotificationListenerService() {
         val verdict = PhoneFeed.repeats.posted(key, (title + "\u0000" + text).hashCode())
         if (verdict == FeedRules.Seen.Verdict.SAME) return
         PhoneFeed.kept.incrementAndGet()
-        PhoneFeed.enqueue(this, JSONObject()
+        val item = JSONObject()
             .put("kind", "posted")
             .put("key", key)
             .put("pkg", pkg)
-            .put("channel", FeedRules.clean(n.channelId, FeedRules.CHANNEL_MAX))
+            .put("channel", FeedRules.safeChannel(FeedRules.clean(n.channelId, FeedRules.CHANNEL_MAX)))
             .put("at", sbn.postTime)
-            .put("title", title)
+            .put("title", FeedRules.safeTitle(title))
             .put("text", text)
-            // Android's own flag for a group conversation (1.7.1): the laptop never turns group chatter into a nudge.
-            .put("group", extras?.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) == true)
-            .put("update", verdict == FeedRules.Seen.Verdict.UPDATE))
+            .put("update", verdict == FeedRules.Seen.Verdict.UPDATE)
+        // Android's own flag for a group conversation (1.7.1), sent only when the notification sets it: a missing flag
+        // stays unknown, and the laptop never turns group chatter, or an unknown chat, into a nudge.
+        if (extras?.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION) == true) {
+            item.put("group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
+        }
+        PhoneFeed.enqueue(this, item)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
@@ -113,7 +117,7 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("kind", "removed")
             .put("key", key)
             .put("pkg", pkg)
-            .put("channel", FeedRules.clean(n?.channelId, FeedRules.CHANNEL_MAX))
+            .put("channel", FeedRules.safeChannel(FeedRules.clean(n?.channelId, FeedRules.CHANNEL_MAX)))
             .put("at", System.currentTimeMillis())
             .put("reason", FeedRules.removal(reason, REASON_CLICK, REASON_CANCEL, REASON_CANCEL_ALL,
                 REASON_GROUP_SUMMARY_CANCELED)))

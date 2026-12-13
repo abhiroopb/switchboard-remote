@@ -248,10 +248,33 @@ class PhoneFeedSourceTest {
     }
 
     /** 1.7.1: the listener reads these notification extras and no others (the group flag is the only new one). */
+    @Test fun aBarePhoneNumberTitleNeverLeavesThePhone() {
+        assertEquals(FeedRules.UNKNOWN_NUMBER, FeedRules.safeTitle("+1 555 010 0199"))          // invented
+        assertEquals(FeedRules.UNKNOWN_NUMBER, FeedRules.safeTitle("+65 9000 0000 (2 messages)"))  // invented
+        assertEquals(FeedRules.UNKNOWN_NUMBER, FeedRules.safeTitle("(555) 010-0199"))
+        assertEquals("Invented Friend", FeedRules.safeTitle("Invented Friend"))
+        assertEquals("Flat 12B", FeedRules.safeTitle("Flat 12B"))
+        assertEquals("2024", FeedRules.safeTitle("2024"))
+    }
+
+    @Test fun aChannelNeverCarriesAChatId() {
+        assertEquals("individual_chat_defaults_3", FeedRules.safeChannel("individual_chat_defaults_3"))
+        assertEquals("", FeedRules.safeChannel("custom_15550100199@s.whatsapp.net"))          // invented
+        assertEquals("chat", FeedRules.safeChannel("chat : 15550100199@s.whatsapp.net"))
+        assertEquals("msg_", FeedRules.safeChannel("msg_15550100199"))
+    }
+
     @Test fun theListenerReadsOnlyTheseExtras() {
         val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
         val read = Regex("Notification\\.(EXTRA_[A-Z_]+)").findAll(listener).map { it.groupValues[1] }.toSet()
         assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION"), read)
+        // No extra by its raw name, no walk over every key, no parcel (the message history carries other senders).
+        assertTrue(listener.contains(".put(\"group\""))   // the payload carries the flag when Android sets it
+        assertFalse(listener.contains("NotificationCompat"))
+        for (word in listOf("\"android.", "keySet", "getParcelable", "extras.get(", "extras?.get(", "EXTRA_MESSAGES",
+                "EXTRA_PEOPLE")) {
+            assertFalse("listener contains $word", listener.contains(word))
+        }
     }
 
     @Test fun theListenerChecksThePackageFirst() {

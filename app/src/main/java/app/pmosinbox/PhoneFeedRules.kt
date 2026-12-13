@@ -152,6 +152,22 @@ object FeedRules {
 
     private val CONTROL = Regex("[\\u0000-\\u0008\\u000B-\\u001F\\u007F]")
 
+    /** A title that is only a phone number (WhatsApp names an unsaved sender by their number), with or without
+     *  WhatsApp's "(2 messages)" tail. Security review, 1.7.1: other people's full numbers never leave the phone. */
+    private val PHONE_TITLE = Regex("^[+()\\d\\s.-]{7,}(\\(\\d+ (new )?messages?\\))?$")
+    const val UNKNOWN_NUMBER = "Unknown number"
+
+    /** The title as it leaves the phone: a bare phone number becomes "Unknown number". */
+    fun safeTitle(title: String): String =
+        if (PHONE_TITLE.matches(title.trim()) && title.count { it.isDigit() } >= 7) UNKNOWN_NUMBER else title
+
+    /** A customised chat gets its own channel, whose id can hold the chat id (a phone number): cut at " : ", drop any
+     *  word with an @ and any run of five or more digits (security review, 1.7.1). */
+    private val CHANNEL_AT = Regex("\\S*@\\S*")
+    private val CHANNEL_DIGITS = Regex("\\d{5,}")
+    fun safeChannel(channel: String): String =
+        CHANNEL_DIGITS.replace(CHANNEL_AT.replace(channel.substringBefore(" : "), ""), "").trim()
+
     /** Plain text, control characters out, at most `max` characters. */
     fun clean(value: CharSequence?, max: Int): String {
         if (value == null) return ""
