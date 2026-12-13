@@ -29,14 +29,21 @@ class PhoneFeedTest {
         assertFalse(FeedRules.allowed(null, on, dec12, false))
     }
 
-    @Test fun whatsAppAndMessagesWaitForDec27() {
+    @Test fun whatsAppOpensNowAndMessagesWaitsForDec27() {
+        // 1.7.1: WhatsApp no longer waits (Abhi, Sun Dec 13 2026 SGT, "2. Build it now"); Messages keeps Dec 27.
         val on = setOf(FeedRules.WHATSAPP, FeedRules.MESSAGES)
-        assertFalse(FeedRules.allowed(FeedRules.WHATSAPP, on, dec12, false))
+        assertTrue(FeedRules.canEnable(FeedRules.WHATSAPP, dec12))
+        assertTrue(FeedRules.allowed(FeedRules.WHATSAPP, on, dec12, false))
+        assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, dec12, false))
         assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, LocalDate.of(2026, 12, 26), false))
-        assertFalse(FeedRules.canEnable(FeedRules.WHATSAPP, dec12))
-        assertTrue(FeedRules.allowed(FeedRules.WHATSAPP, on, dec27, false))
+        assertFalse(FeedRules.canEnable(FeedRules.MESSAGES, dec12))
         assertTrue(FeedRules.canEnable(FeedRules.MESSAGES, dec27))
         assertTrue(FeedRules.canEnable(home, dec12))
+    }
+
+    @Test fun whatsAppStillStartsOffUntilSwitchedOn() {
+        assertFalse(FeedRules.allowed(FeedRules.WHATSAPP, emptySet(), dec12, false))
+        assertFalse(FeedRules.allowed(FeedRules.WHATSAPP, setOf(home), dec12, false))
     }
 
     @Test fun shellIsATestBuildOnlyEntry() {
@@ -238,6 +245,13 @@ class PhoneFeedSourceTest {
         }
         val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
         assertTrue(listener.contains("@Volatile private var live"))
+    }
+
+    /** 1.7.1: the listener reads these notification extras and no others (the group flag is the only new one). */
+    @Test fun theListenerReadsOnlyTheseExtras() {
+        val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
+        val read = Regex("Notification\\.(EXTRA_[A-Z_]+)").findAll(listener).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION"), read)
     }
 
     @Test fun theListenerChecksThePackageFirst() {

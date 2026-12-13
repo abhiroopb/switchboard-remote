@@ -13,7 +13,8 @@ import java.time.LocalDate
  *
  * For every notification, the first check is the package name against the owner's list, then the device's own
  * user (nothing from a work profile), before any other field is read. For a listed app it reads the title, the
- * text (at most 500 characters), the channel, the post time and the key, and later how the notification went away.
+ * text (at most 500 characters), the channel, the post time, the key, whether Android marks it a group conversation
+ * (1.7.1), and later how the notification went away.
  * Never pictures or any other extra. It never replies, dismisses, snoozes or taps anything: those calls are not in
  * this code, and PhoneFeedSourceTest fails if they appear.
  *
@@ -97,6 +98,8 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("at", sbn.postTime)
             .put("title", title)
             .put("text", text)
+            // Android's own flag for a group conversation (1.7.1): the laptop never turns group chatter into a nudge.
+            .put("group", extras?.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) == true)
             .put("update", verdict == FeedRules.Seen.Verdict.UPDATE))
     }
 

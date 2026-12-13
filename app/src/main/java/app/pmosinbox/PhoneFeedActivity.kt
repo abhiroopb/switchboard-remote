@@ -74,7 +74,7 @@ class PhoneFeedActivity : LockedActivity() {
             switches.add(offer to sw)
             box.addView(sw)
         }
-        box.addView(muted("All apps start off. WhatsApp and Messages open after Dec 27. Bank apps are never offered."))
+        box.addView(muted("All apps start off. Messages opens after Dec 27. Bank apps are never offered."))
 
         box.addView(label("What is read"))
         box.addView(Ui.text(this, "For the apps you switch on: the app, the notification channel, the title, the text " +

@@ -7,8 +7,9 @@ import java.time.LocalDate
  * what is dropped on the phone before anything is stored or sent, and how the small queue is batched.
  *
  * The approved design (proactive assistant deep dive, section 3, option a): only apps the owner switches on, Google
- * Home first; WhatsApp and Messages not before Dec 27 2026; bank apps never offered; codes, short-code senders and
- * bank texts dropped on the phone.
+ * Home first; Messages not before Dec 27 2026; bank apps never offered; codes, short-code senders and bank texts
+ * dropped on the phone. WhatsApp opens now (1.7.1): Abhi, Sun Dec 13 2026 SGT, "2. Build it now", for "a new
+ * Switchboard release that allows WhatsApp straight away" (rt-2a2ab07af40f). It still starts off until he switches it on.
  */
 object FeedRules {
     const val GOOGLE_HOME = "com.google.android.apps.chromecast.app"
@@ -18,7 +19,7 @@ object FeedRules {
     /** The emulator test pass posts with `cmd notification post` as the shell: a sandbox debug build only. */
     const val SHELL = "com.android.shell"
 
-    /** WhatsApp and Messages stay off while the owner travels (the phase plan). */
+    /** Messages stays off while the owner travels (the phase plan). WhatsApp no longer waits (1.7.1). */
     val LATER: LocalDate = LocalDate.of(2026, 12, 27)
 
     data class Offer(val pkg: String, val label: String, val opens: LocalDate? = null)
@@ -27,7 +28,7 @@ object FeedRules {
     val OFFERED = listOf(
         Offer(GOOGLE_HOME, "Google Home"),
         Offer(NEST, "Nest"),
-        Offer(WHATSAPP, "WhatsApp", LATER),
+        Offer(WHATSAPP, "WhatsApp"),
         Offer(MESSAGES, "Messages", LATER),
     )
 
