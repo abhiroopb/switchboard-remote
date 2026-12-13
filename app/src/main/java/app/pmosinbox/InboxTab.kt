@@ -242,9 +242,14 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun fromNotification(json: JSONObject, n: FromNotification) {
         if (n.key.isBlank()) return
-        val item = allItems(json).firstOrNull { it.optString("key") == n.key }
-        if (item == null || n.key in pending) {
-            host.snack(frame, "That question has left the Inbox: it was answered or settled elsewhere.")
+        // A push's own key (1.8.1): an alert card, or the first card of the task it was about (TapTarget).
+        val pushed = TapTarget.clean(n.key)
+        val ordered = arr(json, "asks", "steps", "done", "dismissed")
+        val key = if (pushed.isEmpty()) n.key
+            else TapTarget.pick(ordered.map { TapTarget.Card(it.optString("key"), it.optString("task_id")) }, pushed) ?: pushed
+        val item = allItems(json).firstOrNull { it.optString("key") == key }
+        if (item == null || key in pending) {
+            host.snack(frame, TapTarget.goneLine(if (pushed.isEmpty()) "" else pushed))
             return
         }
         when (n.action) {

@@ -359,7 +359,8 @@ class InboxWatchService : Service() {
             if (events != null && after >= 0) {
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
-                    show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"))
+                    show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"),
+                        e.optString("key"))
                 }
             }
             // Written only when they change (rt-001308af7ada): a write per 50 s poll was constant flash wear.
@@ -383,7 +384,19 @@ class InboxWatchService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    private fun show(id: Long, kind: String, title: String, body: String, priority: String) {
+    /** A tap on one push opens the card it was about (1.8.1): its own request code keeps its key apart. */
+    private fun openCard(eventId: Long, key: String): PendingIntent = PendingIntent.getActivity(
+        this, TapTarget.requestCode(eventId),
+        Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
+            .putExtra(MainActivity.EXTRA_INBOX_KEY, key)
+            .putExtra(MainActivity.EXTRA_INBOX_ACTION, "open")
+            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun show(id: Long, kind: String, title: String, body: String, priority: String, key: String = "") {
         val channel = if (priority == "high") CH_ASKS else CH_DONE
         // Descriptive (the owner, Dec 9 2026 ~8:35 PM: "make the notifications more descriptive"), also with the app
         // lock on. The laptop decides what is safe to say: a private workstream or text naming money, accounts,
@@ -399,7 +412,7 @@ class InboxWatchService : Service() {
         val b = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
-            .setContentIntent(openApp(inbox = priority == "high"))
+            .setContentIntent(TapTarget.clean(key).let { k -> if (k.isEmpty()) openApp(inbox = priority == "high") else openCard(id, k) })
             .setAutoCancel(true)
             .setCategory(if (priority == "high") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
