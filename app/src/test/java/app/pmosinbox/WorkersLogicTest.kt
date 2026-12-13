@@ -48,4 +48,23 @@ class WorkersLogicTest {
         assertFalse(WorkersLogic.shows(false, true, false))
         assertTrue(WorkersLogic.shows(true, true, true))
     }
+
+    /** 1.8.2 (rt-8bb0f835075c): the laptop sends at most 60 finished rows, so a full list never claims all 7 days. */
+    @Test fun finishedNoteSaysNewest60OnceFull() {
+        assertEquals("Nothing finished in the last 7 days.", WorkersLogic.finishedNote(0, 0))
+        assertEquals("Last 7 days · 12 finished. Older ones clear on their own.", WorkersLogic.finishedNote(12, 12))
+        assertEquals("Last 7 days · 10 finished. Older ones clear on their own.", WorkersLogic.finishedNote(12, 10))
+        assertEquals("Newest 60 finished. Older ones stay on the laptop.", WorkersLogic.finishedNote(60, 60))
+        assertEquals("Newest 60 finished, 3 hidden. Older ones stay on the laptop.", WorkersLogic.finishedNote(60, 57))
+        assertFalse(WorkersLogic.finishedNote(60, 60).contains("7 days"))
+        assertEquals(60, WorkersLogic.FINISHED_MAX)
+        // A laptop from before the cap sent up to 150 rows: the note names what it got, never a wrong 60.
+        assertEquals("Newest 100 finished. Older ones stay on the laptop.", WorkersLogic.finishedNote(100, 100))
+    }
+
+    @Test fun problemLineKeepsSavedListsMarkedOld() {
+        assertEquals("Reconnecting…", WorkersLogic.problemLine("Reconnecting…", false, "9:41 AM"))
+        assertEquals("Reconnecting… This is the list from 9:41 AM.", WorkersLogic.problemLine("Reconnecting…", true, "9:41 AM"))
+        assertTrue(WorkersLogic.problemLine("Reconnecting…", true, "").endsWith("from your last visit."))
+    }
 }

@@ -797,7 +797,7 @@ class MainActivity : LockedActivity() {
                 prefs.inboxCookie = null
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
-                // 1.8.2: the saved Inbox and CoS lists go with the pairing.
+                // 1.8.2: the saved Inbox, CoS and Workers lists go with the pairing.
                 InboxCache.clearSaved(filesDir)
                 CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                 android.webkit.WebView(this).apply { clearCache(true); destroy() }

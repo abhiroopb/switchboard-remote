@@ -47,6 +47,10 @@ import org.json.JSONObject
  *  - Queue: what waits, in order, why, and roughly when it may start.
  * A swipe either way hides a card on every paired device, with Undo; it never stops or touches the worker. "Show
  * hidden" at the end of a list brings hidden cards back. A laptop before protocol 11 gets the 1.5.5 list.
+ *
+ * 1.8.2 (rt-8bb0f835075c): the last lists drawn here are kept in app storage (InboxCache.WORKERS_FILE, a day at most)
+ * and show at once on open, dimmed under a Refreshing line, instead of "Loading workers…"; hides wait for the live
+ * lists. Finished holds the newest 60 (the laptop's cap since rt-a429e471581c), and its note says so once it is full.
  */
 class WorkersTab(private val host: MainActivity) : Tab {
 
@@ -69,7 +73,108 @@ class WorkersTab(private val host: MainActivity) : Tab {
     private var draftStrip: (() -> Unit)? = null
     private val draftImages by lazy { Attachments(host) { draftStrip?.invoke() } }
 
-    private val poller = Poller(host, "workers-poll", "/api/workers", { render(it) }, { swipe.isRefreshing = false; note.text = it })
+    /** Only the lists saved on this device are up (1.8.2, rt-8bb0f835075c): dimmed under a Refreshing line, and no
+     *  hide or unhide until the laptop's live lists replace them. */
+    private var fromCache = false
+    /** When the saved lists on screen were drawn by the laptop's answer (epoch ms), for the Refreshing line. */
+    private var savedAt = 0L
+    /** The problem line while only the saved lists are up, so a redraw keeps it under the Refreshing wording. */
+    private var savedProblem = ""
+    /** The newest live lists not yet written, and when the last write went out (code review: the Workers version
+     *  moves with each tab's activity line, every few seconds, so writes go at most once a minute and on leaving). */
+    private var unsaved: JSONObject? = null
+    private var lastWrite = 0L
+
+    private val poller = Poller(host, "workers-poll", "/api/workers", { live(it) }, { problem ->
+        swipe.isRefreshing = false
+        if (fromCache) { savedProblem = problem; dimIfSaved() } else note.text = problem
+    })
+
+    /** The pairing the lists on screen came from (Prefs.base), so a new pairing never shows the old laptop's lists. */
+    private var listsFor: String? = null
+
+    private fun dropLists() {
+        back()
+        last = null
+        listsFor = null
+        fromCache = false
+        savedAt = 0L
+        savedProblem = ""
+        unsaved = null
+        hidePending.clear()
+        showPending.clear()
+        list.removeAllViews()
+        cards.clear()
+        clocks.clear()
+        header.visibility = View.GONE
+        note.text = LOADING
+    }
+
+    /** Lists straight from the laptop: the only thing that ends the saved view. */
+    private fun live(json: JSONObject) {
+        val wasSaved = fromCache
+        fromCache = false
+        savedProblem = ""
+        listsFor = host.prefs.base
+        render(json)
+        unsaved = json
+        if (System.currentTimeMillis() - lastWrite >= 60_000) writeSaved()
+        if (BuildConfig.DEBUG) markPaint("saved=false after_saved=$wasSaved")
+    }
+
+    /** The saved lists, or null. A file that is damaged or too old is deleted, never kept for ever. */
+    private fun readSaved(): Pair<Long, JSONObject>? {
+        val f = java.io.File(host.filesDir, InboxCache.WORKERS_FILE)
+        if (!f.isFile || !host.prefs.paired) return null
+        val got = try {
+            InboxCache.decode(f.readText(), System.currentTimeMillis(), InboxCache.WORKERS_MAX_AGE_MS)
+                ?.let { it.first to JSONObject(it.second) }
+        } catch (e: Exception) { null }
+        if (got == null) f.delete()
+        return got
+    }
+
+    /** The newest live lists on disk for the next open: the first answer at once, then at most once a minute and when
+     *  the tab is left. On one background thread, so two writes never interleave and the text is built off the main
+     *  thread (a live answer is never changed after it is drawn), and never once the pairing is gone. */
+    private fun writeSaved() {
+        val json = unsaved ?: return
+        unsaved = null
+        if (json.optString("version").isEmpty()) return
+        val now = System.currentTimeMillis()
+        lastWrite = now
+        val dir = host.filesDir
+        SAVER.execute {
+            try {
+                val text = InboxCache.encode(now, json.toString())
+                val tmp = java.io.File(dir, InboxCache.WORKERS_FILE + ".tmp")
+                tmp.writeText(text)
+                val file = java.io.File(dir, InboxCache.WORKERS_FILE)
+                if (!host.prefs.paired || !tmp.renameTo(file)) tmp.delete()
+                // A Forget or revoke that ran between the check and the rename has already cleared the folder: Forget
+                // sets paired to false before it clears, so a second look catches it (security review).
+                if (!host.prefs.paired) file.delete()
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    /** "3:40 PM" today, else the date too, in the phone's zone. */
+    private fun clockOf(at: Long): String {
+        if (at <= 0) return ""
+        val date = java.util.Date(at)
+        val time = android.text.format.DateFormat.getTimeFormat(host).format(date)
+        return if (android.text.format.DateUtils.isToday(at)) time
+            else android.text.format.DateFormat.getMediumDateFormat(host).format(date) + ", " + time
+    }
+
+    /** Saved lists only: the Refreshing line replaces the summary, and every row is dimmed. */
+    private fun dimIfSaved() {
+        if (!fromCache) return
+        note.text = if (savedProblem.isBlank()) InboxCache.refreshingLine(clockOf(savedAt))
+            else WorkersLogic.problemLine(savedProblem, true, clockOf(savedAt))
+        for (i in 0 until list.childCount) list.getChildAt(i).alpha = 0.55f
+    }
 
     /** 1.5.6: which segment shows, hidden rows, and the time labels a one-minute tick refreshes in place. */
     private var segment = "running"
@@ -138,11 +243,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     override fun shown() {
+        if (BuildConfig.DEBUG) android.util.Log.i("SbWorkers", "shown")   // the timing runs' start mark (1.8.2)
+        // Lists drawn for another pairing (Forget, then a new laptop) never show here, not even dimmed (security review).
+        if (last != null && listsFor != host.prefs.base) dropLists()
         if (last == null && note.text.isNullOrBlank()) note.text = LOADING
         poller.start(); chat?.start()
         frame.removeCallbacks(tick); frame.postDelayed(tick, 60_000)
     }
-    override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick) }
+    override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick); writeSaved() }
     /** 1.6.0: a network change or Refresh keeps an open worker's visit (and its dashed line). */
     override fun reconnect() { poller.stop(); poller.start(); chat?.restart() }
     override fun textSizeChanged() { last?.let { render(it) } }
@@ -211,8 +319,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         when (segment) {
             "finished" -> {
                 val shown = finished.filter { shows(it) }
-                note.text = if (finished.isEmpty()) "Nothing finished in the last 7 days." else
-                    "Last 7 days · ${finished.count { !isHidden(it) }} finished. Older ones clear on their own."
+                note.text = WorkersLogic.finishedNote(finished.size, finished.count { !isHidden(it) })
                 for (f in shown) list.addView(swipeable(f, finishedCard(f, now)))
                 hiddenFooter(finished)
             }
@@ -242,6 +349,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 }
             }
         }
+        dimIfSaved()
         highlight()
     }
 
@@ -255,6 +363,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         note.text = "${rows.length()} tabs · $running running · $waiting waiting on you"
         for (i in 0 until launches.length()) list.addView(launchRow(launches.getJSONObject(i)))
         for (i in 0 until rows.length()) list.addView(row(rows.getJSONObject(i)))
+        dimIfSaved()
         highlight()
     }
 
@@ -378,7 +487,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     /** A swipe either way hides the card (the owner, Dec 11 2026: "give me a swipe to dismiss option"). */
     private fun swipeable(o: JSONObject, c: MaterialCardView): View {
-        if (isHidden(o)) return wrap(c)
+        if (isHidden(o) || fromCache) return wrap(c)   // 1.8.2: a saved card may be gone already, so no swipe on it
         androidx.core.view.ViewCompat.addAccessibilityAction(c, "Hide this card") { _, _ -> hide(o); true }
         val row = SwipeRow(host, c,
             "Hide", R.drawable.ic_close, pal.cardHigh to pal.ink,
@@ -389,8 +498,10 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private fun overflow(anchor: View, o: JSONObject) {
         val p = android.widget.PopupMenu(host, anchor)
-        if (isHidden(o)) p.menu.add(0, 2, 0, "Unhide") else p.menu.add(0, 1, 0, "Hide")
+        // 1.8.2: no Hide or Unhide on the saved lists; they wait for the live ones (code review).
+        if (!fromCache) { if (isHidden(o)) p.menu.add(0, 2, 0, "Unhide") else p.menu.add(0, 1, 0, "Hide") }
         if (segment == "finished" || o.optString("ref").isBlank()) p.menu.add(0, 3, 1, if (segment == "queue") "Details" else "Full report")
+        if (p.menu.size() == 0) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         p.setOnMenuItemClickListener { mi ->
             when (mi.itemId) { 1 -> hide(o); 2 -> unhide(o); else -> if (segment == "queue") queueSheet(o) else reportSheet(o) }
             true
@@ -408,6 +519,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     private fun hide(o: JSONObject) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
         val id = o.optString("id")
         showPending.remove(id)
         hidePending.add(id)
@@ -419,6 +531,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     private fun unhide(o: JSONObject) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val id = o.optString("id")
         hidePending.remove(id)
         showPending.add(id)
@@ -563,6 +676,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
      *  into a worker, it should show the same thing"): its turns from the session transcript, live, older turns on
      *  scroll up, and a composer that steers its task when the laptop allows it. */
     private fun openDetail(ref: String, title: String) {
+        // 1.8.2: a saved card's tab may be gone or reused by now, so its chat waits for the live lists (security review).
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         detailRef = ref
         chat?.stop()
         steers.clear()
@@ -775,5 +890,42 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    private companion object { const val LOADING = "Loading workers…" }
+    /** Logs on the first draw pass after a change, the paint the timing runs read over adb (1.8.2, rt-8bb0f835075c).
+     *  Only states and counts, never card text. */
+    private fun markPaint(what: String) {
+        val vto = list.viewTreeObserver
+        val once = object : android.view.ViewTreeObserver.OnDrawListener {
+            var done = false
+            override fun onDraw() {
+                if (done) return
+                done = true
+                android.util.Log.i("SbWorkers", "drawn $what")
+                list.post { if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnDrawListener(this) }
+            }
+        }
+        if (vto.isAlive) vto.addOnDrawListener(once)
+        list.invalidate()
+    }
+
+    // Last in the class on purpose: Kotlin runs initializers in order, and render() needs every field above (the same
+    // lesson as InboxTab in 1.8.2).
+    init {
+        // 1.8.2 (rt-8bb0f835075c): the last lists drawn here show at once, dimmed, until /api/workers answers. They
+        // draw on the next frame, after shown() has sent the live request, and a live answer that already landed wins.
+        frame.post {
+            if (last == null) readSaved()?.let { saved ->
+                fromCache = true
+                listsFor = host.prefs.base
+                savedAt = saved.first
+                render(saved.second)
+                if (BuildConfig.DEBUG) markPaint("saved=true")
+            }
+        }
+    }
+
+    private companion object {
+        const val LOADING = "Loading workers…"
+        /** One thread for every save of the Workers lists (1.8.2). */
+        val SAVER: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+    }
 }

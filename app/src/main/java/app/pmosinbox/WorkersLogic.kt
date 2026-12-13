@@ -88,6 +88,28 @@ object WorkersLogic {
         return clock(at, now, zone)
     }
 
+    /** The most finished rows the laptop sends (FINISHED_MAX in phone_workers.py, rt-a429e471581c). */
+    const val FINISHED_MAX = 60
+
+    /**
+     * The line over the Finished list. The laptop keeps 7 days but sends only the newest 60 (rt-a429e471581c), so once
+     * the list is full it says so instead of "Last 7 days" (1.8.2, rt-8bb0f835075c). `total` counts every row sent,
+     * `visible` the ones not hidden. It names the count it got, so a laptop with another cap is never misdescribed.
+     */
+    fun finishedNote(total: Int, visible: Int, cap: Int = FINISHED_MAX): String = when {
+        total <= 0 -> "Nothing finished in the last 7 days."
+        total >= cap -> "Newest $total finished" + (if (visible < total) ", ${total - visible} hidden" else "") +
+            ". Older ones stay on the laptop."
+        else -> "Last 7 days · $visible finished. Older ones clear on their own."
+    }
+
+    /** A problem line while only the saved lists are up still says they are old (1.8.2). */
+    fun problemLine(problem: String, fromSaved: Boolean, time: String): String = when {
+        !fromSaved -> problem
+        time.isBlank() -> "$problem This is the list from your last visit."
+        else -> "$problem This is the list from $time."
+    }
+
     /** Whether a row shows: hidden on the laptop or here, unless the owner asked to see hidden rows. */
     fun shows(dismissedOnLaptop: Boolean, hiddenHere: Boolean, showHidden: Boolean): Boolean =
         showHidden || !(dismissedOnLaptop || hiddenHere)

@@ -22,14 +22,20 @@ object InboxCache {
     /** The saved file: when the list was drawn (epoch ms), a newline, then the list as the laptop sent it. */
     fun encode(at: Long, json: String): String = "$at\n$json"
 
+    /** The Workers lists, kept the same way (1.8.2, rt-8bb0f835075c) and shown dimmed on open while /api/workers
+     *  answers. */
+    const val WORKERS_FILE = "workers-cache.json"
+    /** Workers go stale faster than the Inbox: a day, as the laptop's own kept copy (rt-a429e471581c). */
+    const val WORKERS_MAX_AGE_MS = 24L * 3600 * 1000
+
     /** (when it was drawn, the list's text), or null for a file that is damaged, from the future, or too old. */
-    fun decode(text: String?, now: Long): Pair<Long, String>? {
+    fun decode(text: String?, now: Long, maxAgeMs: Long = MAX_AGE_MS): Pair<Long, String>? {
         if (text.isNullOrEmpty()) return null
         val nl = text.indexOf('\n')
         if (nl <= 0) return null
         val at = text.substring(0, nl).toLongOrNull() ?: return null
         val body = text.substring(nl + 1)
-        if (!body.startsWith("{") || at > now + 60_000 || now - at > MAX_AGE_MS) return null
+        if (!body.startsWith("{") || at > now + 60_000 || now - at > maxAgeMs) return null
         return at to body
     }
 
@@ -46,9 +52,10 @@ object InboxCache {
     /** Whether an opened card must be fetched whole: the list cut it, and no whole copy of this version is here yet. */
     fun needsWhole(cut: Boolean, wholeVersion: String?, version: String): Boolean = cut && wholeVersion != version
 
-    /** Every list saved on this device (Inbox and CoS, with a save in flight), for Forget, a revoke on the laptop and
-     *  a new pairing (security review: an old laptop's list must never draw after any of them). */
-    val SAVED = listOf(FILE, "$FILE.tmp", "cos-cache.json", "cos-cache.json.tmp")
+    /** Every list saved on this device (Inbox, CoS and Workers, with a save in flight), for Forget, a revoke on the
+     *  laptop and a new pairing (security review: an old laptop's list must never draw after any of them). */
+    // Each .tmp before its list: a save renaming one into place mid-clear then finds its list deleted after it.
+    val SAVED = listOf("$FILE.tmp", FILE, "cos-cache.json.tmp", "cos-cache.json", "$WORKERS_FILE.tmp", WORKERS_FILE)
 
     fun clearSaved(dir: java.io.File) {
         for (name in SAVED) java.io.File(dir, name).delete()

@@ -64,4 +64,14 @@ class InboxCacheTest {
         assertTrue(InboxCache.wholeLine(true).contains("Tap to try again"))
         assertEquals("Loading the full card…", InboxCache.wholeLine(false))
     }
+
+    /** 1.8.2 (rt-8bb0f835075c): the Workers lists keep a day, and Forget, a revoke and a new pairing clear them too. */
+    @Test fun workersListsKeepADayAndClearWithTheRest() {
+        val w = InboxCache.WORKERS_MAX_AGE_MS
+        assertEquals(now - w to "{}", InboxCache.decode("${now - w}\n{}", now, w))
+        assertNull(InboxCache.decode("${now - w - 1}\n{}", now, w))
+        assertEquals(now - 2 * w to "{}", InboxCache.decode("${now - 2 * w}\n{}", now))   // the Inbox keeps 3 days
+        assertTrue(InboxCache.WORKERS_FILE in InboxCache.SAVED)
+        assertTrue(InboxCache.WORKERS_FILE + ".tmp" in InboxCache.SAVED)
+    }
 }

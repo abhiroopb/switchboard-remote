@@ -196,7 +196,10 @@ class InboxTab(private val host: MainActivity) : Tab {
             try {
                 val tmp = java.io.File(dir, InboxCache.FILE + ".tmp")
                 tmp.writeText(text)
-                if (!host.prefs.paired || !tmp.renameTo(java.io.File(dir, InboxCache.FILE))) tmp.delete()
+                val file = java.io.File(dir, InboxCache.FILE)
+                if (!host.prefs.paired || !tmp.renameTo(file)) tmp.delete()
+                // A Forget or revoke between the check and the rename: look again (security review, rt-8bb0f835075c).
+                if (!host.prefs.paired) file.delete()
             } catch (e: Exception) {
             }
         }
