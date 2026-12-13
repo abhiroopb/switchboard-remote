@@ -1,0 +1,60 @@
+package app.pmosinbox
+
+/**
+ * The Inbox at once on open, and a lighter list (1.8.2, rt-ce20684405ea; Abhi on plane Wi-Fi, Sat Dec 12 2026: "inbox
+ * is very slow. I can see a notification but it isn't loading").
+ *
+ * - The last Inbox this device drew is kept in app storage (backups and device transfer are off for the whole app) and
+ *   shown dimmed the moment the tab opens, under a "Refreshing" line, until the laptop's live list replaces it. Sends,
+ *   swipes and Done wait for the live list: a card shown from the saved copy may already be settled.
+ * - The list is asked for with `lite=1`: each card carries what the list draws (headline, options, a short body), and a
+ *   card the laptop cut says `"lite": true`. Opening one fetches it whole from /api/inbox/card. A laptop before
+ *   protocol 14 ignores lite=1 and sends whole cards, which never need a fetch.
+ *
+ * Pure logic, so it is unit-tested without Android.
+ */
+object InboxCache {
+    const val FILE = "inbox-cache.json"
+    const val FEED = "/api/inbox?lite=1"
+    /** A saved list older than this is not shown: a week-old Inbox misleads more than "Loading…" helps. */
+    const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
+
+    /** The saved file: when the list was drawn (epoch ms), a newline, then the list as the laptop sent it. */
+    fun encode(at: Long, json: String): String = "$at\n$json"
+
+    /** (when it was drawn, the list's text), or null for a file that is damaged, from the future, or too old. */
+    fun decode(text: String?, now: Long): Pair<Long, String>? {
+        if (text.isNullOrEmpty()) return null
+        val nl = text.indexOf('\n')
+        if (nl <= 0) return null
+        val at = text.substring(0, nl).toLongOrNull() ?: return null
+        val body = text.substring(nl + 1)
+        if (!body.startsWith("{") || at > now + 60_000 || now - at > MAX_AGE_MS) return null
+        return at to body
+    }
+
+    /** The line over the saved list while the live one loads. `time` is already formatted for the device. */
+    fun refreshingLine(time: String): String =
+        if (time.isBlank()) "Refreshing. This is the list from your last visit." else "Refreshing. This is the list from $time."
+
+    /** What a send, swipe or Done says while only the saved list is up. */
+    const val WAIT_FOR_LIVE = "Refreshing the list first. Try again in a moment."
+
+    /** The card route for one key. */
+    fun cardPath(key: String): String = "/api/inbox/card?key=" + java.net.URLEncoder.encode(key, "UTF-8")
+
+    /** Whether an opened card must be fetched whole: the list cut it, and no whole copy of this version is here yet. */
+    fun needsWhole(cut: Boolean, wholeVersion: String?, version: String): Boolean = cut && wholeVersion != version
+
+    /** Every list saved on this device (Inbox and CoS, with a save in flight), for Forget, a revoke on the laptop and
+     *  a new pairing (security review: an old laptop's list must never draw after any of them). */
+    val SAVED = listOf(FILE, "$FILE.tmp", "cos-cache.json", "cos-cache.json.tmp")
+
+    fun clearSaved(dir: java.io.File) {
+        for (name in SAVED) java.io.File(dir, name).delete()
+    }
+
+    /** The line under a cut card's text on its open page. */
+    fun wholeLine(failed: Boolean): String =
+        if (failed) "Shortened card: the full text did not load. Tap to try again." else "Loading the full card…"
+}

@@ -740,6 +740,7 @@ class MainActivity : LockedActivity() {
                     prefs.port = link.port
                     prefs.lastEventId = -1
                     prefs.lastOkAt = 0
+                    InboxCache.clearSaved(filesDir)   // 1.8.2: a new pairing never draws another laptop's lists
                 }
                 prefs.inboxCookie = cookie
                 if (isFinishing || isDestroyed) {   // paired, but the screen is gone: store it, show it next open
@@ -796,6 +797,8 @@ class MainActivity : LockedActivity() {
                 prefs.inboxCookie = null
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
+                // 1.8.2: the saved Inbox and CoS lists go with the pairing.
+                InboxCache.clearSaved(filesDir)
                 CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                 android.webkit.WebView(this).apply { clearCache(true); destroy() }
                 WmuxAssets.clear(this)

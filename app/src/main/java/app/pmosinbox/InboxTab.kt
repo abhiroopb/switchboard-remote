@@ -48,6 +48,11 @@ import org.json.JSONObject
  *   list adds one, typed or dictated (/api/inbox/todo). A laptop without "todos" shows no To-do section, and the
  *   quiet Later row it sends to older apps is not drawn here when "todos" is present.
  *
+ * Switchboard 1.8.2 (rt-ce20684405ea; Abhi on plane Wi-Fi, Dec 12 2026: "inbox is very slow"): the last list drawn
+ * here shows at once on open, dimmed under a Refreshing line, instead of "Loading…"; sends and swipes wait for the live
+ * list. The list comes with lite=1 (cards cut to what the list draws), and a cut card is fetched whole when it is
+ * opened (InboxCache).
+ *
  * Kept from 1.2.2: every answer carries a client id and a lost reply is retried with it (never sent twice); a list
  * the laptop cannot refresh says so at the top and dims.
  */
@@ -102,7 +107,21 @@ class InboxTab(private val host: MainActivity) : Tab {
     /** Went with default: collapsed to one row until tapped. */
     private var defaultedOpen = false
 
-    private val poller = Poller(host, "inbox-poll", "/api/inbox", { fresh(it) }, { problem = it; renderProblem() })
+    /** Only the list saved on this device is up (1.8.2, InboxCache): dimmed, with a Refreshing line, and no sends. */
+    private var fromCache = false
+    /** The Refreshing line over the saved list. */
+    private var refreshView: View? = null
+    /** The open phone page shows a cut card (its whole copy has not landed). */
+    private var pageCut = false
+    /** The open page's scroll view (phone page, or the tablet's detail pane), kept across a redraw. */
+    private var pageScroll: ScrollView? = null
+    private var savedVersion = ""
+    /** Cards fetched whole (1.8.2) when opened from the lite list, by key; each keeps its own version. */
+    private val whole = HashMap<String, JSONObject>()
+    private val wholeFailed = HashSet<String>()
+    private val fetching = HashSet<String>()
+
+    private val poller = Poller(host, "inbox-poll", InboxCache.FEED, { fresh(it) }, { problem = it; renderProblem() })
 
     private val toggle = MaterialButtonToggleGroup(host).apply { isSingleSelection = true; isSelectionRequired = true }
     private val segNeeds = seg("Needs you", "needs")
@@ -147,7 +166,40 @@ class InboxTab(private val host: MainActivity) : Tab {
         } else {
             frame.addView(Ui.column(left, 640))
         }
-        list.addView(Ui.text(host, "Loading…", 15f, pal.muted))
+        // 1.8.2: the saved list draws in the init block at the end of this class, once every field exists.
+    }
+
+    /** The saved list, or null. A file that is damaged or too old is deleted (security review: never kept for ever). */
+    private fun readSaved(): Pair<Long, JSONObject>? {
+        val f = java.io.File(host.filesDir, InboxCache.FILE)
+        if (!f.isFile || !host.prefs.paired) return null
+        val got = try {
+            InboxCache.decode(f.readText(), System.currentTimeMillis())?.let { it.first to JSONObject(it.second) }
+        } catch (e: Exception) { null }
+        if (got == null) f.delete()
+        return got
+    }
+
+    private var savedAt = 0L
+
+    /** The live list on disk for the next open: once per version (again after a minute, so its time stays true), on
+     *  one background thread so two saves never interleave, and never once the pairing is gone (code review). */
+    private fun save(json: JSONObject) {
+        val v = json.optString("version")
+        val now = System.currentTimeMillis()
+        if (v.isEmpty() || (v == savedVersion && now - savedAt < 60_000)) return
+        savedVersion = v
+        savedAt = now
+        val text = InboxCache.encode(now, json.toString())
+        val dir = host.filesDir
+        SAVER.execute {
+            try {
+                val tmp = java.io.File(dir, InboxCache.FILE + ".tmp")
+                tmp.writeText(text)
+                if (!host.prefs.paired || !tmp.renameTo(java.io.File(dir, InboxCache.FILE))) tmp.delete()
+            } catch (e: Exception) {
+            }
+        }
     }
 
     private fun seg(label: String, id: String): MaterialButton =
@@ -210,11 +262,69 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** A list straight from the laptop: the only thing that clears the stale banner. */
     private fun fresh(json: JSONObject) {
+        val sameAsSaved = sameAsSaved(json)
         stale = false
+        fromCache = false
         lastOkAt = System.currentTimeMillis()
         sweepDrafts(json)
-        render(json)
+        val keys = allItems(json).map { it.optString("key") }.toSet()
+        whole.keys.retainAll(keys)
+        wholeFailed.retainAll(keys)
+        if (sameAsSaved) undim(json) else render(json)
+        save(json)
+        keepOpenPageWhole()
         wanted?.let { w -> wanted = null; fromNotification(json, w) }
+    }
+
+    /** The live list is the saved one on screen (1.8.2): same version, no answer lines to add, nothing sent or swiped
+     *  here. Then only the dimming and the Refreshing line go: rebuilding every card again cost about 1.5 s of main
+     *  thread on the emulator, which held the live list back. */
+    private fun sameAsSaved(json: JSONObject): Boolean {
+        val shown = last ?: return false
+        if (!fromCache || stale || pending.isNotEmpty() || hiddenHere.isNotEmpty()) return false
+        if (json.optString("version").isEmpty() || json.optString("version") != shown.optString("version")) return false
+        val counts = json.optJSONObject("counts") ?: return false
+        if (counts.optInt("waiting", -1) < 0 && counts.optInt("needs_you", -1) < 0) return false
+        val jobs = json.optJSONArray("answers") ?: JSONArray()
+        return (0 until jobs.length()).none { jobs.getJSONObject(it).optString("state") in setOf("sending", "failed") }
+    }
+
+    private fun undim(json: JSONObject) {
+        last = json
+        problem = ""
+        swipe.isRefreshing = false
+        refreshView?.let { list.removeView(it) }
+        refreshView = null
+        for (i in 0 until list.childCount) list.getChildAt(i).alpha = 1f
+        val counts = json.optJSONObject("counts")
+        host.setBadge(MainActivity.TAB_INBOX, counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", 0) ?: 0)
+        if (BuildConfig.DEBUG) markPaint("saved=false stale=false undimmed")
+    }
+
+    /** The open phone page follows the list (code review): a whole card that now matches its version is drawn, and
+     *  a card whose version moved is fetched whole again, so the page never stays on "Loading the full card…". */
+    private fun keepOpenPageWhole() {
+        if (tablet) return
+        val key = pageKey ?: return
+        val cur = current(key) ?: return
+        if (pageCut && wholeOf(cur) !== cur) redrawOpen(key) else fetchWhole(cur)
+    }
+
+    /** Debug and test builds only: logs on the first draw pass after a change, the paint the emulator timing reads
+     *  (rt-ce20684405ea). Only states and counts, never card text. */
+    private fun markPaint(what: String) {
+        val vto = list.viewTreeObserver
+        val once = object : android.view.ViewTreeObserver.OnDrawListener {
+            var done = false
+            override fun onDraw() {
+                if (done) return
+                done = true
+                android.util.Log.i("SbInbox", "drawn $what")
+                list.post { if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnDrawListener(this) }
+            }
+        }
+        if (vto.isAlive) vto.addOnDrawListener(once)
+        list.invalidate()
     }
 
     /** A saved draft whose question left the Inbox (answered elsewhere, or settled) is cleared (1.4). Only on a list
@@ -296,7 +406,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val counts = json.optJSONObject("counts")
         val badgeN = (counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", -1)?.takeIf { it >= 0 })
             ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.count(waitsHere)
-        host.setBadge(MainActivity.TAB_INBOX, badgeN)
+        if (!fromCache) host.setBadge(MainActivity.TAB_INBOX, badgeN)   // a saved list never moves the badge
         val needsN = needs.size
 
         header.visibility = if (v8) View.VISIBLE else View.GONE
@@ -313,13 +423,15 @@ class InboxTab(private val host: MainActivity) : Tab {
         todoComposer.setVisible(section == "todo")
 
         list.removeAllViews()
+        refreshView = null
         cards.clear()
         if (stale) list.addView(staleBanner())
+        else if (fromCache) list.addView(statusLine(InboxCache.refreshingLine(clock(lastOkAt)), "sending").also { refreshView = it })
 
-        // Answers in flight or just sent from here: one quiet line each.
+        // Answers in flight or just sent from here: one quiet line each (never from a saved list: they are old news).
         val now = System.currentTimeMillis()
         mine.entries.removeAll { now - it.value > 60_000 }
-        for (i in 0 until jobs.length()) {
+        if (!fromCache) for (i in 0 until jobs.length()) {
             val j = jobs.getJSONObject(i)
             val state = j.optString("state")
             val ours = j.optString("id") in mine || j.optString("client_id") in mine
@@ -330,7 +442,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val shown = when (section) { "done" -> done; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
         if (shown.isEmpty()) list.addView(empty())
         else if ((section == "needs" && v8) || section == "todo") groups(shown, single = section == "needs")
-        else shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+        else shown.forEach { list.addView(card(it).apply { alpha = if (stale || fromCache) 0.55f else 1f }) }
         if (section == "needs") {
             if (later.isNotEmpty() && !withTodos) list.addView(laterRow(json.optString("later_line"), later))
             val folded = json.optString("folded")
@@ -344,7 +456,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         // and the draft stay, with a line saying it settled. A send from it still reaches the worker.
         if (tablet) {
             val sel = selected
-            val keep = sel != null && detailFor?.substringBeforeLast('@') == sel && sel !in pending && sel !in hiddenHere &&
+            val keep = sel != null && detailKey == sel && sel !in pending && sel !in hiddenHere &&
                 shown.none { it.optString("key") == sel }
             if (keep) {
                 // 1.5.6 (code review): a card that moved section says where it went, never sits there unexplained.
@@ -360,6 +472,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             val open = pageKey
             if (open != null && open !in pending && open !in hiddenHere && allItems(json).none { it.optString("key") == open }) settled(open)
         }
+        if (BuildConfig.DEBUG) markPaint("saved=$fromCache stale=$stale cards=${shown.size}")
     }
 
     private fun renderProblem() {
@@ -373,6 +486,15 @@ class InboxTab(private val host: MainActivity) : Tab {
             stale = true
             render(shown)
         }
+    }
+
+    /** A time on the device's clock, with the day when it is not today. */
+    private fun clock(at: Long): String {
+        if (at <= 0) return ""
+        val date = java.util.Date(at)
+        val time = android.text.format.DateFormat.getTimeFormat(host).format(date)
+        return if (android.text.format.DateUtils.isToday(at)) time
+            else android.text.format.DateFormat.getMediumDateFormat(host).format(date) + ", " + time
     }
 
     private fun staleBanner(): View {
@@ -686,16 +808,87 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun open(item: JSONObject) {
         selected = item.optString("key")
+        wholeFailed.remove(item.optString("key"))   // opening it again tries the whole card again
         if (tablet) {
             showDetailPane(item)
+            fetchWhole(item)   // a tap on a card whose fetch failed tries again (code review: the pane was unchanged)
             highlight()
             return
         }
         closePage()
-        val p = FrameLayout(host).apply { setBackgroundColor(pal.bg); isClickable = true; addView(pageView(item, withBack = true)) }
+        val shown = wholeOf(item)
+        val p = FrameLayout(host).apply { setBackgroundColor(pal.bg); isClickable = true; addView(pageView(shown, withBack = true)) }
         frame.addView(p)
         page = p
         pageKey = item.optString("key")
+        pageCut = shown.optBoolean("lite")
+        fetchWhole(item)
+    }
+
+    // --- whole cards (1.8.2) ---------------------------------------------------------------------------------------
+
+    /** The card to draw on its open page: the whole copy fetched for this version, else the list's (maybe cut) one. */
+    private fun wholeOf(item: JSONObject): JSONObject =
+        whole[item.optString("key")]?.takeIf { it.optString("version") == item.optString("version") } ?: item
+
+    /** A cut card ("lite": true) opened: fetch it whole once; its page redraws when it lands, the draft kept. */
+    private fun fetchWhole(item: JSONObject) {
+        val key = item.optString("key")
+        val version = item.optString("version")
+        if (key.isEmpty() || key in fetching || key in wholeFailed ||
+            !InboxCache.needsWhole(item.optBoolean("lite"), whole[key]?.optString("version"), version)) return
+        fetching.add(key)
+        Thread {
+            val card = try {
+                host.api.getJson(InboxCache.cardPath(key), timeoutS = 20).optJSONObject("card")
+                    ?.takeIf { it.optString("key") == key }
+            } catch (e: Exception) { null }
+            host.runOnUiThread {
+                fetching.remove(key)
+                if (card != null) whole[key] = card else wholeFailed.add(key)
+                redrawOpen(key)
+            }
+        }.start()
+    }
+
+    /** The open page for `key`, drawn again from the best copy (after a whole card landed or failed). */
+    private fun redrawOpen(key: String) {
+        val item = current(key) ?: whole[key] ?: return
+        val open = if (tablet) selected == key else pageKey == key
+        if (!open) return
+        // Keep where he was (code review): the scroll position, and the answer box's focus and keyboard.
+        val y = pageScroll?.scrollY ?: 0
+        val box = composers[key]?.box
+        val typing = box?.hasFocus() == true
+        if (tablet) {
+            detailFor = null
+            showDetailPane(item)
+        } else {
+            val shown = wholeOf(item)
+            pageCut = shown.optBoolean("lite")
+            (page as? FrameLayout)?.apply { removeAllViews(); addView(pageView(shown, withBack = true)) }
+        }
+        pageScroll?.let { sv -> sv.post { sv.scrollTo(0, y) } }
+        if (typing && box != null) box.post {
+            box.requestFocus()
+            (host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.showSoftInput(box, 0)
+        }
+    }
+
+    /** The line under a cut card's text on its page: loading, or a tap to try again. */
+    private fun wholeLine(key: String, item: JSONObject): View {
+        val failed = key in wholeFailed
+        return Ui.text(host, InboxCache.wholeLine(failed), 13f * scale, pal.muted).apply {
+            setPadding(0, Ui.dp(host, 10), 0, Ui.dp(host, 4))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            if (failed) {
+                minimumHeight = Ui.dp(host, 48)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { wholeFailed.remove(key); fetchWhole(item); redrawOpen(key) }
+            }
+        }
     }
 
     private fun closePage() {
@@ -707,15 +900,20 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private var detailFor: String? = null
+    /** The key of the card in the tablet's detail pane. */
+    private var detailKey: String? = null
 
-    /** Rebuilt only when the selected ask or its version changes, so a feed change never wipes the page. */
+    /** Rebuilt only when the selected ask, its version or its whole copy changes, so a feed change never wipes the page. */
     private fun showDetailPane(item: JSONObject?) {
-        val id = item?.let { it.optString("key") + "@" + it.optString("version") }
+        val shown = item?.let { wholeOf(it) }
+        val id = shown?.let { it.optString("key") + "@" + it.optString("version") + if (it.optBoolean("lite")) "@cut" else "" }
         if (id != null && id == detailFor && detailPane.childCount > 0) return
         detailFor = id
+        detailKey = shown?.optString("key")
         detailPane.removeAllViews()
-        if (item == null) return
-        detailPane.addView(pageView(item, withBack = false))
+        if (item == null || shown == null) return
+        detailPane.addView(pageView(shown, withBack = false))
+        fetchWhole(item)
     }
 
     private fun composerOn(item: JSONObject): Boolean {
@@ -764,6 +962,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         })
         val body = item.optString("body").ifBlank { item.optString("context") }
         if (body.isNotBlank()) box.addView(md(body, 15f))
+        if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
         val note = item.optString("note")
         if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
         if (isDone(item)) box.addView(links(item))
@@ -772,7 +971,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
         box.addView(actionRow(item))
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 16)))
-        root.addView(ScrollView(host).apply { addView(box) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(ScrollView(host).apply { addView(box) }.also { pageScroll = it },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         if (composerOn(item)) {
             val hint = item.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Answer in your own words"
@@ -895,6 +1095,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Swipe left (dismiss) or right (later, 3 hours): the card leaves at once, with Undo. */
     private fun swipeAct(item: JSONObject, action: String) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
         val key = item.optString("key")
         hiddenHere.add(key)
         if (pageKey == key) closePage()
@@ -937,6 +1138,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Protocol 7 Later: the step leaves the cards for the quiet Later row at once; nothing closes and nothing is sent. */
     private fun putOff(item: JSONObject) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
         val key = item.optString("key")
         val body = JSONObject().put("key", key).put("version", item.optString("version"))
         hiddenHere.add(key)
@@ -963,6 +1165,8 @@ class InboxTab(private val host: MainActivity) : Tab {
      */
     private fun send(item: JSONObject, body: JSONObject, line: String, path: String, images: List<Attachments.Item> = emptyList(),
                      restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null) {
+        // 1.8.2: never act on a saved list. The composer already emptied its box, so the words and images go back.
+        if (fromCache) { restore?.invoke(); host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val key = item.optString("key")
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
@@ -1108,7 +1312,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         // the Needs you tab already names it and counts it, and the first card then lines up with the detail pane.
         // To-do (1.5.6) always shows its group headers: they carry the due order.
         if (single && shown.map { it.optString("group") }.distinct().size == 1 && shown.first().optString("group") != "defaulted") {
-            shown.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+            shown.forEach { list.addView(card(it).apply { alpha = if (stale || fromCache) 0.55f else 1f }) }
             return
         }
         val known = listOf("", "cos", "todo", "defaulted")
@@ -1120,7 +1324,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             val title = items.first().optString("group_title").ifBlank { fallback[g] ?: g }
             // 1.5.6: Going with default is always open (Abhi, Dec 11 2026: a folded row hid the Tab question).
             list.addView(groupHeader("$title · ${items.size}", collapsible = false, open = true))
-            items.forEach { list.addView(card(it).apply { alpha = if (stale) 0.55f else 1f }) }
+            items.forEach { list.addView(card(it).apply { alpha = if (stale || fromCache) 0.55f else 1f }) }
         }
     }
 
@@ -1143,7 +1347,26 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
+    // Last in the class on purpose: Kotlin runs initializers in order, and render() needs every field above
+    // (1.8.2 emulator pass: drawing from the first init block hit `cards` before it existed).
+    init {
+        // The last Inbox drawn here shows at once, dimmed, until the live list replaces it. It draws on the next frame,
+        // after shown() has sent the live request: drawing first held that request back by about 0.6 s on the
+        // emulator. A live list that already landed wins.
+        list.addView(Ui.text(host, "Loading…", 15f, pal.muted))
+        handler.post {
+            if (last == null) readSaved()?.let { saved ->
+                fromCache = true
+                lastOkAt = saved.first
+                savedVersion = saved.second.optString("version")
+                render(saved.second)
+            }
+        }
+    }
+
     companion object {
+        /** One thread for every save of the Inbox list (1.8.2). */
+        private val SAVER = java.util.concurrent.Executors.newSingleThreadExecutor()
         /** Groups whose note says where the card stands: going with its default, what you chose, or why it was kept. */
         val NOTE_GROUPS = setOf("defaulted", "answered", "kept")
         const val SETTLED = "This settled while you were typing: the worker went on with its default. Your answer will still reach it."
