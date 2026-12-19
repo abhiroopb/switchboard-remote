@@ -20,8 +20,20 @@ object OutboxLogic {
     const val SENT_SHOWN_MS = 10 * 60_000L
     /** A "Not sent" item stays until he removes it, or this long. */
     const val FLAGGED_KEPT_MS = 7 * 24 * 3600_000L
+    /** An item held longer than this is flagged, never sent: the laptop keeps sent ids for 7 days, so an older
+     *  resend could run twice, and the text is likely out of date (security review). */
+    const val HELD_MAX_MS = 6 * 24 * 3600_000L
+    const val TOO_OLD = "Held for more than 6 days, so it was not sent. Check it and send it again if it still applies."
     /** Each waiting item carries its images on the phone, at most this many. */
     const val MAX_IMAGES = 10
+    /** Tries that got an answer from the laptop (busy, refused, an error) before the item is flagged instead of
+     *  tried again, so one item the laptop keeps refusing never holds up everything behind it (code review). */
+    const val MAX_ANSWERED_TRIES = 5
+    /** The wait after a try that got no answer: the next poll or app action that reaches the laptop sends it. */
+    const val NO_ANSWER_WAIT_MS = 30_000L
+    /** Images uploaded for an item are named again on later tries for this long (the laptop keeps them 30 days),
+     *  so retries never use up the laptop's hourly image allowance. */
+    const val UPLOAD_REUSE_MS = 3 * 24 * 3600_000L
 
     const val QUEUED = "queued"
     const val SENDING = "sending"
@@ -58,6 +70,8 @@ object OutboxLogic {
         var images: List<String> = emptyList(),
         val card: String = "",
         var resultId: String = "",
+        var uploaded: List<String> = emptyList(),
+        var uploadedAt: Long = 0L,
     ) : Line {
         val text: String get() = if (textField.isEmpty()) "" else body.optString(textField)
         val editable: Boolean get() = textField.isNotEmpty() && state == QUEUED
@@ -67,6 +81,7 @@ object OutboxLogic {
             .put("title", title).put("field", textField).put("created_at", createdAt).put("state", state).put("note", note)
             .put("tries", tries).put("next_try_at", nextTryAt).put("done_at", doneAt).put("images", JSONArray(images))
             .put("card", card).put("result_id", resultId)
+            .put("uploaded", JSONArray(uploaded)).put("uploaded_at", uploadedAt)
 
         companion object {
             /** An item read back from the phone's file; null when it is not one this app wrote. */
@@ -80,7 +95,9 @@ object OutboxLogic {
                 return Item(id, j.optString("kind"), path, body, j.optString("title"), j.optString("field"),
                     j.optLong("created_at"), j.optString("state", QUEUED).let { if (it == SENDING) QUEUED else it },
                     j.optString("note"), j.optInt("tries"), j.optLong("next_try_at"), j.optLong("done_at"),
-                    images.take(MAX_IMAGES), j.optString("card"), j.optString("result_id"))
+                    images.take(MAX_IMAGES), j.optString("card"), j.optString("result_id"),
+                    strings(j.optJSONArray("uploaded")).filter { UPLOAD_ID.matches(it) }.take(MAX_IMAGES),
+                    j.optLong("uploaded_at"))
             }
         }
     }
@@ -89,6 +106,8 @@ object OutboxLogic {
     val PATHS = setOf("/api/cos/send", "/api/inbox/answer", "/api/inbox/dismiss", "/api/inbox/act", "/api/inbox/todo",
         "/api/session/send", "/api/workers/new")
     private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
+    private val UPLOAD_ID = Regex("^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
+    private fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
     private val IMAGE = Regex("^[A-Za-z0-9_-]{8,64}-\\d{1,2}\\.jpg$")
 
     /** Hold a new send instead of trying it now: the laptop missed its last check, or something already waits (so the
@@ -114,8 +133,12 @@ object OutboxLogic {
         val said = text.trim()
         return when {
             code in 200..299 -> Outcome.Sent(id)
-            code == 0 -> Outcome.Later("The laptop did not answer.", 0L)
+            code == 0 -> Outcome.Later("The laptop did not answer.", NO_ANSWER_WAIT_MS)
             code == -1 -> Outcome.Later("Not paired. Pair again from the menu; it sends after that.", 0L)
+            // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
+            tries + 1 >= MAX_ANSWERED_TRIES && (code == 429 || code == 404 || code == 403 || code >= 500 ||
+                state == "full" || state == "limited") ->
+                Outcome.NotSent(said.ifBlank { "The laptop kept refusing it (HTTP $code), so it was not sent." })
             // Rate limits and a full CoS outbox clear on their own: wait, then try again.
             code == 429 || state == "full" || state == "limited" -> Outcome.Later(said.ifBlank { "The laptop is busy." }, backoff(tries))
             code == 409 && state == "busy" -> Outcome.NotSent(said.ifBlank { "That ask was already answered. Nothing more was sent." })
@@ -138,6 +161,9 @@ object OutboxLogic {
         val first = items.firstOrNull { it.state == QUEUED } ?: return null
         return if (force || first.nextTryAt <= now) first else null
     }
+
+    /** A waiting item held past HELD_MAX_MS. */
+    fun tooOld(item: Line, now: Long): Boolean = item.state == QUEUED && now - item.createdAt > HELD_MAX_MS
 
     /** Drops sent items after SENT_SHOWN_MS and "Not sent" ones after FLAGGED_KEPT_MS. */
     fun <T : Line> prune(items: List<T>, now: Long): List<T> = items.filter {

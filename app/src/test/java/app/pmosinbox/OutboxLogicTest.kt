@@ -32,7 +32,9 @@ class OutboxLogicTest {
         assertEquals("j1", (OutboxLogic.outcome(202, "accepted", "", "j1", 0) as OutboxLogic.Outcome.Sent).resultId)
         assertTrue("again: already taken", OutboxLogic.outcome(200, "accepted", "", "j1", 3) is OutboxLogic.Outcome.Sent)
         // No answer, or not paired: wait, no backoff (the next answer from the laptop starts a run).
-        (OutboxLogic.outcome(0, "", "", "", 2) as OutboxLogic.Outcome.Later).let { assertEquals(0L, it.waitMs) }
+        (OutboxLogic.outcome(0, "", "", "", 2) as OutboxLogic.Outcome.Later).let { assertEquals(OutboxLogic.NO_ANSWER_WAIT_MS, it.waitMs) }
+        // No answer never counts toward the cap: the laptop may be off for days.
+        assertTrue(OutboxLogic.outcome(0, "", "", "", 40) is OutboxLogic.Outcome.Later)
         assertTrue(OutboxLogic.outcome(-1, "", "", "", 0) is OutboxLogic.Outcome.Later)
         // A card that changed or closed meanwhile is never applied: Not sent, in the laptop's words.
         val gone = OutboxLogic.outcome(409, "gone", "That item changed or was answered. Nothing was sent.", "", 0)
@@ -46,6 +48,11 @@ class OutboxLogicTest {
             assertTrue("$code $state", later is OutboxLogic.Outcome.Later)
             assertEquals("$code $state", 60_000L, (later as OutboxLogic.Outcome.Later).waitMs)
         }
+        // An answered refusal five times running is flagged, so it never holds up what is behind it (code review).
+        val capped = OutboxLogic.outcome(503, "failed", "Try again.", "", OutboxLogic.MAX_ANSWERED_TRIES - 1)
+        assertEquals("Try again.", (capped as OutboxLogic.Outcome.NotSent).why)
+        assertTrue(OutboxLogic.outcome(404, "", "", "", OutboxLogic.MAX_ANSWERED_TRIES - 1) is OutboxLogic.Outcome.NotSent)
+        assertTrue(OutboxLogic.outcome(503, "", "", "", OutboxLogic.MAX_ANSWERED_TRIES - 2) is OutboxLogic.Outcome.Later)
     }
 
     @Test fun backoffDoublesToFiveMinutes() {
@@ -63,6 +70,12 @@ class OutboxLogicTest {
         val notSent = L(title = "n", state = OutboxLogic.NOT_SENT)
         assertSame("a refused one never blocks the rest", c, OutboxLogic.next(listOf(notSent, c), now, force = false))
         assertNull(OutboxLogic.next(listOf(a, notSent), now, force = true))
+    }
+
+    @Test fun flagsItemsHeldPastSixDays() {
+        assertTrue(OutboxLogic.tooOld(L(createdAt = now - OutboxLogic.HELD_MAX_MS - 1), now))
+        assertFalse(OutboxLogic.tooOld(L(createdAt = now - OutboxLogic.HELD_MAX_MS + 60_000), now))
+        assertFalse(OutboxLogic.tooOld(L(createdAt = 0L, state = OutboxLogic.NOT_SENT), now))
     }
 
     @Test fun prunesSentAfterTenMinutesAndNotSentAfterAWeek() {

@@ -203,7 +203,16 @@ class MainActivity : LockedActivity() {
 
     /** 1.8.4 (rt-24fa529a1991): what waits on the phone while the laptop cannot be reached. */
     val outbox: Outbox by lazy { Outbox.get(this) }
-    private val outboxChanged: () -> Unit = { if (!isFinishing && ::status.isInitialized) refreshStatus() }
+    /** The tabs' outbox listeners live with this screen, never on the process-wide queue, so a closed or recreated
+     *  screen is never kept alive by it (code review). */
+    private val outboxTabs = mutableListOf<() -> Unit>()
+    fun onOutbox(l: () -> Unit) { outboxTabs.add(l) }
+    private val outboxChanged: () -> Unit = {
+        if (!isFinishing && !isDestroyed) {
+            if (::status.isInitialized) refreshStatus()
+            outboxTabs.toList().forEach { it() }
+        }
+    }
 
     private val inbox by lazy { InboxTab(this) }
     private val cos by lazy { CosTab(this) }

@@ -47,7 +47,7 @@ class CosTab(private val host: MainActivity) : Tab {
     init {
         chat.onFeed = { json -> reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray()) }
         chat.tailViews = { tail() }
-        host.outbox.listen { chat.refreshTail() }   // 1.8.4: a held message's line follows the queue
+        host.onOutbox { chat.refreshTail() }   // 1.8.4: a held message's line follows the queue
         chat.onOwnLongPress = { turn, anchor ->
             ownMenu(anchor, turn.optString("outbox_id"), turn.optString("pending"), turn.optString("text"), null)
         }

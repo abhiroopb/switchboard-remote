@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -140,6 +141,8 @@ class Outbox private constructor(private val app: Context) {
             } finally {
                 running.set(false)
             }
+            // A kick that came after the loop's last look and before running went false (code review).
+            if (again && waitingCount() > 0) kick()
         }
     }
 
@@ -148,9 +151,16 @@ class Outbox private constructor(private val app: Context) {
         val sent = mutableListOf<OutboxLogic.Item>()
         val notSent = mutableListOf<OutboxLogic.Item>()
         while (true) {
+            var flagged = false
             val item = synchronized(this) {
-                OutboxLogic.next(items, System.currentTimeMillis(), force)?.also { it.state = OutboxLogic.SENDING; save() }
-            } ?: break
+                val at = System.currentTimeMillis()
+                items.filter { OutboxLogic.tooOld(it, at) }.forEach {
+                    it.state = OutboxLogic.NOT_SENT; it.doneAt = at; it.note = OutboxLogic.TOO_OLD; notSent.add(it)
+                    flagged = true
+                }
+                OutboxLogic.next(items, at, force).also { it?.state = OutboxLogic.SENDING; if (it != null || flagged) save() }
+            }
+            if (item == null) { if (flagged) changed(); break }
             changed()
             val (code, json) = sendOne(item)
             val result = OutboxLogic.outcome(code, json.optString("state"), json.optString("text"), json.optString("id"), item.tries)
@@ -180,24 +190,32 @@ class Outbox private constructor(private val app: Context) {
         OutboxLogic.summary(sent, notSent, System.currentTimeMillis())?.let { (title, body) -> notify(title, body, notSent.isNotEmpty()) }
     }
 
-    /** One try: images up first (every try, so an upload the laptop dropped after a restart is never named), then the
-     *  post with the same client id, and the time he wrote it (the laptop tells CoS when it was held). */
+    /** One try: images up first, then the post with the same client id and the time he wrote it (the laptop tells
+     *  CoS when it was held). Images uploaded on an earlier try are named again (code review: re-uploading on every
+     *  try used up the laptop's hourly allowance), and uploaded again only when the laptop no longer has one. */
     private fun sendOne(item: OutboxLogic.Item): Pair<Int, JSONObject> {
         val api = Api(prefs)
         return try {
             val body = JSONObject(item.body.toString()).put("queued_at", item.createdAt)
-            if (item.images.isNotEmpty()) {
-                val ids = JSONArray()
-                for (name in item.images) {
-                    val bytes = File(dir, name).takeIf { it.isFile }?.readBytes()
-                        ?: return 400 to JSONObject().put("text", "An image held with this was lost on the phone. Nothing was sent.")
-                    val (c, j) = api.postBytes("/api/upload", bytes, "image/jpeg", 90)
-                    if (c != 200 || j.optString("id").isBlank()) return c to j
-                    ids.put(j.optString("id"))
-                }
-                body.put("images", ids)
+            if (item.images.isEmpty()) return api.postJson(item.path, body, timeoutS = 30)
+            val reuse = item.uploaded.size == item.images.size &&
+                System.currentTimeMillis() - item.uploadedAt < OutboxLogic.UPLOAD_REUSE_MS
+            if (reuse) {
+                val (c, j) = api.postJson(item.path, JSONObject(body.toString()).put("images", JSONArray(item.uploaded)), timeoutS = 30)
+                if (!(c == 400 && j.optString("text").contains("no longer on the laptop"))) return c to j
             }
-            api.postJson(item.path, body, timeoutS = 30)
+            val ids = mutableListOf<String>()
+            for (name in item.images) {
+                val bytes = File(dir, name).takeIf { it.isFile }?.readBytes()
+                    ?: return 400 to JSONObject().put("text", "An image held with this was lost on the phone. Nothing was sent.")
+                val (c, j) = api.postBytes("/api/upload", bytes, "image/jpeg", 90)
+                // The laptop's hourly image limit clears on its own: wait, never flag.
+                if (c == 400 && j.optString("text").startsWith("Too many images")) return 429 to j
+                if (c != 200 || j.optString("id").isBlank()) return c to j
+                ids.add(j.optString("id"))
+            }
+            synchronized(this) { item.uploaded = ids; item.uploadedAt = System.currentTimeMillis(); save() }
+            api.postJson(item.path, body.put("images", JSONArray(ids)), timeoutS = 30)
         } catch (e: Api.Unpaired) {
             -1 to JSONObject()
         } catch (e: Exception) {
@@ -233,7 +251,17 @@ class Outbox private constructor(private val app: Context) {
     // --- storage -------------------------------------------------------------------------------------------------
 
     private fun load() {
-        val arr = try { JSONArray(file.readText()) } catch (e: Exception) { JSONArray() }
+        val store = AtomicFile(file)
+        var damaged = false
+        val arr = try {
+            if (!file.exists() && !File(dir, "outbox.json.bak").exists()) JSONArray()
+            else JSONArray(String(store.readFully(), Charsets.UTF_8))
+        } catch (e: Exception) {
+            // Damaged (code review): set aside, and its images are kept rather than read as orphans.
+            damaged = true
+            try { file.renameTo(File(dir, "outbox.json.bad")) } catch (_: Exception) {}
+            JSONArray()
+        }
         val now = System.currentTimeMillis()
         synchronized(this) {
             items.clear()
@@ -241,7 +269,7 @@ class Outbox private constructor(private val app: Context) {
             items.retainAll(OutboxLogic.prune(items, now).toSet())
             // Image files no item names (a crash between writing them and saving the list) go.
             val named = items.flatMap { it.images }.toSet()
-            dir.listFiles()?.forEach { if (it.name.endsWith(".jpg") && it.name !in named) it.delete() }
+            if (!damaged) dir.listFiles()?.forEach { if (it.name.endsWith(".jpg") && it.name !in named) it.delete() }
         }
     }
 
@@ -251,12 +279,16 @@ class Outbox private constructor(private val app: Context) {
         val keep = OutboxLogic.prune(items, now)
         items.filter { it !in keep }.forEach { gone -> gone.images.forEach { File(dir, it).delete() } }
         items.retainAll(keep.toSet())
+        // AtomicFile syncs before it replaces the old file, so a power cut never leaves an empty list (code review).
+        val store = AtomicFile(file)
+        var out: java.io.FileOutputStream? = null
         try {
             dir.mkdirs()
-            val tmp = File(dir, "outbox.json.tmp")
-            tmp.writeText(JSONArray(items.map { it.toJson() }).toString())
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            out = store.startWrite()
+            out.write(JSONArray(items.map { it.toJson() }).toString().toByteArray(Charsets.UTF_8))
+            store.finishWrite(out)
         } catch (e: Exception) {
+            out?.let { store.failWrite(it) }
             // The list stays in memory; the next change writes it again.
         }
     }

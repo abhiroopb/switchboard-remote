@@ -65,6 +65,9 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private var last: JSONObject? = null
     private var detailRef: String? = null
+    // The task in the open worker tab, from the laptop (1.8.4): a held message names it, so a tab number handed to
+    // another task while it waited never gets it.
+    private var detailTask = ""
     private var phoneDetail: View? = null
     private val cards = HashMap<String, MaterialCardView>()
     /** A brief the laptop did not start, kept for the next sheet so nothing typed is lost. */
@@ -679,6 +682,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         // 1.8.2: a saved card's tab may be gone or reused by now, so its chat waits for the live lists (security review).
         if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         detailRef = ref
+        detailTask = ""
         chat?.stop()
         steers.clear()
         val enc = java.net.URLEncoder.encode(ref, "UTF-8")
@@ -692,6 +696,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
             "Message this worker", "worker:$ref", top, "This worker's tab has closed.", readKey = "w:$ref") { cv, text, images -> steer(cv, ref, text, images) }
         c.onFeed = { json ->
             json.optString("title").takeIf { it.isNotBlank() }?.let { titleView.text = it; c.name = it }
+            if (detailRef == ref) detailTask = json.optString("task_id")
             c.composer.setVisible(json.optBoolean("can_send", false))
         }
         c.tailViews = { steers.map { c.bubble("user", it.text, it.at, it.state, local = it.images, sending = it.state == "Sending…") } }
@@ -711,9 +716,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private fun steer(c: ChatView, ref: String, text: String, images: List<Attachments.Item>) {
         val clientId = java.util.UUID.randomUUID().toString()
+        val task = if (detailRef == ref) detailTask else ""
         // 1.8.4 (rt-24fa529a1991): held on the phone while the laptop is out of reach, sent in order once it is back.
         val hold = {
             val body = JSONObject().put("ref", ref).put("text", text).put("client_id", clientId)
+            if (task.isNotBlank()) body.put("task_id", task)
             val why = host.outbox.hold("session", "/api/session/send", body, "Message to ${c.name}", "text", images.map { it.jpeg })
             if (why == null) host.snack(view, HELD) else { c.composer.restore(text, images); host.snack(view, why) }
         }

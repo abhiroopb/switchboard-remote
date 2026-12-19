@@ -171,7 +171,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
         // 1.8.2: the saved list draws in the init block at the end of this class, once every field exists.
         // 1.8.4: a held answer that goes, is cancelled or is refused redraws the list (its card comes back or leaves).
-        host.outbox.listen { last?.let { render(it) }; if (host.outbox.heldCards().values.any { it.state == OutboxLogic.SENT }) poller.now() }
+        host.onOutbox { last?.let { render(it) }; if (host.outbox.heldCards().values.any { it.state == OutboxLogic.SENT }) poller.now() }
     }
 
     /** The saved list, or null. A file that is damaged or too old is deleted (security review: never kept for ever). */

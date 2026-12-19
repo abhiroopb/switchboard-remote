@@ -266,6 +266,7 @@ class InboxWatchService : Service() {
     private fun unpaired() {
         prefs.paired = false
         InboxCache.clearSaved(filesDir)   // 1.8.2: a revoke on the laptop takes the saved lists with it
+        Outbox.get(applicationContext).clear()   // 1.8.4: and what was held for it (security review)
         notifyPlain(CH_ASKS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
         running = false
         main.post { stopSelf() }
