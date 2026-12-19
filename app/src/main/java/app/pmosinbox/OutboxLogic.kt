@@ -104,7 +104,10 @@ object OutboxLogic {
 
     /** The routes a held item may go to: the same ones the laptop keeps client ids for. */
     val PATHS = setOf("/api/cos/send", "/api/inbox/answer", "/api/inbox/dismiss", "/api/inbox/act", "/api/inbox/todo",
-        "/api/session/send", "/api/workers/new")
+        "/api/session/send", "/api/workers/new",
+        // 1.9.0: a Wrong mark in the Nudges tab. The same mark twice is the same state on the laptop, so a resend is
+        // harmless. His yes to labels and archive is never held: it is for the run on screen (NudgesLogic.askBlocked).
+        NudgesLogic.WRONG)
     private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
     private val UPLOAD_ID = Regex("^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
     private fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
@@ -129,10 +132,12 @@ object OutboxLogic {
      * Sorts the laptop's answer. `code` is the HTTP status, 0 when no answer came (no network, a timeout), -1 when the
      * laptop says this device is no longer paired. The texts are the laptop's own when it gave one.
      */
-    fun outcome(code: Int, state: String, text: String, id: String, tries: Int): Outcome {
+    fun outcome(code: Int, state: String, text: String, id: String, tries: Int, path: String = ""): Outcome {
         val said = text.trim()
         return when {
             code in 200..299 -> Outcome.Sent(id)
+            // A Wrong mark for an email the backlog run no longer has (it was run again meanwhile): kept is pointless.
+            path == NudgesLogic.WRONG && code == 404 -> Outcome.NotSent(NUDGE_GONE)
             code == 0 -> Outcome.Later("The laptop did not answer.", NO_ANSWER_WAIT_MS)
             code == -1 -> Outcome.Later("Not paired. Pair again from Settings; it sends after that.", 0L)
             // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
@@ -149,6 +154,8 @@ object OutboxLogic {
             else -> Outcome.NotSent(said.ifBlank { "The laptop did not take it (HTTP $code). Nothing was sent." })
         }
     }
+
+    const val NUDGE_GONE = "That email is no longer in the backlog run, so the Wrong mark was not kept. Open Nudges to see the latest run."
 
     const val GONE = "The card changed or closed while this waited, so nothing was sent. Open the Inbox to answer the card as it is now."
 

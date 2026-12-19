@@ -21,8 +21,10 @@ object PreviewData {
         prefs.inboxCookie = "preview"
         prefs.lockEnabled = false
         prefs.lastOkAt = System.currentTimeMillis()
+        val app = context.applicationContext
         Api.preview = object : Api.Preview {
             override fun get(path: String): JSONObject = when {
+                path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
                 path.startsWith("/api/cos") -> cos()
@@ -47,6 +49,7 @@ object PreviewData {
             override fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
                 Thread.sleep(250)
                 return when {
+                    path.startsWith("/api/nudges/") -> NudgesPreview.post(app, path, body)
                     path == "/api/cos/send" -> 200 to JSONObject().put("state", "accepted").put("id", "p" + System.nanoTime())
                     path == "/api/inbox/swipe" -> 200 to JSONObject().put("state", body.optString("action"))
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")

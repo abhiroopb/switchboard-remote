@@ -35,8 +35,8 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 /**
- * Switchboard (PM OS Remote up to 1.1): the phone and tablet console for PM OS. Four tabs: Inbox (the asks waiting
- * on you, as native cards), CoS (native chat), Workers (every wmux tab, live, and a button to start a new worker),
+ * Switchboard (PM OS Remote up to 1.1): the phone and tablet console for PM OS. Five tabs: Inbox (the asks waiting
+ * on you, as native cards), Nudges (1.9.0: the backlog run of the nudge rules, Wrong marks and the labels ask), CoS (native chat), Workers (every wmux tab, live, and a button to start a new worker),
  * and wmux (the laptop's wmux console with a phone-keyboard compose bar). A bottom navigation bar on the phone; a
  * navigation rail and list-and-detail panes on the tablet. The app lock covers everything.
  *
@@ -211,6 +211,8 @@ class MainActivity : LockedActivity() {
     }
 
     private val inbox by lazy { InboxTab(this) }
+    /** 1.9.0 (nudges task 9, rt-24f8c2241fca): the Nudges tab, Backlog only. */
+    private val nudges by lazy { NudgesTab(this) }
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
     private val wmux by lazy { WmuxTab(this) }
@@ -361,6 +363,7 @@ class MainActivity : LockedActivity() {
         override fun handleOnBackPressed() {
             val handled = when (tabs.getOrNull(current)) {
                 inbox -> inbox.back()
+                nudges -> nudges.back()
                 workers -> workers.back()
                 wmux -> wmux.back()
                 else -> false
@@ -444,8 +447,11 @@ class MainActivity : LockedActivity() {
             addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
-        listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("CoS", R.drawable.ic_chat, 1),
-            Triple("Workers", R.drawable.ic_workers, 2), Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
+        // 1.9.0: Nudges sits next to the Inbox, as in design B (Abhi, Wed Dec 16 2026: "Lean b"). This is the bottom
+        // bar's limit: BottomNavigationView takes at most 5 items and throws on a sixth.
+        listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("Nudges", R.drawable.ic_nudges, TAB_NUDGES),
+            Triple("CoS", R.drawable.ic_chat, TAB_COS), Triple("Workers", R.drawable.ic_workers, TAB_WORKERS),
+            Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
             nav.menu.add(Menu.NONE, id, id, label).setIcon(icon)
         }
         nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
@@ -538,7 +544,7 @@ class MainActivity : LockedActivity() {
 
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
-            if (tabs.isEmpty()) tabs.addAll(listOf(inbox, cos, workers, wmux))
+            if (tabs.isEmpty()) tabs.addAll(listOf(inbox, nudges, cos, workers, wmux))   // in TAB_ order
             nav.visibility = View.VISIBLE
             if (setupShown || current < 0) {
                 setupShown = false
@@ -904,6 +910,9 @@ class MainActivity : LockedActivity() {
         private const val STATE_MIC_RATIONALE = "mic_rationale"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
-        const val TAB_WMUX = 3
+        const val TAB_NUDGES = 1
+        const val TAB_COS = 2
+        const val TAB_WORKERS = 3
+        const val TAB_WMUX = 4
     }
 }
