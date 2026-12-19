@@ -725,8 +725,14 @@ class InboxTab(private val host: MainActivity) : Tab {
             if (t == "Your step") pal.onGoldContainer else pal.onAccent), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(host, 6) })
         row.addView(head)
         val text = o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
+        val reason = o.optString("reason")
+        // What TalkBack reads for the row: the whole option once More has opened it (1.8.3 code review).
+        fun describe(open: Boolean) {
+            row.contentDescription = listOf("Option: $label", tags.joinToString(", "), if (open) text else text.take(200),
+                if (lean) "Why: $reason" else "").filter { it.isNotBlank() }.joinToString(". ")
+        }
         if (text.isNotBlank()) {
-            val lines = if (compact) 2 else 4
+            val lines = MoreLink.lines(compact)
             val body = TextView(host).apply {
                 this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
                 textSize = 14f * scale
@@ -737,26 +743,88 @@ class InboxTab(private val host: MainActivity) : Tab {
                 setPadding(0, Ui.dp(host, 4), 0, 0)
             }
             row.addView(body)
-            if (text.length > (if (compact) 110 else 260) || text.count { it == '\n' } >= lines) {
-                val more = Ui.button(host, "More", "text", compact = true) {}
-                more.setOnClickListener {
-                    val open = body.maxLines == lines
-                    body.maxLines = if (open) Int.MAX_VALUE else lines
-                    more.text = if (open) "Less" else "More"
-                }
-                more.setTextColor(ink)
-                row.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
+            moreLink(row, body, lines, ink, MoreLink.likelyCut(text, compact)) { open -> describe(open) }
         }
-        val reason = o.optString("reason")
         if (lean && reason.isNotBlank()) row.addView(Ui.text(host, "Why: $reason", 13f * scale, ink).apply {
             setPadding(0, Ui.dp(host, 4), 0, 0); alpha = 0.85f
         })
-        row.contentDescription = listOf("Option: $label", tags.joinToString(", "), text.take(200), if (lean) "Why: $reason" else "")
-            .filter { it.isNotBlank() }.joinToString(". ")
+        describe(false)
         ViewCompat.replaceAccessibilityAction(row, AccessibilityActionCompat.ACTION_CLICK, "Send this option", null)
         row.setOnClickListener { sendOption(item, o) }
         return row
+    }
+
+    /**
+     * The More link under a cut option text (1.8.3, see [MoreLink]): flush with the text's left edge, one line high,
+     * shown only once layout shows the text is really cut, with a 48 dp touch area from a delegate on the row.
+     */
+    private fun moreLink(row: LinearLayout, body: TextView, lines: Int, ink: Int, guess: Boolean, onToggle: (Boolean) -> Unit) {
+        val more = TextView(host).apply {
+            text = MoreLink.label(false)
+            textSize = 14f * scale
+            setTextColor(ink)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            includeFontPadding = body.includeFontPadding
+            setPadding(0, Ui.dp(host, MoreLink.GAP_DP), 0, 0)
+            contentDescription = MoreLink.spoken(false)
+            isClickable = true
+            isFocusable = true
+            // A ripple on tap and a focus mark for a keyboard, as the old button had (code review).
+            val ta = host.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            foreground = ta.getDrawable(0)
+            ta.recycle()
+            visibility = if (guess) View.VISIBLE else View.GONE
+        }
+        ViewCompat.setAccessibilityDelegate(more, object : androidx.core.view.AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = "android.widget.Button"
+            }
+        })
+        more.setOnClickListener {
+            val open = body.maxLines == lines
+            body.maxLines = if (open) Int.MAX_VALUE else lines
+            more.text = MoreLink.label(open)
+            more.contentDescription = MoreLink.spoken(open)
+            onToggle(open)
+        }
+        row.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // The real check: lay the text out at the body's width with no line limit, before a draw at a new width.
+        // It stays on while the card is shown, because the app rotates and resizes without rebuilding the Inbox
+        // (code review), and comes off when the card leaves the window, so a gone card is never held.
+        val check = object : android.view.ViewTreeObserver.OnPreDrawListener {
+            var measuredAt = -1
+            override fun onPreDraw(): Boolean {
+                val w = body.width - body.paddingLeft - body.paddingRight
+                if (w <= 0 || w == measuredAt || body.maxLines != lines) return true   // open text keeps its Less
+                measuredAt = w
+                val t = body.text
+                val full = android.text.StaticLayout.Builder.obtain(t, 0, t.length, body.paint, w)
+                    .setLineSpacing(body.lineSpacingExtra, body.lineSpacingMultiplier)
+                    .setIncludePad(body.includeFontPadding)
+                    .setBreakStrategy(body.breakStrategy)
+                    .setHyphenationFrequency(body.hyphenationFrequency)
+                    .build().lineCount
+                val want = if (MoreLink.cut(full, lines)) View.VISIBLE else View.GONE
+                if (more.visibility == want) return true
+                more.visibility = want
+                if (want == View.GONE) row.touchDelegate = null
+                return false   // skip this frame; the next one is laid out with the link shown or gone
+            }
+        }
+        body.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnPreDrawListener(check) }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnPreDrawListener(check) }
+        })
+        if (body.isAttachedToWindow) body.viewTreeObserver.addOnPreDrawListener(check)
+
+        // A 48 dp touch area (56 on a tablet) around the link, so a near miss never sends the option the row stands for.
+        // A gone view is not laid out, so this runs only while the link shows.
+        more.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+            val a = MoreLink.touchArea(l, t, r, b, Ui.touch(host), row.width, row.height)
+            row.touchDelegate = android.view.TouchDelegate(android.graphics.Rect(a[0], a[1], a[2], a[3]), v)
+        }
     }
 
     /** Buttons that are not choices. A laptop on protocol 7 sends none: Done and Later come from `dismissable`. */

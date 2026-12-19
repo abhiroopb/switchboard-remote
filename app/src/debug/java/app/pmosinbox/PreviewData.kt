@@ -163,7 +163,7 @@ object PreviewData {
                 JSONArray().put(opt("a", "You book the 9:40 AM", "The worker books the 9:40 AM train, arriving 12:05 PM. It is **12% cheaper** and leaves time for lunch.",
                         lean = true, reason = "Cheapest fare, and the only one with a lunch stop"))
                     .put(opt("b", "You book the 11:10 AM", "The worker books the 11:10 AM train, arriving 1:30 PM. You get a slower morning but miss the lunch booking."))
-                    .put(opt("c", "You wait", "Nothing is booked yet. The worker checks again tomorrow at 9 AM, and the held seats may go.", work = false)),
+                    .put(opt("c", "You wait", "Nothing is booked yet. The worker checks again tomorrow at 9 AM, and the held seats may go. If both trains sell out, it looks at the Sunday morning trains and the coach, sends you the two best by price and arrival time, and holds nothing until you answer.", work = false)),
                 body = "Fares checked this morning:\n\n1. **9:40 AM**: arrives 12:05 PM, two seats in coach 4\n2. **11:10 AM**: arrives 1:30 PM, two seats in coach 2\n\n- Both are refundable until Friday\n- Held until `6 PM` today"))
             .put(item("a2", "question", "🌱", "Garden Watering", "You decide on tonight's watering. Rain is forecast after midnight.", "35 min ago",
                 JSONArray().put(opt("a", "You water tonight", "The timer runs the back beds for 15 minutes at 8 PM."))
