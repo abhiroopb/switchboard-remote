@@ -47,6 +47,7 @@ class CosTab(private val host: MainActivity) : Tab {
     init {
         chat.onFeed = { json -> reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray()) }
         chat.tailViews = { tail() }
+        host.outbox.listen { chat.refreshTail() }   // 1.8.4: a held message's line follows the queue
         chat.onOwnLongPress = { turn, anchor ->
             ownMenu(anchor, turn.optString("outbox_id"), turn.optString("pending"), turn.optString("text"), null)
         }
@@ -64,7 +65,30 @@ class CosTab(private val host: MainActivity) : Tab {
         listOfNotNull(chat.last?.optJSONObject("dialog")?.let { dialogCard(it) }) + locals.map { m ->
             chat.bubble("user", m.text, m.at, label(m.state), local = m.images, sending = m.state == "sending",
                 onLong = { v -> ownMenu(v, m.id.orEmpty(), if (m.id == null) "" else localPending(m.state), m.text, m) })
-        }
+        } + held()
+
+    /** 1.8.4 (rt-24fa529a1991): messages held on the phone while the laptop could not be reached, after everything
+     *  else and in the order they will go. A sent one shows here until the laptop's feed carries it. Holding one
+     *  opens the Held list, where it can be edited or cancelled. */
+    private fun held(): List<View> {
+        val now = System.currentTimeMillis()
+        val inFeed = (chat.last?.optJSONArray("outbox") ?: JSONArray()).let { o -> (0 until o.length()).map { o.getJSONObject(it).optString("id") }.toSet() }
+        return host.outbox.all().filter { it.kind == "cos" && !(it.state == OutboxLogic.SENT && (it.resultId in inFeed || now - it.doneAt > 30_000)) }
+            .map { item ->
+                chat.bubble("user", item.text.ifBlank { "(image)" }, chat.time(Instant.ofEpochMilli(item.createdAt).toString()),
+                    OutboxLogic.stateLine(item, now) { at -> android.text.format.DateFormat.getTimeFormat(host).format(java.util.Date(at)) },
+                    sending = item.state == OutboxLogic.SENDING, onLong = { OutboxSheet(host).show() })
+            }
+    }
+
+    /** Keep a message on the phone until the laptop answers (1.8.4). True when held; false gives it back to the box. */
+    private fun hold(text: String, clientId: String, images: List<Attachments.Item>): Boolean {
+        val body = JSONObject().put("text", text).put("client_id", clientId)
+        val title = "Message to CoS" + if (images.isEmpty()) "" else " with ${images.size} image${if (images.size > 1) "s" else ""}"
+        val why = host.outbox.hold("cos", "/api/cos/send", body, title, "text", images.map { it.jpeg })
+        if (why != null) host.snack(view, why)
+        return why == null
+    }
 
     // --- a dialog holding the CoS pane (1.7.0, rt-dcb44fd9645b) -----------------------------------------------------
     // Abhi, Dec 12 2026 ~11:00 AM PT: "How do I respond to this in CoS? I don't even see the message in switchboard."
@@ -253,11 +277,18 @@ class CosTab(private val host: MainActivity) : Tab {
     private fun doSend(text: String, images: List<Attachments.Item>) {
         val clientId = ChatLogic.clientIdFor(text, keptId)
         keptId = null
+        // 1.8.4: the laptop missed its last check, or something already waits: hold it now, in order, no 15 s wait.
+        if (host.outbox.holdFirst()) {
+            if (hold(text, clientId, images)) { chat.refreshTail(); chat.toEnd(); host.outbox.kick() }
+            else chat.composer.restore(text, images)
+            return
+        }
         val m = Local(text, chat.time(Instant.now().toString()), null, "sending", images)
         locals.add(m)
         chat.refreshTail()
         chat.toEnd()
         Thread {
+            var offline = false
             val (state, id, why) = try {
                 // Images go up first (each once, even across a retry); the message then names them by id.
                 val ids = chat.composer.attach.upload(images)
@@ -278,13 +309,20 @@ class CosTab(private val host: MainActivity) : Tab {
                 Triple("failed", null, "Not paired. Open the menu and pair again.")
             } catch (e: Api.Failed) {
                 Triple("failed", null, e.message ?: "The image did not upload.")
+            } catch (e: java.io.IOException) {
+                offline = true   // no answer (or it was lost): held with this client id, so it never goes twice
+                Triple("failed", null, "")
             } catch (e: Exception) {
                 Triple("failed", null, "Not sent: cannot reach the laptop. Is Tailscale on?")
             }
             host.runOnUiThread {
                 m.id = id
                 m.state = state
-                if (state == "failed") {
+                if (offline) {
+                    locals.remove(m)
+                    if (hold(text, clientId, images)) host.snack(view, HELD)
+                    else chat.composer.restore(m.text, images)
+                } else if (state == "failed") {
                     keptId = text to clientId
                     locals.remove(m)
                     chat.composer.restore(m.text, images)   // never lose what was typed, nor what was attached
@@ -296,6 +334,9 @@ class CosTab(private val host: MainActivity) : Tab {
         }.start()
     }
 }
+
+/** 1.8.4: what a send that waits on the phone says. */
+const val HELD = "The laptop can't be reached, so this is held on the phone. It sends when the laptop is back."
 
 /** A screen in the navigation bar or rail. */
 interface Tab {

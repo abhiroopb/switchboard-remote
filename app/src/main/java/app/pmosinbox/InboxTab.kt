@@ -170,6 +170,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             frame.addView(Ui.column(left, 640))
         }
         // 1.8.2: the saved list draws in the init block at the end of this class, once every field exists.
+        // 1.8.4: a held answer that goes, is cancelled or is refused redraws the list (its card comes back or leaves).
+        host.outbox.listen { last?.let { render(it) }; if (host.outbox.heldCards().values.any { it.state == OutboxLogic.SENT }) poller.now() }
     }
 
     /** The saved list, or null. A file that is damaged or too old is deleted (security review: never kept for ever). */
@@ -409,8 +411,11 @@ class InboxTab(private val host: MainActivity) : Tab {
         // One section per card (1.5.6, rt-6fba775f0425): the laptop enforces it; a card id that still comes twice
         // shows once, in the first section that has it (Needs you, Done, Dismissed, To-do).
         val placed = HashSet<String>()
+        // 1.8.4: a card whose answer is held on the phone stays out of the list, its line in its place, until the
+        // answer goes (the laptop's own row takes over) or is cancelled (the card comes back).
+        val heldHere = host.outbox.heldCards()
         val visible = { items: List<JSONObject> -> items.filter { val k = it.optString("key")
-            k !in pending && k !in hiddenHere && placed.add(it.optString("card_id").ifBlank { k }) } }
+            k !in pending && k !in hiddenHere && k !in heldHere && placed.add(it.optString("card_id").ifBlank { k }) } }
         val needs = visible(needs(json))
         val done = visible(arr(json, "done"))
         val dismissed = visible(arr(json, "dismissed"))
@@ -420,7 +425,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         // this device has just sent or swiped. The section label counts the cards it shows, so the two always match
         // what is on screen ("Going with default" cards sit in Needs you but wait on nobody).
         val waitsHere = { it: JSONObject -> it.optString("group") != "defaulted" }
-        val goneHere = needs(json).count { val k = it.optString("key"); waitsHere(it) && (k in pending || k in hiddenHere) }
+        val goneHere = needs(json).count { val k = it.optString("key"); waitsHere(it) && (k in pending || k in hiddenHere || k in heldHere) }
         val counts = json.optJSONObject("counts")
         val badgeN = (counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", -1)?.takeIf { it >= 0 })
             ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.count(waitsHere)
@@ -456,6 +461,11 @@ class InboxTab(private val host: MainActivity) : Tab {
             if (state == "sending" || state == "failed" || (state == "sent" && ours)) list.addView(statusLine(j.optString("text"), state))
         }
         pending.values.forEach { list.addView(statusLine(it.text(), "sending")) }
+        heldHere.values.forEach { list.addView(statusLine(when (it.state) {
+            OutboxLogic.SENDING -> "Sending now: ${it.title}"
+            OutboxLogic.SENT -> "Sent: ${it.title}"
+            else -> "Held on the phone: ${it.title}. It sends when the laptop is back."
+        }, if (it.state == OutboxLogic.SENT) "sent" else "sending").apply { setOnClickListener { OutboxSheet(host).show() } }) }
 
         val shown = when (section) { "done" -> done; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
         if (shown.isEmpty()) list.addView(empty())
@@ -1198,6 +1208,12 @@ class InboxTab(private val host: MainActivity) : Tab {
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         val body = JSONObject().put("text", text).put("client_id", clientId)
         mine[clientId] = System.currentTimeMillis()
+        // 1.8.4: held on the phone while the laptop is out of reach (or when something already waits).
+        val holdTodo = {
+            val why = host.outbox.hold("todo", "/api/inbox/todo", body, "New to-do", "text")
+            if (why == null) host.snack(frame, HELD) else { todoComposer.restore(text, emptyList()); host.snack(frame, why) }
+        }
+        if (host.outbox.holdFirst()) { holdTodo(); host.outbox.kick(); return }
         host.snack(frame, "Adding: $text")
         Thread {
             var code = 0
@@ -1206,10 +1222,12 @@ class InboxTab(private val host: MainActivity) : Tab {
                 if (wait > 0) try { Thread.sleep(wait) } catch (e: InterruptedException) { }
                 code = try { host.api.postJson("/api/inbox/todo", body, timeoutS = 20).also { json = it.second }.first }
                     catch (e: Api.Unpaired) { -1 } catch (e: Exception) { 0 }
-                if (code != 0 && code < 500) break
+                if (code == 0) break   // 1.8.4: no answer: held (the queue retries, the client id stops a double)
+                if (code < 500) break
             }
             host.runOnUiThread {
                 when {
+                    code == 0 -> holdTodo()
                     code in 200..299 -> json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
                     code == 0 || code >= 500 -> host.snack(frame, "Not confirmed: the laptop did not answer. Check the list before adding it again.")
                     else -> {
@@ -1294,8 +1312,10 @@ class InboxTab(private val host: MainActivity) : Tab {
      */
     private fun send(item: JSONObject, body: JSONObject, line: String, path: String, images: List<Attachments.Item> = emptyList(),
                      restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null) {
-        // 1.8.2: never act on a saved list. The composer already emptied its box, so the words and images go back.
-        if (fromCache) { restore?.invoke(); host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
+        // 1.8.2: never act on a saved list while the live one is coming. The composer already emptied its box, so the
+        // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
+        // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
+        if (fromCache && !host.outbox.holdFirst()) { restore?.invoke(); host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val key = item.optString("key")
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
@@ -1325,11 +1345,16 @@ class InboxTab(private val host: MainActivity) : Tab {
     private fun post(item: JSONObject, body: JSONObject, path: String, mark: Pending, images: List<Attachments.Item>,
                      restore: (() -> Unit)?, accepted: (() -> Unit)?) {
         val key = item.optString("key")
+        // 1.8.4 (rt-24fa529a1991): the laptop missed its last check, or something already waits: held now, in order.
+        if (host.outbox.holdFirst()) { holdAnswer(item, body, mark, path, images, restore, accepted); return }
         Thread {
             if (images.isNotEmpty()) {
                 // Images go up first; the answer then names them by id. A failed upload gives back the draft and images.
                 val ids = try {
                     Attachments(host) {}.upload(images)
+                } catch (e: java.io.IOException) {
+                    host.runOnUiThread { holdAnswer(item, body, mark, path, images, restore, accepted) }   // 1.8.4
+                    return@Thread
                 } catch (e: Exception) {
                     host.runOnUiThread {
                         if (pending[key] === mark) pending.remove(key)
@@ -1363,6 +1388,9 @@ class InboxTab(private val host: MainActivity) : Tab {
                 }
                 if (code == 0) lost = true
                 val unknown = code == 0 || (lost && code >= 500)
+                // 1.8.4: no answer at all: held on the phone with this client id, which the laptop keeps for 7 days, so
+                // an answer that did get through is never sent twice. The queue does the retrying from here.
+                if (code == 0) break
                 if (!unknown || attempt == waits.size) break
                 host.runOnUiThread { mark.checking = true; last?.let { render(it) } }
                 try { Thread.sleep(waits[attempt]) } catch (e: InterruptedException) { }
@@ -1396,9 +1424,8 @@ class InboxTab(private val host: MainActivity) : Tab {
                         pageBanner?.takeIf { pageBannerKey == key }?.apply { text = ANSWERED; visibility = View.VISIBLE }
                     }
                     code == 0 || (lost && code >= 500) -> {
-                        if (pending[key] === mark) pending.remove(key)
-                        last?.let { render(it) }
-                        host.snack(frame, "Not confirmed: the laptop did not answer for a minute. Check CoS before sending again.")
+                        body.remove("images")   // the queue uploads its own copies when it sends
+                        holdAnswer(item, body, mark, path, images, restore, accepted)
                     }
                     else -> {
                         if (pending[key] === mark) pending.remove(key)
@@ -1410,6 +1437,29 @@ class InboxTab(private val host: MainActivity) : Tab {
                 poller.now()
             }
         }.start()
+    }
+
+    /**
+     * 1.8.4 (rt-24fa529a1991): keep an answer or button on the phone until the laptop answers. The card leaves the
+     * list with a "Held on the phone" line in its place; the laptop checks the card's version when it arrives, so an
+     * answer to a card that changed or closed meanwhile is refused and shows as "Not sent", never applied to the
+     * newer card. Main thread. When it cannot be held, the words go back to the box, as before.
+     */
+    private fun holdAnswer(item: JSONObject, body: JSONObject, mark: Pending, path: String, images: List<Attachments.Item>,
+                           restore: (() -> Unit)?, accepted: (() -> Unit)?) {
+        val key = item.optString("key")
+        if (pending[key] === mark) pending.remove(key)
+        val field = if (body.has("text")) "text" else ""
+        val title = OutboxLogic.titleFor(mark.line, item.optString("title").ifBlank { item.optString("summary") })
+        val why = host.outbox.hold("answer", path, body, title, field, images.map { it.jpeg }, card = key)
+        if (why == null) {
+            accepted?.invoke()
+            host.snack(frame, HELD)
+        } else {
+            restore?.invoke()
+            host.snack(frame, why)
+        }
+        last?.let { render(it) }
     }
 
     /** The open question left the list: the page stays, with a line saying so. */

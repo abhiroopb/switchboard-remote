@@ -710,12 +710,20 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     private fun steer(c: ChatView, ref: String, text: String, images: List<Attachments.Item>) {
+        val clientId = java.util.UUID.randomUUID().toString()
+        // 1.8.4 (rt-24fa529a1991): held on the phone while the laptop is out of reach, sent in order once it is back.
+        val hold = {
+            val body = JSONObject().put("ref", ref).put("text", text).put("client_id", clientId)
+            val why = host.outbox.hold("session", "/api/session/send", body, "Message to ${c.name}", "text", images.map { it.jpeg })
+            if (why == null) host.snack(view, HELD) else { c.composer.restore(text, images); host.snack(view, why) }
+        }
+        if (host.outbox.holdFirst()) { hold(); host.outbox.kick(); return }
         val m = Steer(text, c.time(java.time.Instant.now().toString()), images, "Sending…")
         steers.add(m)
         c.refreshTail()
         c.toEnd()
-        val clientId = java.util.UUID.randomUUID().toString()
         Thread {
+            var offline = false
             val (ok, why) = try {
                 val ids = c.composer.attach.upload(images)
                 val body = JSONObject().put("ref", ref).put("text", text).put("client_id", clientId)
@@ -726,12 +734,18 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 false to "Not paired. Open the menu and pair again."
             } catch (e: Api.Failed) {
                 false to (e.message ?: "The image did not upload.")
+            } catch (e: java.io.IOException) {
+                offline = true
+                false to ""
             } catch (e: Exception) {
                 false to "Not sent: cannot reach the laptop. Is Tailscale on?"
             }
             host.runOnUiThread {
                 if (ok) {
                     m.state = "Delivered"
+                } else if (offline) {
+                    steers.remove(m)
+                    hold()
                 } else {
                     steers.remove(m)
                     c.composer.restore(text, images)
@@ -849,7 +863,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
             host.track(MaterialAlertDialogBuilder(host)
                 .setTitle("Start this worker?")
                 .setMessage("In $where:\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
-                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug) }
+                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug, where) }
                 .setNegativeButton("Edit", null)
                 .show())
         }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = Ui.dp(host, 8) })
@@ -862,21 +876,36 @@ class WorkersTab(private val host: MainActivity) : Tab {
         brief.requestFocus()
     }
 
-    private fun launch(brief: String, slug: String) {
+    private fun launch(brief: String, slug: String, where: String) {
         frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
         val images = draftImages.items.toList()
+        // 1.8.4 (rt-24fa529a1991): a client id, so a start the laptop took just as the link dropped never starts twice,
+        // and a start held on the phone while the laptop is out of reach.
+        val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val hold = {
+            val body = JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId)
+            val why = host.outbox.hold("launch", "/api/workers/new", body, "New worker in $where", "brief", images.map { it.jpeg })
+            if (why == null) { draftImages.clear(); draft = ""; host.snack(frame, HELD) }
+            else { draft = brief; host.snack(frame, why) }
+        }
+        if (host.outbox.holdFirst()) { hold(); host.outbox.kick(); return }
         Thread {
+            var offline = false
             val (code, json) = try {
                 val ids = draftImages.upload(images)   // each image once, even when the start is retried
-                val body = JSONObject().put("brief", brief).put("workstream", slug)
+                val body = JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId)
                 if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
                 host.api.postJson("/api/workers/new", body, 20)
             } catch (e: Api.Failed) {
                 0 to JSONObject().put("text", e.message ?: "The image did not upload.")
+            } catch (e: java.io.IOException) {
+                offline = true
+                0 to JSONObject()
             } catch (e: Exception) {
                 0 to JSONObject().put("text", "Not started: cannot reach the laptop. Is Tailscale on?")
             }
             host.runOnUiThread {
+                if (offline) { hold(); poller.now(); return@runOnUiThread }
                 if (code == 202) draftImages.clear()
                 draft = if (code == 202) "" else brief
                 if (code != 202) {

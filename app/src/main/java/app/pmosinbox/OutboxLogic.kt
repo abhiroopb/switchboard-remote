@@ -1,0 +1,202 @@
+package app.pmosinbox
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The offline queue's rules (Switchboard 1.8.4, rt-24fa529a1991). Abhi, Sat Dec 19 2026 ~3:00 PM MYT: "if my laptop is
+ * offline tasks should be able to be queued for later". While the laptop cannot be reached, what he sends (a CoS
+ * message, an Inbox answer or button, a to-do, a message to a worker, a new worker) waits on the phone as "Held on the
+ * phone", where he can edit or cancel it, and goes in the order he sent it once the laptop answers. Each keeps the
+ * client id it got when he pressed Send, and the laptop keeps every id it accepted for 7 days (inbox_server
+ * remember_sent), so a send that got through just as the link dropped is never done twice. An answer to a card that
+ * changed or closed meanwhile is refused by the laptop (it checks the card's version) and shows here as "Not sent",
+ * never applied to the newer card. Pure logic, so it is unit tested; Outbox keeps the items and sends them.
+ */
+object OutboxLogic {
+    /** At most this many items wait at once; Send then says the queue is full instead of holding more. */
+    const val MAX_ITEMS = 40
+    /** A sent item stays in the list this long as "Sent", so he sees it went. */
+    const val SENT_SHOWN_MS = 10 * 60_000L
+    /** A "Not sent" item stays until he removes it, or this long. */
+    const val FLAGGED_KEPT_MS = 7 * 24 * 3600_000L
+    /** Each waiting item carries its images on the phone, at most this many. */
+    const val MAX_IMAGES = 10
+
+    const val QUEUED = "queued"
+    const val SENDING = "sending"
+    const val SENT = "sent"
+    const val NOT_SENT = "not_sent"
+
+    /** The part of a held item the rules read (plain values, so the unit tests need no JSON). */
+    interface Line {
+        val title: String
+        val createdAt: Long
+        val state: String
+        val note: String
+        val tries: Int
+        val nextTryAt: Long
+        val doneAt: Long
+        val waiting: Boolean get() = state == QUEUED || state == SENDING
+    }
+
+    /** What he sent and where it goes. `field` is the body's editable text ("text" or "brief"), empty when the item is
+     *  a button or option that cannot be edited. `card` is the Inbox card key an answer is for. */
+    data class Item(
+        val id: String,
+        val kind: String,
+        val path: String,
+        val body: JSONObject,
+        override val title: String,
+        val textField: String,
+        override val createdAt: Long,
+        override var state: String = QUEUED,
+        override var note: String = "",
+        override var tries: Int = 0,
+        override var nextTryAt: Long = 0L,
+        override var doneAt: Long = 0L,
+        var images: List<String> = emptyList(),
+        val card: String = "",
+        var resultId: String = "",
+    ) : Line {
+        val text: String get() = if (textField.isEmpty()) "" else body.optString(textField)
+        val editable: Boolean get() = textField.isNotEmpty() && state == QUEUED
+        val cancellable: Boolean get() = state == QUEUED || state == NOT_SENT || state == SENT
+
+        fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("path", path).put("body", body)
+            .put("title", title).put("field", textField).put("created_at", createdAt).put("state", state).put("note", note)
+            .put("tries", tries).put("next_try_at", nextTryAt).put("done_at", doneAt).put("images", JSONArray(images))
+            .put("card", card).put("result_id", resultId)
+
+        companion object {
+            /** An item read back from the phone's file; null when it is not one this app wrote. */
+            fun fromJson(j: JSONObject): Item? {
+                val id = j.optString("id")
+                val path = j.optString("path")
+                if (!ID.matches(id) || path !in PATHS) return null
+                val body = j.optJSONObject("body") ?: return null
+                val imgs = j.optJSONArray("images")
+                val images = (0 until (imgs?.length() ?: 0)).map { imgs!!.optString(it) }.filter { IMAGE.matches(it) }
+                return Item(id, j.optString("kind"), path, body, j.optString("title"), j.optString("field"),
+                    j.optLong("created_at"), j.optString("state", QUEUED).let { if (it == SENDING) QUEUED else it },
+                    j.optString("note"), j.optInt("tries"), j.optLong("next_try_at"), j.optLong("done_at"),
+                    images.take(MAX_IMAGES), j.optString("card"), j.optString("result_id"))
+            }
+        }
+    }
+
+    /** The routes a held item may go to: the same ones the laptop keeps client ids for. */
+    val PATHS = setOf("/api/cos/send", "/api/inbox/answer", "/api/inbox/dismiss", "/api/inbox/act", "/api/inbox/todo",
+        "/api/session/send", "/api/workers/new")
+    private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
+    private val IMAGE = Regex("^[A-Za-z0-9_-]{8,64}-\\d{1,2}\\.jpg$")
+
+    /** Hold a new send instead of trying it now: the laptop missed its last check, or something already waits (so the
+     *  order he sent things in holds). */
+    fun holdFirst(lastOkAt: Long, failSince: Long, waiting: Int): Boolean =
+        waiting > 0 || (failSince > 0 && failSince >= lastOkAt)
+
+    /** What one try at sending an item came to. */
+    sealed class Outcome {
+        /** The laptop took it (or had already taken it: the same client id again). */
+        class Sent(val resultId: String) : Outcome()
+        /** The laptop said no for good: a card that changed or closed, a refused line. Never tried again. */
+        class NotSent(val why: String) : Outcome()
+        /** Try again after `waitMs`, and stop for now: later items wait behind it, in order. */
+        class Later(val why: String, val waitMs: Long) : Outcome()
+    }
+
+    /**
+     * Sorts the laptop's answer. `code` is the HTTP status, 0 when no answer came (no network, a timeout), -1 when the
+     * laptop says this device is no longer paired. The texts are the laptop's own when it gave one.
+     */
+    fun outcome(code: Int, state: String, text: String, id: String, tries: Int): Outcome {
+        val said = text.trim()
+        return when {
+            code in 200..299 -> Outcome.Sent(id)
+            code == 0 -> Outcome.Later("The laptop did not answer.", 0L)
+            code == -1 -> Outcome.Later("Not paired. Pair again from the menu; it sends after that.", 0L)
+            // Rate limits and a full CoS outbox clear on their own: wait, then try again.
+            code == 429 || state == "full" || state == "limited" -> Outcome.Later(said.ifBlank { "The laptop is busy." }, backoff(tries))
+            code == 409 && state == "busy" -> Outcome.NotSent(said.ifBlank { "That ask was already answered. Nothing more was sent." })
+            code == 409 -> Outcome.NotSent(said.ifBlank { GONE })
+            code == 404 -> Outcome.Later("The laptop's server is older than this app. It sends once the laptop updates.", backoff(tries))
+            code == 403 -> Outcome.Later("The laptop refused the request for now. It tries again.", backoff(tries))
+            code >= 500 -> Outcome.Later("The laptop is busy (HTTP $code).", backoff(tries))
+            else -> Outcome.NotSent(said.ifBlank { "The laptop did not take it (HTTP $code). Nothing was sent." })
+        }
+    }
+
+    const val GONE = "The card changed or closed while this waited, so nothing was sent. Open the Inbox to answer the card as it is now."
+
+    /** 30 s, 1, 2, 4 min, then every 5 min. */
+    fun backoff(tries: Int): Long = (30_000L shl tries.coerceIn(0, 4)).coerceAtMost(300_000L)
+
+    /** The next item to send, in the order he sent them: the first one waiting. Null when there is none, or when it
+     *  must wait out its backoff (the ones behind it wait too). `force` (Send now) skips the backoff. */
+    fun <T : Line> next(items: List<T>, now: Long, force: Boolean): T? {
+        val first = items.firstOrNull { it.state == QUEUED } ?: return null
+        return if (force || first.nextTryAt <= now) first else null
+    }
+
+    /** Drops sent items after SENT_SHOWN_MS and "Not sent" ones after FLAGGED_KEPT_MS. */
+    fun <T : Line> prune(items: List<T>, now: Long): List<T> = items.filter {
+        when (it.state) {
+            SENT -> now - it.doneAt < SENT_SHOWN_MS
+            NOT_SENT -> now - it.doneAt < FLAGGED_KEPT_MS
+            else -> true
+        }
+    }
+
+    /** One line for an item's state, the same in the list, a CoS bubble and an Inbox card's place. */
+    fun stateLine(item: Line, now: Long, clock: (Long) -> String): String = when (item.state) {
+        QUEUED -> "Held on the phone since ${clock(item.createdAt)}. It sends when the laptop is back." +
+            (if (item.tries > 0 && item.note.isNotBlank()) " Last try: ${item.note}" else "")
+        SENDING -> "Sending now…"
+        SENT -> "Sent at ${clock(item.doneAt)}."
+        else -> "Not sent: ${item.note.ifBlank { GONE }}"
+    }
+
+    /** The header's short count: "2 held" while something waits, "1 not sent" when only refusals are left. */
+    fun headerCount(items: List<Line>): String {
+        val held = items.count { it.waiting }
+        val notSent = items.count { it.state == NOT_SENT }
+        return listOfNotNull(if (held > 0) "$held held" else null, if (notSent > 0) "$notSent not sent" else null)
+            .joinToString(" · ")
+    }
+
+    /** A held Inbox answer's title, from the line the Inbox showed when it was sent ("Sending to Nudges: b · Weekly")
+     *  and the card's own title, so the Held list says what it answers. */
+    fun titleFor(line: String, card: String): String {
+        val l = line.trim()
+        val head = when {
+            l.startsWith("Sending your answer") -> "Your answer" + l.removePrefix("Sending your answer")
+            l.startsWith("Sending to ") -> "To " + l.removePrefix("Sending to ")
+            l.startsWith("Closing ") -> "Close " + l.removePrefix("Closing ")
+            l.startsWith("Marking ") -> "Mark " + l.removePrefix("Marking ")
+            else -> l
+        }.removeSuffix("…")
+        val c = card.trim().lineSequence().firstOrNull().orEmpty().take(80)
+        return if (c.isEmpty() || head.contains(c)) head else "$head · $c"
+    }
+
+    /** The edited text, cut the way the box that wrote it cuts. Null when it is empty (cancel it instead). */
+    fun edited(field: String, text: String): String? {
+        val t = text.trim()
+        if (t.isEmpty()) return null
+        return t.take(if (field == "brief") 4000 else 2000)
+    }
+
+    /** What a sent run tells him in one notification, or null for none (all of it went within 2 minutes, while he
+     *  watched). */
+    fun summary(sent: List<Line>, notSent: List<Line>, now: Long): Pair<String, String>? {
+        val late = sent.filter { now - it.createdAt > 120_000L }
+        return when {
+            notSent.isNotEmpty() -> (if (notSent.size == 1) "1 held item was not sent" else "${notSent.size} held items were not sent") to
+                notSent.joinToString("\n") { "${it.title}: ${it.note.ifBlank { GONE }}" }
+            late.isNotEmpty() -> (if (late.size == 1) "Sent 1 held item" else "Sent ${late.size} held items") to
+                late.joinToString("\n") { it.title }
+            else -> null
+        }
+    }
+}

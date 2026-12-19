@@ -1,0 +1,277 @@
+package app.pmosinbox
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The offline queue (Switchboard 1.8.4, rt-24fa529a1991): what he sends while the laptop cannot be reached, kept in
+ * the app's private storage (backups off, behind the app lock) with its images, and sent in order once the laptop
+ * answers. One per app process, so the watch service sends it with the app closed. The rules are in OutboxLogic.
+ *
+ * Sending starts when anything in the app reaches the laptop (Api.onReached), when the watch service's poll does, on
+ * app open, and on Send now. One item at a time, oldest first; a try that gets no answer stops the run, so nothing is
+ * sent out of order. The run happens on one background thread; the list is saved after every change.
+ */
+class Outbox private constructor(private val app: Context) {
+
+    private val prefs = Prefs(app)
+    private val dir = File(app.filesDir, "outbox")
+    private val file = File(dir, "outbox.json")
+    private val items = mutableListOf<OutboxLogic.Item>()
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = mutableListOf<() -> Unit>()
+    private val running = AtomicBoolean(false)
+    @Volatile private var again = false
+    @Volatile private var againForced = false
+
+    init { load() }
+
+    // --- the list ------------------------------------------------------------------------------------------------
+
+    fun all(): List<OutboxLogic.Item> = synchronized(this) { items.map { it.copy() } }
+    fun waitingCount(): Int = synchronized(this) { items.count { it.waiting } }
+    fun headerCount(): String = synchronized(this) { OutboxLogic.headerCount(items) }
+
+    /** Hold a new send instead of trying it now (OutboxLogic.holdFirst). */
+    fun holdFirst(): Boolean = OutboxLogic.holdFirst(prefs.lastOkAt, prefs.reachFailSince, waitingCount())
+
+    /** Inbox card keys with an answer held here (or sent in the last minute, until the laptop's list moves the card),
+     *  and the item whose line shows in the card's place. */
+    fun heldCards(): Map<String, OutboxLogic.Item> = synchronized(this) {
+        val now = System.currentTimeMillis()
+        items.filter { it.card.isNotEmpty() && (it.waiting || (it.state == OutboxLogic.SENT && now - it.doneAt < 60_000L)) }
+            .associateBy { it.card }
+    }
+
+    /** Called on the main thread after any change. */
+    fun listen(l: () -> Unit) { synchronized(listeners) { listeners.add(l) } }
+    fun unlisten(l: () -> Unit) { synchronized(listeners) { listeners.remove(l) } }
+
+    /**
+     * Keep a send for later. `body` is exactly what the app would have posted, with its client_id; `jpegs` are its
+     * images, kept as files next to the list. Returns null when held, else the reason it could not be.
+     */
+    fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
+             card: String = ""): String? {
+        val id = body.optString("client_id")
+        if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
+        if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
+        synchronized(this) {
+            if (items.any { it.id == id }) return null   // already held (a second tap)
+            if (items.count { it.state != OutboxLogic.SENT } >= OutboxLogic.MAX_ITEMS)
+                return "${OutboxLogic.MAX_ITEMS} items are already held on the phone. Send or cancel some first."
+            val names = try {
+                dir.mkdirs()
+                jpegs.mapIndexed { i, bytes -> "$id-$i.jpg".also { File(dir, it).writeBytes(bytes) } }
+            } catch (e: Exception) {
+                jpegs.indices.forEach { File(dir, "$id-$it.jpg").delete() }
+                return "The phone could not keep the images. Nothing was held."
+            }
+            val copy = JSONObject(body.toString())
+            copy.remove("images")
+            items.add(OutboxLogic.Item(id, kind, path, copy, title.take(160), field, System.currentTimeMillis(),
+                images = names, card = card))
+            save()
+        }
+        changed()
+        return null
+    }
+
+    /** New words for a held item that has not gone yet. False when it is sending or gone. */
+    fun edit(id: String, text: String): Boolean {
+        synchronized(this) {
+            val item = items.firstOrNull { it.id == id } ?: return false
+            if (!item.editable) return false
+            val t = OutboxLogic.edited(item.textField, text) ?: return false
+            item.body.put(item.textField, t)
+            save()
+        }
+        changed()
+        return true
+    }
+
+    /** Drops an item that has not gone yet (or a Sent or Not sent line). False while it is sending. */
+    fun cancel(id: String): Boolean {
+        synchronized(this) {
+            val item = items.firstOrNull { it.id == id } ?: return false
+            if (!item.cancellable) return false
+            items.remove(item)
+            item.images.forEach { File(dir, it).delete() }
+            save()
+        }
+        changed()
+        return true
+    }
+
+    /** Forget and a revoke from the laptop: nothing held may go to a laptop this phone is no longer paired with. */
+    fun clear() {
+        synchronized(this) {
+            items.clear()
+            dir.listFiles()?.forEach { it.delete() }
+        }
+        changed()
+    }
+
+    // --- sending -------------------------------------------------------------------------------------------------
+
+    /** Start a run unless one is going (then it looks again when it ends). `force` (Send now) skips the backoff. */
+    fun kick(force: Boolean = false) {
+        if (force) againForced = true
+        if (waitingCount() == 0) return
+        if (!running.compareAndSet(false, true)) { again = true; return }
+        RUNNER.execute {
+            try {
+                do {
+                    again = false
+                    val f = againForced
+                    againForced = false
+                    run(f)
+                } while (again && waitingCount() > 0)
+            } finally {
+                running.set(false)
+            }
+        }
+    }
+
+    private fun run(force: Boolean) {
+        if (!prefs.paired || prefs.base == null) return
+        val sent = mutableListOf<OutboxLogic.Item>()
+        val notSent = mutableListOf<OutboxLogic.Item>()
+        while (true) {
+            val item = synchronized(this) {
+                OutboxLogic.next(items, System.currentTimeMillis(), force)?.also { it.state = OutboxLogic.SENDING; save() }
+            } ?: break
+            changed()
+            val (code, json) = sendOne(item)
+            val result = OutboxLogic.outcome(code, json.optString("state"), json.optString("text"), json.optString("id"), item.tries)
+            val now = System.currentTimeMillis()
+            synchronized(this) {
+                when (result) {
+                    is OutboxLogic.Outcome.Sent -> {
+                        item.state = OutboxLogic.SENT; item.doneAt = now; item.resultId = result.resultId; item.note = ""
+                        item.images.forEach { File(dir, it).delete() }
+                        item.images = emptyList()
+                        sent.add(item)
+                    }
+                    is OutboxLogic.Outcome.NotSent -> {
+                        item.state = OutboxLogic.NOT_SENT; item.doneAt = now; item.note = result.why.take(300)
+                        notSent.add(item)
+                    }
+                    is OutboxLogic.Outcome.Later -> {
+                        item.state = OutboxLogic.QUEUED; item.tries++; item.note = result.why.take(300)
+                        item.nextTryAt = now + result.waitMs
+                    }
+                }
+                save()
+            }
+            changed()
+            if (result is OutboxLogic.Outcome.Later) break
+        }
+        OutboxLogic.summary(sent, notSent, System.currentTimeMillis())?.let { (title, body) -> notify(title, body, notSent.isNotEmpty()) }
+    }
+
+    /** One try: images up first (every try, so an upload the laptop dropped after a restart is never named), then the
+     *  post with the same client id, and the time he wrote it (the laptop tells CoS when it was held). */
+    private fun sendOne(item: OutboxLogic.Item): Pair<Int, JSONObject> {
+        val api = Api(prefs)
+        return try {
+            val body = JSONObject(item.body.toString()).put("queued_at", item.createdAt)
+            if (item.images.isNotEmpty()) {
+                val ids = JSONArray()
+                for (name in item.images) {
+                    val bytes = File(dir, name).takeIf { it.isFile }?.readBytes()
+                        ?: return 400 to JSONObject().put("text", "An image held with this was lost on the phone. Nothing was sent.")
+                    val (c, j) = api.postBytes("/api/upload", bytes, "image/jpeg", 90)
+                    if (c != 200 || j.optString("id").isBlank()) return c to j
+                    ids.put(j.optString("id"))
+                }
+                body.put("images", ids)
+            }
+            api.postJson(item.path, body, timeoutS = 30)
+        } catch (e: Api.Unpaired) {
+            -1 to JSONObject()
+        } catch (e: Exception) {
+            0 to JSONObject()
+        }
+    }
+
+    private fun notify(title: String, body: String, attention: Boolean) {
+        try {
+            val open = PendingIntent.getActivity(app, 7, Intent(app, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_HELD, true)
+                .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val channel = if (attention) InboxWatchService.CH_ASKS else InboxWatchService.CH_DONE
+            val n = Notification.Builder(app, channel)
+                .setSmallIcon(R.drawable.ic_stat_switchboard)
+                .setContentTitle(title)
+                .setContentText(body.lineSequence().first())
+                .setStyle(Notification.BigTextStyle().bigText(body.take(600)))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(Notification.Builder(app, channel).setSmallIcon(R.drawable.ic_stat_switchboard)
+                    .setContentTitle(title).build())
+                .build()
+            app.getSystemService(NotificationManager::class.java).notify(NOTIFY_ID, n)
+        } catch (e: Exception) {
+            // Notifications not allowed: the header count and the Held list still say it.
+        }
+    }
+
+    // --- storage -------------------------------------------------------------------------------------------------
+
+    private fun load() {
+        val arr = try { JSONArray(file.readText()) } catch (e: Exception) { JSONArray() }
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            items.clear()
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { OutboxLogic.Item.fromJson(it) }?.let { items.add(it) }
+            items.retainAll(OutboxLogic.prune(items, now).toSet())
+            // Image files no item names (a crash between writing them and saving the list) go.
+            val named = items.flatMap { it.images }.toSet()
+            dir.listFiles()?.forEach { if (it.name.endsWith(".jpg") && it.name !in named) it.delete() }
+        }
+    }
+
+    /** Call with the lock held. Written to a new file, then moved over the old one, so a crash never leaves half. */
+    private fun save() {
+        val now = System.currentTimeMillis()
+        val keep = OutboxLogic.prune(items, now)
+        items.filter { it !in keep }.forEach { gone -> gone.images.forEach { File(dir, it).delete() } }
+        items.retainAll(keep.toSet())
+        try {
+            dir.mkdirs()
+            val tmp = File(dir, "outbox.json.tmp")
+            tmp.writeText(JSONArray(items.map { it.toJson() }).toString())
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        } catch (e: Exception) {
+            // The list stays in memory; the next change writes it again.
+        }
+    }
+
+    private fun changed() {
+        main.post { synchronized(listeners) { listeners.toList() }.forEach { try { it() } catch (e: Exception) { } } }
+    }
+
+    companion object {
+        private const val NOTIFY_ID = 4
+        private val RUNNER = Executors.newSingleThreadExecutor()
+        @Volatile private var one: Outbox? = null
+
+        fun get(context: Context): Outbox = one ?: synchronized(this) {
+            one ?: Outbox(context.applicationContext).also { one = it }
+        }
+    }
+}

@@ -201,6 +201,10 @@ class MainActivity : LockedActivity() {
         }
     }
 
+    /** 1.8.4 (rt-24fa529a1991): what waits on the phone while the laptop cannot be reached. */
+    val outbox: Outbox by lazy { Outbox.get(this) }
+    private val outboxChanged: () -> Unit = { if (!isFinishing && ::status.isInitialized) refreshStatus() }
+
     private val inbox by lazy { InboxTab(this) }
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
@@ -224,6 +228,7 @@ class MainActivity : LockedActivity() {
         java.io.File(cacheDir, "camera").listFiles()?.forEach { if (it.path != shot) it.delete() }
         Share.cleanup(this)   // 1.5.4: shared files and handed-off PDFs older than an hour
         buildShell()
+        outbox.listen(outboxChanged)
         preloadScanner()
         // A recreated activity (a theme or font change) must not replay the intent it was first started with.
         if (savedInstanceState == null) pendingIntent = intent
@@ -245,10 +250,12 @@ class MainActivity : LockedActivity() {
         if (!consumeIntent()) showHome()
         refreshStatus()
         startNetworkWatch()
+        if (prefs.paired) outbox.kick()   // 1.8.4: anything held tries again on open
     }
 
     private val reachedHook: () -> Unit = {
         InboxWatchService.appReached(applicationContext)
+        Outbox.get(applicationContext).kick()   // 1.8.4: the laptop answered, so what is held goes now, in order
         runOnUiThread { if (!isFinishing) refreshStatus() }
     }
 
@@ -335,6 +342,7 @@ class MainActivity : LockedActivity() {
 
     override fun onDestroy() {
         if (Api.onReached === reachedHook) Api.onReached = null   // never keep a closed screen alive (code review)
+        outbox.unlisten(outboxChanged)
         dictation.cancel()   // a closing screen sends nothing to the laptop
         inbox.destroy()
         wmux.destroy()
@@ -374,6 +382,11 @@ class MainActivity : LockedActivity() {
             return false
         }
         if (handleLink(i)) return true
+        if (i.getBooleanExtra(EXTRA_OPEN_HELD, false) && prefs.paired && i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce) {
+            showHome()
+            OutboxSheet(this).show()
+            return true
+        }
         if (i.getBooleanExtra(EXTRA_OPEN_INBOX, false) && prefs.paired) {
             showHome()
             select(TAB_INBOX)
@@ -464,6 +477,8 @@ class MainActivity : LockedActivity() {
         track(popup)
         if (withStatus && status.text.isNotBlank()) popup.menu.add(0, 100, 0, status.text).isEnabled = false
         extra.forEachIndexed { i, (label, _) -> popup.menu.add(0, 200 + i, 0, label) }
+        val held = outbox.all().size
+        if (held > 0) popup.menu.add(0, 12, 0, "Held on the phone ($held)")   // 1.8.4
         popup.menu.add(0, 5, 0, "Settings")
         if (prefs.paired) popup.menu.add(0, 9, 0, "Files")
         if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
@@ -489,6 +504,7 @@ class MainActivity : LockedActivity() {
                 8 -> lockNow()
                 10 -> cos.clearUnsent()
                 11 -> startActivity(Intent(this, PhoneFeedActivity::class.java))
+                12 -> OutboxSheet(this).show()
             }
             true
         }
@@ -516,8 +532,15 @@ class MainActivity : LockedActivity() {
         // rt-001308af7ada: without the battery exemption Android may stop the watch, and alerts with it, after a
         // low-memory kill. Say so in the header until it is on; a tap opens the setting.
         val batteryOff = prefs.paired && Api.preview == null && !batteryExempt()
-        status.text = if (batteryOff) "$text · alerts may stop: tap to keep running" else text
-        if (batteryOff) status.setOnClickListener { askBatteryExemption(force = false) }
+        // 1.8.4: "2 held" while sends wait on the phone; it comes first, and a tap opens the list.
+        val held = if (host == null) "" else outbox.headerCount()
+        status.text = when {
+            held.isNotEmpty() -> "$held · $text"
+            batteryOff -> "$text · alerts may stop: tap to keep running"
+            else -> text
+        }
+        if (held.isNotEmpty()) status.setOnClickListener { OutboxSheet(this).show() }
+        else if (batteryOff) status.setOnClickListener { askBatteryExemption(force = false) }
         else { status.setOnClickListener(null); status.isClickable = false }
     }
 
@@ -750,6 +773,9 @@ class MainActivity : LockedActivity() {
                     return@runOnUiThread
                 }
                 if (!prefs.paired) {
+                    // 1.8.4: what waits on the phone was written for the laptop it was paired with; a re-pair to the
+                    // same laptop sends it, a pairing with another one never does.
+                    if (prefs.host != null && prefs.host != link.host) outbox.clear()
                     prefs.host = link.host
                     prefs.port = link.port
                     prefs.lastEventId = -1
@@ -846,7 +872,9 @@ class MainActivity : LockedActivity() {
     private fun forget() {
         track(MaterialAlertDialogBuilder(this)
             .setTitle("Forget this laptop?")
-            .setMessage("The app stops watching the inbox and drops its pairing, the wmux tab's included. To pair again, " +
+            .setMessage("The app stops watching the inbox and drops its pairing, the wmux tab's included" +
+                (if (outbox.waitingCount() > 0) ", and the ${outbox.waitingCount()} held on the phone are never sent" else "") +
+                ". To pair again, " +
                 "scan a new QR code from the laptop. On the laptop, also run: inbox_server.py revoke \"${WmuxPair.deviceName(this)}\"")
             .setPositiveButton("Forget") { _, _ ->
                 InboxWatchService.stop(this)
@@ -857,6 +885,7 @@ class MainActivity : LockedActivity() {
                 prefs.lastOkAt = 0
                 // 1.8.2: the saved Inbox, CoS and Workers lists go with the pairing.
                 InboxCache.clearSaved(filesDir)
+                outbox.clear()   // 1.8.4: and anything held on the phone (the dialog says so)
                 CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
                 android.webkit.WebView(this).apply { clearCache(true); destroy() }
                 WmuxAssets.clear(this)
@@ -894,6 +923,8 @@ class MainActivity : LockedActivity() {
         const val EXTRA_INBOX_ACTION = "inbox_action"
         const val EXTRA_INBOX_LETTER = "inbox_letter"
         const val EXTRA_NONCE = "nonce"
+        /** 1.8.4: the "held items" notification opens the Held on the phone list. */
+        const val EXTRA_OPEN_HELD = "open_held"
         private const val REQ_MIC = 8
         private const val STATE_CAMERA_FILE = "camera_file"
         private const val STATE_CAMERA_KEY = "camera_key"

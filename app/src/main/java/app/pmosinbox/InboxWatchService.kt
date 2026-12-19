@@ -222,6 +222,7 @@ class InboxWatchService : Service() {
                     reach(reached = true)   // moves lastOkAt, at most once a minute
                     updateOngoing(result.asks, result.waiting)
                     PhoneFeed.moment(applicationContext, FeedRules.Moment.WATCH)   // 1.7: rides this cycle, no timer
+                    Outbox.get(applicationContext).kick()   // 1.8.4: held sends go once the laptop answers, app closed or not
                 }
                 Result.Refused -> {
                     val (next, drop) = Refusals.refused(android.os.SystemClock.elapsedRealtime(), refusals)
