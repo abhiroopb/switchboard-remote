@@ -225,7 +225,9 @@ class InboxTab(private val host: MainActivity) : Tab {
             // Large text wraps the count to a second line instead of cutting it ("Needs you ·…"); autosize keeps one
             // line at the default size (1.8.3, Abhi Sat Dec 19 2026 ~3:00 PM MYT: buttons wrap or stack, never clip).
             if (largeText) {
-                textSize = 13f
+                // Shrinks to keep the name on its line at the largest sizes, so the count line is never pushed out.
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 9, 13, 1,
+                    android.util.TypedValue.COMPLEX_UNIT_SP)
             } else {
                 maxLines = 1
                 androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1,
