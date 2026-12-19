@@ -1,0 +1,214 @@
+package app.pmosinbox
+
+/**
+ * The Nudges tab's rules (Switchboard 1.9.0, nudges task 9, rt-24f8c2241fca). Abhi, Sat Dec 19 2026 ~6:55 PM MYT: "Why
+ * will the review tab take so long?" So 1.9.0 ships one segment, Backlog: the shadow run of his Gmail backlog in six
+ * buckets, Wrong with one correction sheet on every email, and the one ask, "Turn on labels and archive". Tonight, This
+ * week, Rules, Undo in the tab, narrow rules, Do it and Tomorrow, and the badge come in 1.9.1.
+ *
+ * The laptop's feed is described in workstreams/nudges/2026-12-19-nudges-tab-feed-contract.md (pm-os). Every text
+ * field arrives already phone-masked and is shown as given. Nothing here changes Gmail: a Wrong mark is recorded only,
+ * and his yes is parked for CoS, which turns labels and archive on.
+ *
+ * Pure logic on plain values, so it is unit tested; NudgesTab reads the JSON and draws.
+ */
+object NudgesLogic {
+    const val OVERVIEW = "/api/nudges"
+    const val ITEMS = "/api/nudges/items"
+    const val WRONG = "/api/nudges/wrong"
+    const val APPROVE = "/api/nudges/approve"
+    /** The feed protocol this app reads. A newer laptop still answers in this shape for the fields used here. */
+    const val PROTOCOL = 1
+    /** A bucket page asks for this many emails at a time (the laptop allows up to 100). */
+    const val PAGE = 40
+    /** The note on a Wrong mark, at most this many characters (the laptop refuses longer). */
+    const val NOTE_MAX = 500
+    /** While a page has emails not read from Gmail yet, ask again after this long. */
+    const val PENDING_REPOLL_MS = 3_000L
+    /** And stop asking after this many tries, so a page whose emails can't be read never polls for ever. */
+    const val PENDING_MAX_TRIES = 20
+
+    /** The six buckets, always in this order. */
+    val BUCKETS = listOf("flag", "archive", "label", "file", "later", "leave")
+
+    data class Kind(val kind: String, val name: String, val count: Int)
+    data class Bucket(val bucket: String, val name: String, val help: String, val count: Int, val wrong: Int,
+                      val kinds: List<Kind>)
+    data class Ask(val key: String, val title: String, val button: String, val body: String, val state: String,
+                   val line: String, val runAt: String, val archive: Int = -1, val label: Int = -1, val skipped: Int = -1)
+    data class Choice(val key: String, val name: String)
+    data class Wrong(val want: String, val wantName: String, val scope: String, val note: String, val own: Boolean)
+    data class Item(val id: String, val kind: String, val kindName: String, val bucket: String, val label: String,
+                    val why: String, val received: String, val title: String, val summary: String, val meta: String,
+                    val link: String, val pending: Boolean, val from: String, val sensitive: Boolean, val wrong: Wrong?)
+
+    // --- the overview ------------------------------------------------------------------------------------------------
+
+    /** The buckets to draw: in the laptop's order, any with no emails left out. */
+    fun shownBuckets(all: List<Bucket>): List<Bucket> =
+        BUCKETS.mapNotNull { b -> all.firstOrNull { it.bucket == b } }.filter { it.count > 0 } +
+            all.filter { it.bucket !in BUCKETS && it.count > 0 }
+
+    /** "Label and archive · 9" for the bucket's heading. */
+    fun bucketTitle(b: Bucket): String = "${b.name} · ${b.count}"
+
+    /** The line under a bucket's heading: "3 kinds · 1 marked Wrong". */
+    fun bucketLine(b: Bucket): String = listOfNotNull(
+        when (b.kinds.size) { 0 -> null; 1 -> "1 kind"; else -> "${b.kinds.size} kinds" },
+        if (b.wrong > 0) "${b.wrong} marked Wrong" else null,
+    ).joinToString(" · ")
+
+    /** One kind's row: "Newsletters · 9". */
+    fun kindTitle(k: Kind): String = "${k.name} · ${k.count}"
+
+    /** What TalkBack reads for a kind row. */
+    fun kindSpoken(bucket: Bucket, k: Kind): String =
+        "${k.name}, ${emails(k.count)}, in ${bucket.name}. Opens the list."
+
+    fun emails(n: Int): String = if (n == 1) "1 email" else "$n emails"
+
+    /** Nothing to show: no run yet, or a run with no emails. */
+    fun empty(total: Int): Boolean = total <= 0
+
+    /** The empty line, plain words. */
+    fun emptyLine(askState: String): String =
+        if (askState == "none") "No backlog run yet. CoS runs it again before your review, and it shows here."
+        else "The backlog run found no emails."
+
+    // --- the ask -----------------------------------------------------------------------------------------------------
+
+    /** How the ask shows. NONE hides it; OPEN has the button; SENT and LIVE show the line only. */
+    enum class AskShow { NONE, OPEN, SENT, LIVE }
+
+    fun askShow(state: String): AskShow = when (state) {
+        "open" -> AskShow.OPEN
+        "sent" -> AskShow.SENT
+        "live" -> AskShow.LIVE
+        else -> AskShow.NONE
+    }
+
+    /** The button can be pressed only while the laptop answers: his yes is for the run on screen, so it is never
+     *  held on the phone (the contract: "Do not queue it offline"). Nor while his Wrong marks wait on the phone: the yes
+     *  would cover emails he said to leave alone. Null when it can be pressed, else why not. */
+    fun askBlocked(reachable: Boolean, heldMarks: Int): String? = when {
+        !reachable -> "The laptop can't be reached. Your yes is for the run on screen, so it isn't held. Try again when the laptop is back."
+        heldMarks > 0 -> "Your Wrong marks are still on the phone. Say yes once they reach the laptop."
+        else -> null
+    }
+
+    /** What the laptop said about a held item: the Nudges routes say why in "error" (nudge_tab.py), the others in "text". */
+    fun outboxSaid(path: String, text: String, error: String): String =
+        text.ifBlank { if (path == WRONG) error else "" }
+
+    /** What the phone says after his tap, from the laptop's answer. `ok` is true when the yes was recorded. */
+    data class Said(val ok: Boolean, val text: String, val reload: Boolean)
+
+    fun approveSaid(code: Int, error: String): Said = when {
+        code in 200..299 -> Said(true, "Sent to CoS. Labels and archive turn on once CoS sets them, and nothing changes before that.", true)
+        code == 409 -> Said(false, error.ifBlank { "The backlog was checked again since you opened it, so look it over again." }
+            .let { sentence(it) }, true)
+        code == 403 -> Said(false, sentence(error.ifBlank { "Only a paired device can say yes." }) + " Pair again from Settings.", false)
+        code == 0 -> Said(false, "The laptop did not answer, so your yes may not have reached it. Try again when it's back.", false)
+        code == -1 -> Said(false, "Not paired. Open Settings and pick Pair again.", false)
+        code == 404 -> Said(false, "The laptop is still on the older server. Try again once it updates.", false)
+        else -> Said(false, sentence(error.ifBlank { "The laptop did not take it (HTTP $code)" }), true)
+    }
+
+    // --- an email ----------------------------------------------------------------------------------------------------
+
+    /** The line under the title: when it came and why the run put it here. */
+    fun itemLine(i: Item): String = listOf(i.received, i.why).filter { it.isNotBlank() }.joinToString(" · ")
+
+    /** The Wrong line on an email, or null when it has none. */
+    fun wrongLine(w: Wrong?): String? {
+        if (w == null) return null
+        val name = w.wantName.ifBlank { w.want }
+        val head = if (!w.own || w.scope == "sender") "Marked Wrong for every email from this sender: $name"
+            else "Marked Wrong: $name"
+        return head + "." + (if (w.note.isNotBlank()) " Note: ${w.note}" else "")
+    }
+
+    /** What TalkBack reads for an email row. */
+    fun itemSpoken(i: Item, held: String?): String = listOfNotNull(
+        if (i.pending) "Not read from Gmail yet" else i.title,
+        i.summary.takeIf { it.isNotBlank() && !i.pending },
+        itemLine(i).takeIf { it.isNotBlank() },
+        if (i.label.isNotBlank()) "Label ${i.label}" else null,
+        held ?: wrongLine(i.wrong),
+    ).map { it.trim().trimEnd('.') }.filter { it.isNotEmpty() }.joinToString(". ", postfix = ".")
+
+    /** The choices on the correction sheet: what should happen instead. The email's own bucket is left out, since
+     *  that is what the run already does. */
+    fun wantsFor(bucket: String, wants: List<Choice>): List<Choice> = wants.filter { it.key != bucket }
+
+    /** "Every email from this sender" needs a sender the run could read; a private sender is marked one at a time. */
+    fun senderScopeOk(from: String): Boolean = from.isNotBlank()
+
+    /** The note as the laptop keeps it (spaces collapsed), or null when it is too long. */
+    fun note(raw: String): String? {
+        val n = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        return if (n.length > NOTE_MAX) null else n
+    }
+
+    /** The sheet can save once a want is picked and the note fits. Null when it can, else the reason. */
+    fun saveBlocked(want: String?, scope: String, from: String, note: String): String? = when {
+        want.isNullOrBlank() -> "Pick what should happen instead."
+        scope == "sender" && !senderScopeOk(from) -> "This email's sender is kept private, so mark just this email."
+        note(note) == null -> "Keep the note under $NOTE_MAX characters."
+        else -> null
+    }
+
+    /** After a Wrong mark or a clear: the line, and whether the page reloads. `held` is true when it waits on the phone. */
+    fun wrongSaid(code: Int, error: String, clear: Boolean, held: Boolean): Said = when {
+        held -> Said(true, if (clear) "Held on the phone. The mark comes off when the laptop is back."
+            else "Held on the phone. It's recorded when the laptop is back. Nothing changes in Gmail.", false)
+        code in 200..299 -> Said(true, if (clear) "Mark removed." else "Marked Wrong. Nothing changed in Gmail.", true)
+        code == 404 -> Said(false, "That email is no longer in the backlog run. Pull down to see the latest.", true)
+        code == 400 -> Said(false, sentence(error.ifBlank { "The laptop didn't take that mark" }), false)
+        code == -1 -> Said(false, "Not paired. Open Settings and pick Pair again.", false)
+        else -> Said(false, sentence(error.ifBlank { "The laptop did not take it (HTTP $code)" }), false)
+    }
+
+    /** A held mark's line on its email, until it is sent. */
+    fun heldLine(clear: Boolean, wantName: String): String =
+        if (clear) "Held on the phone: remove the Wrong mark. It goes when the laptop is back."
+        else "Held on the phone: Wrong, ${wantName.ifBlank { "a change" }}. It goes when the laptop is back."
+
+    /** The Held list's title for a mark that waits. */
+    /** The held item's title. It is saved in the outbox file, so it never carries mail text: the mark itself names
+     *  the email only by its id. */
+    fun heldTitle(clear: Boolean, wantName: String): String =
+        "Nudges · " + if (clear) "Remove Wrong mark" else "Wrong: ${wantName.ifBlank { "a change" }}"
+
+    /** The one Gmail host "Open in Gmail" hands on. */
+    fun gmailLink(scheme: String?, host: String?): Boolean = scheme == "https" && host == "mail.google.com"
+
+    // --- a bucket page -----------------------------------------------------------------------------------------------
+
+    /** The page's heading: "Label and archive" or "Label and archive · Newsletters". */
+    fun pageTitle(bucketName: String, kindName: String): String =
+        if (kindName.isBlank()) bucketName else "$bucketName · $kindName"
+
+    /** A next page appended under what is shown: one row per email, the newer copy of a repeat kept. */
+    fun merge(shown: List<Item>, more: List<Item>): List<Item> {
+        val fresh = more.associateBy { it.id }
+        val kept = shown.map { fresh[it.id] ?: it }
+        val ids = kept.map { it.id }.toSet()
+        return kept + more.filter { it.id !in ids }
+    }
+
+    /** Ask again for a page while emails on it are still being read, a bounded number of times. */
+    fun repoll(pending: Int, tries: Int): Boolean = pending > 0 && tries < PENDING_MAX_TRIES
+
+    /** The line at the end of a page: "Showing 40 of 120". */
+    fun countLine(shown: Int, total: Int): String =
+        if (total <= shown) emails(total) else "Showing $shown of $total"
+
+    /** "Ends with a period." for a laptop line that may not. */
+    fun sentence(s: String): String {
+        val t = s.trim()
+        if (t.isEmpty()) return t
+        val c = t.replaceFirstChar { it.uppercaseChar() }
+        return if (c.last() in ".!?") c else "$c."
+    }
+}

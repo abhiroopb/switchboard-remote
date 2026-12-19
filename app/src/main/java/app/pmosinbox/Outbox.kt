@@ -163,7 +163,8 @@ class Outbox private constructor(private val app: Context) {
             if (item == null) { if (flagged) changed(); break }
             changed()
             val (code, json) = sendOne(item)
-            val result = OutboxLogic.outcome(code, json.optString("state"), json.optString("text"), json.optString("id"), item.tries)
+            val said = NudgesLogic.outboxSaid(item.path, json.optString("text"), json.optString("error"))
+            val result = OutboxLogic.outcome(code, json.optString("state"), said, json.optString("id"), item.tries, item.path)
             val now = System.currentTimeMillis()
             synchronized(this) {
                 when (result) {
