@@ -788,6 +788,18 @@ class ChatView(
         setLineSpacing(0f, 1.2f)
         setTextIsSelectable(true)
         movementMethod = LinkMovementMethod.getInstance()
+        // 1.9.x (rt-2b6ac204e34d): Read aloud and Quote beside Copy in the long-press bar.
+        host.readAloud.attach(this) { q -> quoteIntoBox(q) }
+    }
+
+    /** Quote (1.9.x): the selected words go into this chat's reply box as a quote, the box focused. Nothing is sent. */
+    private fun quoteIntoBox(q: String) {
+        val box = composer.box
+        box.setText(ReadAloudLogic.withQuote(box.text?.toString().orEmpty(), q))
+        box.setSelection(box.text?.length ?: 0)
+        box.requestFocus()
+        val imm = host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.showSoftInput(box, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
 
     fun time(at: String): String = try {

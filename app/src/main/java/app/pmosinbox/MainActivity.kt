@@ -145,7 +145,10 @@ class MainActivity : LockedActivity() {
     /** Dictation into any composer (rt-001308af7ada), one at a time. */
     val dictation by lazy { Dictation(this) }
 
-    override fun onLocked() { dictation.stop() }
+    /** Read aloud in chats (1.9.x, rt-2b6ac204e34d): the phone's own text-to-speech, stopped when the app locks. */
+    val readAloud by lazy { ReadAloud(this) }
+
+    override fun onLocked() { dictation.stop(); readAloud.stop() }
 
     fun micAllowed(): Boolean = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -252,6 +255,7 @@ class MainActivity : LockedActivity() {
         if (Api.preview == null) askNotificationPermission()
         if (prefs.paired && Api.preview == null) InboxWatchService.start(this)
         if (prefs.paired) PhoneFeed.moment(this, FeedRules.Moment.OPEN)   // 1.7: what waits rides the app open
+        publishShortcuts()
         if (!consumeIntent()) showHome()
         refreshStatus()
         startNetworkWatch()
@@ -350,6 +354,7 @@ class MainActivity : LockedActivity() {
         if (Api.onReached === reachedHook) Api.onReached = null   // never keep a closed screen alive (code review)
         outbox.unlisten(outboxChanged)
         dictation.cancel()   // a closing screen sends nothing to the laptop
+        readAloud.shutdown()
         inbox.destroy()
         wmux.destroy()
         super.onDestroy()
@@ -388,6 +393,7 @@ class MainActivity : LockedActivity() {
             return false
         }
         if (handleLink(i)) return true
+        if (shareOrShortcut(i)) return true
         if (i.getBooleanExtra(EXTRA_OPEN_HELD, false) && prefs.paired && i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce) {
             showHome()
             OutboxSheet(this).show()
@@ -408,6 +414,58 @@ class MainActivity : LockedActivity() {
             return true
         }
         return false
+    }
+
+    /** 1.9.x (rt-2b6ac204e34d): a share from another app, or a launcher shortcut. Runs only after the app lock, like
+     *  every other way in. A share fills the CoS box or the New worker sheet and sends nothing on its own. */
+    private fun shareOrShortcut(i: Intent): Boolean {
+        val share = ShareIn.isShare(i)
+        val shortcut = i.action == ShareIn.ACTION_SHORTCUT
+        if (!share && !shortcut) return false
+        if (!prefs.paired) {
+            showHome()
+            if (share) snack(window.decorView, "Pair with the laptop first, then share again.")
+            return true
+        }
+        showHome()
+        if (shortcut) {
+            when (i.getStringExtra(ShareIn.EXTRA_SHORTCUT)) {
+                ShareIn.SHORTCUT_COS -> { select(TAB_COS); cos.focusBox() }
+                ShareIn.SHORTCUT_WORKER -> { select(TAB_WORKERS); workers.newWorkerWith("", emptyList()) }
+                else -> select(TAB_INBOX)
+            }
+            return true
+        }
+        val (shared, skipped) = try { ShareIn.read(i) } catch (e: Exception) { ShareIn.Shared("", emptyList()) to 0 }
+        if (shared.isEmpty) {
+            snack(window.decorView, if (skipped > 0) "Switchboard takes text and images only." else "Nothing to share came through.")
+            return true
+        }
+        ShareIn.ask(this, shared, skipped,
+            toCos = { select(TAB_COS); cos.prefill(shared.text, shared.images) },
+            toWorker = { select(TAB_WORKERS); workers.newWorkerWith(shared.text, shared.images) })
+        return true
+    }
+
+    /** The launcher's long-press menu: Inbox, Message CoS, New worker (1.9.x). Only once paired; they only open a
+     *  screen, so another app starting them can do no more than open the app. */
+    private fun publishShortcuts() {
+        try {
+            val list = if (!prefs.paired) emptyList() else listOf(
+                Triple(ShareIn.SHORTCUT_INBOX, "Inbox", R.drawable.ic_inbox),
+                Triple(ShareIn.SHORTCUT_COS, "Message CoS", R.drawable.ic_chat),
+                Triple(ShareIn.SHORTCUT_WORKER, "New worker", R.drawable.ic_add),
+            ).mapIndexed { n, (id, label, icon) ->
+                androidx.core.content.pm.ShortcutInfoCompat.Builder(this, id)
+                    .setShortLabel(label)
+                    .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(this, icon))
+                    .setRank(n)
+                    .setIntent(Intent(this, MainActivity::class.java).setAction(ShareIn.ACTION_SHORTCUT)
+                        .putExtra(ShareIn.EXTRA_SHORTCUT, id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    .build()
+            }
+            androidx.core.content.pm.ShortcutManagerCompat.setDynamicShortcuts(this, list)
+        } catch (e: Exception) { }
     }
 
     // --- layout --------------------------------------------------------------------------------------------------
@@ -904,6 +962,8 @@ class MainActivity : LockedActivity() {
         private const val STATE_MIC_RATIONALE = "mic_rationale"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
+        const val TAB_COS = 1
+        const val TAB_WORKERS = 2
         const val TAB_WMUX = 3
     }
 }

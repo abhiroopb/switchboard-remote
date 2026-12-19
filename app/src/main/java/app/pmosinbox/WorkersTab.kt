@@ -802,6 +802,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     // --- new worker ----------------------------------------------------------------------------------------------
 
+    /** 1.9.x (rt-2b6ac204e34d): the New worker sheet, opened from a share or the launcher shortcut. Shared text goes
+     *  after any brief already drafted, shared images into its strip. Nothing starts until Start. */
+    fun newWorkerWith(text: String, images: List<android.net.Uri>) {
+        if (text.isNotBlank()) draft = if (draft.isBlank()) text else draft.trimEnd() + "\n\n" + text
+        if (images.isNotEmpty()) draftImages.addAll(images)
+        newWorker()
+    }
+
     private fun newWorker() {
         val d = BottomSheetDialog(host)
         var started = false

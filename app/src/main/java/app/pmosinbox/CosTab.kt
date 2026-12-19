@@ -159,6 +159,29 @@ class CosTab(private val host: MainActivity) : Tab {
     /** A local message's state as the laptop names it: "accepted" is a queued row on the laptop. */
     private fun localPending(state: String) = if (state == "accepted") "queued" else state
 
+    /** 1.9.x (rt-2b6ac204e34d): something shared from another app goes into the box, after what is already typed, and
+     *  its images into the strip. Nothing is sent until Send. */
+    fun prefill(text: String, images: List<android.net.Uri>) {
+        val box = chat.composer.box
+        if (text.isNotBlank()) {
+            val now = box.text?.toString().orEmpty()
+            box.setText(if (now.isBlank()) text else now.trimEnd() + "\n\n" + text)
+            box.setSelection(box.text?.length ?: 0)
+        }
+        if (images.isNotEmpty()) chat.composer.attach.addAll(images)
+        focusBox()
+    }
+
+    /** The launcher's Message CoS shortcut: the box, focused, with the keyboard up. */
+    fun focusBox() {
+        val box = chat.composer.box
+        box.post {
+            box.requestFocus()
+            val imm = host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.showSoftInput(box, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
     // --- delete, send again, clear (1.5.4) -------------------------------------------------------------------------
 
     private fun ownMenu(anchor: View, outboxId: String, pending: String, text: String, local: Local?) {
