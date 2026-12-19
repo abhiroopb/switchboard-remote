@@ -10,12 +10,14 @@ package app.pmosinbox
  * - The list is asked for with `lite=1`: each card carries what the list draws (headline, options, a short body), and a
  *   card the laptop cut says `"lite": true`. Opening one fetches it whole from /api/inbox/card. A laptop before
  *   protocol 14 ignores lite=1 and sends whole cards, which never need a fetch.
+ * - 1.8.3 (rt-7b29b5cd6c1b) adds `details=1` to both: a worker question's background comes apart from the question, as
+ *   `details`, drawn behind a collapsed Details on its page. A laptop before protocol 15 ignores it.
  *
  * Pure logic, so it is unit-tested without Android.
  */
 object InboxCache {
     const val FILE = "inbox-cache.json"
-    const val FEED = "/api/inbox?lite=1"
+    const val FEED = "/api/inbox?lite=1&details=1"
     /** A saved list older than this is not shown: a week-old Inbox misleads more than "Loading…" helps. */
     const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
 
@@ -47,7 +49,7 @@ object InboxCache {
     const val WAIT_FOR_LIVE = "Refreshing the list first. Try again in a moment."
 
     /** The card route for one key. */
-    fun cardPath(key: String): String = "/api/inbox/card?key=" + java.net.URLEncoder.encode(key, "UTF-8")
+    fun cardPath(key: String): String = "/api/inbox/card?details=1&key=" + java.net.URLEncoder.encode(key, "UTF-8")
 
     /** Whether an opened card must be fetched whole: the list cut it, and no whole copy of this version is here yet. */
     fun needsWhole(cut: Boolean, wholeVersion: String?, version: String): Boolean = cut && wholeVersion != version

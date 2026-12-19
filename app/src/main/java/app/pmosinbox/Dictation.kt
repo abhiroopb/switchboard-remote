@@ -58,6 +58,11 @@ object DictationLogic {
         "again when the laptop is reachable."
     const val RETRY = "Retry"
     const val CANCEL = "Cancel"
+    /** The action on the Transcribing line (1.8.3): Send works again at once. Words that come later are offered with
+     *  Insert, never added on their own, since the box may already have gone out (code review). */
+    const val STOP_WAITING = "Stop waiting"
+    const val LATE_WORDS = "The dictation you stopped waiting for is in."
+    const val INSERT = "Insert"
     const val MIC_LABEL = "Dictate (hold for the phone's live dictation)"
     /** The longest recording: the laptop refuses past 5.5 minutes, so the phone stops at 5. */
     const val MAX_RECORD_MS = 5 * 60 * 1000
@@ -224,14 +229,25 @@ class Dictation(private val host: MainActivity) {
     /** Bumped by every new recording, so a late warm-up answer acts only on the recording that asked. */
     private var session = 0
     private var bar: Snackbar? = null
+    /** Each box's composer, whose line above the field says Recording and Transcribing (1.8.3, rt-7b29b5cd6c1b: the
+     *  snackbar that said it sat over the field and Send). A box with no composer keeps the snackbar. */
+    // The composer is held weakly: it holds the box, so a strong value would keep every answered card alive (code review).
+    private val notes = java.util.WeakHashMap<EditText, WeakReference<Composer>>()
+    /** The composer line the recording shows, and its id, so a later line is never hidden by an older one. */
+    private var recNote: Pair<Composer, Int>? = null
     /** The box waiting on the laptop's words, while an upload is in flight. */
     private var waiting: WeakReference<EditText>? = null
+    /** Which upload `waiting` belongs to, so an upload he stopped waiting for never clears a newer one's hold. */
+    private var waitingId = 0
+    private var uploads = 0
     /** A recording whose upload failed, kept in memory for one Retry. */
     private var retryAudio: ByteArray? = null
     private val tick = object : Runnable {
         override fun run() {
             if (recorder == null) return
-            bar?.setText(DictationLogic.recordingLine(SystemClock.elapsedRealtime() - recStarted))
+            val line = DictationLogic.recordingLine(SystemClock.elapsedRealtime() - recStarted)
+            bar?.setText(line)
+            recNote?.let { (c, id) -> c.noteText(id, line) }
             box?.postDelayed(this, 1000)
         }
     }
@@ -262,6 +278,17 @@ class Dictation(private val host: MainActivity) {
 
     fun isActive(box: EditText): Boolean = this.box === box
 
+    /** The composer a box belongs to (Composer's init), for its status line. */
+    fun attach(box: EditText, composer: Composer) { notes[box] = WeakReference(composer) }
+
+    private fun composerOf(box: EditText): Composer? = notes[box]?.get()
+
+    /** "Tap Send again once the words are in": on the box's own line when it has one, else a snackbar. */
+    private fun sayOnBox(box: EditText, line: String) {
+        val c = composerOf(box)
+        if (c != null && c.noteShown) c.noteText(line) else host.snack(box, line, long = false)
+    }
+
     /** Ends a dictation into this box (before a send reads it). A recording goes to the laptop, and its words land in
      *  the box afterwards, so a tap on Send mid-sentence never loses them. */
     fun stopIf(box: EditText) { if (this.box === box) stop() }
@@ -274,11 +301,11 @@ class Dictation(private val host: MainActivity) {
     fun holdSend(box: EditText): Boolean {
         if (this.box === box && mode == Mode.RECORD) {
             stop()
-            host.snack(box, DictationLogic.SEND_AFTER, long = false)
+            sayOnBox(box, DictationLogic.SEND_AFTER)
             return true
         }
         if (waiting?.get() === box) {
-            host.snack(box, DictationLogic.SEND_AFTER, long = false)
+            sayOnBox(box, DictationLogic.SEND_AFTER)
             return true
         }
         stopIf(box)
@@ -384,7 +411,9 @@ class Dictation(private val host: MainActivity) {
         this.box = box
         this.button = button
         listening(true)
-        bar = host.snackBar(box, DictationLogic.recordingLine(0), Snackbar.LENGTH_INDEFINITE).also { s ->
+        val c = composerOf(box)
+        if (c != null) recNote = c to c.showNote(DictationLogic.recordingLine(0), DictationLogic.CANCEL) { cancel() }
+        else bar = host.snackBar(box, DictationLogic.recordingLine(0), Snackbar.LENGTH_INDEFINITE).also { s ->
             s.setAction(DictationLogic.CANCEL) { cancel() }
             s.show()
         }
@@ -421,6 +450,8 @@ class Dictation(private val host: MainActivity) {
         box?.removeCallbacks(tick)
         bar?.dismiss()
         bar = null
+        recNote?.let { (c, id) -> c.hideNote(id) }
+        recNote = null
         val ok = try { r.stop(); true } catch (e: Exception) { false }   // too short: stop() throws
         try { r.release() } catch (e: Exception) { }
         val file = recFile
@@ -431,9 +462,22 @@ class Dictation(private val host: MainActivity) {
     }
 
     private fun transcribe(audio: ByteArray, target: EditText) {
+        val mine = ++uploads
         waiting = WeakReference(target)
+        waitingId = mine
+        var gaveUp = false
         val app = host.applicationContext
-        val wait = if (host.isFinishing || host.isDestroyed) null
+        val c = composerOf(target)
+        val gone = host.isFinishing || host.isDestroyed
+        // On the composer's own line (1.8.3), with Stop waiting: Send works again at once (a slow laptop never holds
+        // the box for the 4-minute limit), and words that come later are offered with Insert.
+        val line = if (gone || c == null || !target.isAttachedToWindow) null
+            else c to c.showNote(DictationLogic.TRANSCRIBING, DictationLogic.STOP_WAITING) {
+                if (waitingId == mine) waiting = null
+                gaveUp = true
+                c.hideNote()
+            }
+        val wait = if (gone || line != null) null
             else host.snackBar(target, DictationLogic.TRANSCRIBING, Snackbar.LENGTH_INDEFINITE).also { it.show() }
         Thread {
             var code = 0
@@ -447,7 +491,8 @@ class Dictation(private val host: MainActivity) {
             }
             host.runOnUiThread {
                 wait?.dismiss()
-                if (waiting?.get() === target) waiting = null
+                line?.let { (n, id) -> n.hideNote(id) }
+                if (waitingId == mine) waiting = null
                 if (host.isDestroyed || host.isFinishing) {
                     // Back or a closed screen mid-transcription (code review): the words go on the clipboard.
                     val words = body?.optString("text").orEmpty().trim()
@@ -457,19 +502,20 @@ class Dictation(private val host: MainActivity) {
                     }
                     return@runOnUiThread
                 }
-                landed(audio, target, code, body)
+                landed(audio, target, code, body, late = gaveUp)
             }
         }.start()
     }
 
-    private fun landed(audio: ByteArray, target: EditText, code: Int, body: JSONObject?) {
+    private fun landed(audio: ByteArray, target: EditText, code: Int, body: JSONObject?, late: Boolean = false) {
         val anchor: View = if (target.isAttachedToWindow) target else host.window.decorView
         if (code == -1) { offerRetry(audio, target, anchor, DictationLogic.UNREACHABLE); return }
         when (DictationLogic.outcome(code)) {
             DictationLogic.Outcome.TEXT -> {
                 val words = body?.optString("text").orEmpty().trim()
                 if (words.isEmpty()) { host.snack(anchor, DictationLogic.NO_MATCH); return }
-                land(target, words)
+                if (late) host.snackAction(anchor, DictationLogic.LATE_WORDS, DictationLogic.INSERT, 20_000) { land(target, words) }
+                else land(target, words)
             }
             DictationLogic.Outcome.RETRY ->
                 offerRetry(audio, target, anchor, DictationLogic.laptopLine(code, body?.optString("text")))
@@ -548,6 +594,8 @@ class Dictation(private val host: MainActivity) {
             box?.removeCallbacks(tick)
             bar?.dismiss()
             bar = null
+            recNote?.let { (c, id) -> c.hideNote(id) }
+            recNote = null
             if (r != null) {
                 try { r.stop() } catch (e: Exception) { }
                 try { r.release() } catch (e: Exception) { }

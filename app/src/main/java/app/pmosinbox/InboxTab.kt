@@ -147,7 +147,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         // The three segments share the header's width, so its right edge is the cards' right edge (1.4.1 scrolled it
         // sideways and cut "Dismissed" off on the Pixel).
         header.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        for (b in listOf(segNeeds, segDone, segTodo, segDismissed)) b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        for (b in listOf(segNeeds, segDone, segTodo, segDismissed)) {
+            b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            if (largeText) b.maxLines = 2   // after addView: the toggle group sets every button to one line (segText)
+        }
         val scroll = ScrollView(host).apply { isFillViewport = true; addView(list) }
         swipe.addView(scroll)
         swipe.setOnRefreshListener { poller.now() }
@@ -205,6 +208,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
+    /** Large text: the count on its own line under the name, so neither is ever cut. */
+    private val largeText: Boolean get() = host.resources.configuration.fontScale > 1.05f
+    private fun segText(name: String, count: Int): String = if (largeText) "$name\n$count" else "$name · $count"
+
     private fun seg(label: String, id: String): MaterialButton =
         MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             this.id = View.generateViewId()
@@ -214,10 +221,16 @@ class InboxTab(private val host: MainActivity) : Tab {
             minHeight = Ui.dp(host, 40)
             insetTop = 0
             insetBottom = 0
-            maxLines = 1
             setPaddingRelative(Ui.dp(host, 6), 0, Ui.dp(host, 6), 0)
-            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1,
-                android.util.TypedValue.COMPLEX_UNIT_SP)
+            // Large text wraps the count to a second line instead of cutting it ("Needs you ·…"); autosize keeps one
+            // line at the default size (1.8.3, Abhi Sat Dec 19 2026 ~3:00 PM MYT: buttons wrap or stack, never clip).
+            if (largeText) {
+                textSize = 13f
+            } else {
+                maxLines = 1
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1,
+                    android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
             setOnClickListener { if (section != id) { section = id; selected = null; last?.let { render(it) } } }
         }
 
@@ -414,12 +427,12 @@ class InboxTab(private val host: MainActivity) : Tab {
 
         header.visibility = if (v8) View.VISIBLE else View.GONE
         if (!v8) section = "needs"
-        segNeeds.text = "Needs you · $needsN"
-        segDone.text = "Done · ${done.size}"
-        segTodo.text = "To-do · ${todos.size}"
+        segNeeds.text = segText("Needs you", needsN)
+        segDone.text = segText("Done", done.size)
+        segTodo.text = segText("To-do", todos.size)
         segTodo.visibility = if (withTodos) View.VISIBLE else View.GONE
         if (section == "todo" && !withTodos) section = "needs"
-        segDismissed.text = "Dismissed · ${dismissed.size}"
+        segDismissed.text = segText("Dismissed", dismissed.size)
         segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
         if (section == "dismissed" && dismissed.isEmpty() && !segDismissed.isChecked) section = "needs"
         toggle.check(when (section) { "done" -> segDone.id; "todo" -> segTodo.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
@@ -720,7 +733,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val ink = if (lean) pal.onAccentContainer else pal.ink
         val head = Ui.hbox(host)
         val label = o.optString("label").ifBlank { o.optString("letter") }
-        head.addView(Ui.text(host, label, 15f * scale, ink, bold = true, maxLines = 3), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(Ui.text(host, label, 15f * scale, ink, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         for (t in tags) head.addView(Ui.pill(host, t, if (t == "Your step") pal.goldContainer else pal.accent,
             if (t == "Your step") pal.onGoldContainer else pal.onAccent), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(host, 6) })
         row.addView(head)
@@ -1041,6 +1054,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (opts.isNotEmpty()) box.addView(section("Your options"))
         for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
         box.addView(actionRow(item))
+        item.optString("details").takeIf { it.isNotBlank() }?.let { box.addView(detailsFold(key, it)) }
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 16)))
         root.addView(ScrollView(host).apply { addView(box) }.also { pageScroll = it },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1063,6 +1077,48 @@ class InboxTab(private val host: MainActivity) : Tab {
             root.addView(comp.view)
         }
         return root
+    }
+
+    /** Cards whose Details fold is open, kept across a redraw of the same page. */
+    private val detailsOpen = HashSet<String>()
+
+    /**
+     * A worker question's background, folded under Details after the options (1.8.3, rt-7b29b5cd6c1b; Abhi, Sat Dec 19
+     * 2026 ~3:00 PM MYT, "Formatting is broken here": the whole worker message showed as one wall of text before the
+     * question). The laptop sends it apart as `details` when asked with details=1 (protocol 15).
+     */
+    private fun detailsFold(key: String, details: String): View {
+        val col = Ui.vbox(host)
+        val body = md(details, 14f).apply { setTextColor(pal.muted) }
+        val head = Ui.hbox(host).apply {
+            minimumHeight = Ui.touch(host)
+            setPadding(0, Ui.dp(host, 12), 0, 0)
+            isClickable = true
+            isFocusable = true
+            val ta = host.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            foreground = ta.getDrawable(0)
+            ta.recycle()
+        }
+        val label = Ui.text(host, "", 15f * scale, pal.accent, bold = true)
+        val chevron = android.widget.ImageView(host).apply { setImageResource(R.drawable.ic_arrow_down); imageTintList = Ui.tint(pal.accent) }
+        head.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(chevron, LinearLayout.LayoutParams(Ui.dp(host, 20), Ui.dp(host, 20)))
+        fun draw() {
+            val open = key in detailsOpen
+            label.text = if (open) "Hide details" else "Details"
+            chevron.rotation = if (open) 180f else 0f
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            head.contentDescription = if (open) "Hide details" else "Details, the background to this question. Show"
+            ViewCompat.setStateDescription(head, if (open) "Expanded" else "Collapsed")
+        }
+        head.setOnClickListener {
+            if (!detailsOpen.add(key)) detailsOpen.remove(key)
+            draw()
+        }
+        draw()
+        col.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(body)
+        return col
     }
 
     private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {

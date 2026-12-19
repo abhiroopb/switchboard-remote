@@ -55,6 +55,9 @@ object PreviewData {
                     path == "/api/workers/dismiss" -> 200 to JSONObject().put("ok", true).also { dismissPreview(body) }
                     path == "/api/wmux/scroll" -> 200 to JSONObject().put("ok", true).put("state", "sent").put("text", "Page Up")
                     path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
+                    // Dictation (1.8.3 screenshots): the laptop's model is warm, and a transcription takes 6 seconds.
+                    path == "/api/dictate/warm" -> 200 to JSONObject().put("state", "ok")
+                    path == "/api/dictate" -> { Thread.sleep(6000); 200 to JSONObject().put("state", "ok").put("text", "Keep it dimmed for now.") }
                     else -> 404 to JSONObject()
                 }
             }
@@ -165,6 +168,16 @@ object PreviewData {
                     .put(opt("b", "You book the 11:10 AM", "The worker books the 11:10 AM train, arriving 1:30 PM. You get a slower morning but miss the lunch booking."))
                     .put(opt("c", "You wait", "Nothing is booked yet. The worker checks again tomorrow at 9 AM, and the held seats may go. If both trains sell out, it looks at the Sunday morning trains and the coach, sends you the two best by price and arrival time, and holds nothing until you answer.", work = false)),
                 body = "Fares checked this morning:\n\n1. **9:40 AM**: arrives 12:05 PM, two seats in coach 4\n2. **11:10 AM**: arrives 1:30 PM, two seats in coach 2\n\n- Both are refundable until Friday\n- Held until `6 PM` today"))
+            // 1.8.3 (rt-7b29b5cd6c1b): a long worker question, as protocol 15 sends it: the question as the body, the
+            // background apart as `details` (folded), long option labels that wrap in the reply box's quick picks.
+            .put(item("a3", "question", "🔌", "Shed Heater", "How the shed heater stays on overnight with its display dark", "20 min ago",
+                JSONArray().put(opt("a", "Dark by its own timer", "Keep the heater's 30 s display timer and find what keeps sending the off signal; no restart, but it can still switch off overnight."))
+                    .put(opt("b", "Display on, dimmed", "Leave the display on at its lowest brightness; it stayed on all of last night, and the panel glows faintly.").put("default", true))
+                    .put(opt("c", "Standby mode off for good", "One setting change and one restart you watch from the phone; the heater has no other standby, so the display only goes dark.",
+                        lean = true, reason = "It is the only option that removes the cause rather than one trigger.")),
+                body = "How should the heater stay on overnight with its display dark?")
+                .put("details", "Why it switched off: it was not the display timer. At 10:12 PM, 5 minutes after you left the shed, something sent an **off** signal (the heater logged it twice, the same as last week). On this model that starts deep standby, which the power hold does not stop, and the Wi-Fi drops 13 s later.\n\n" +
+                    "- The short wakes every few hours are the heater checking in, then going back to standby.\n- The 10 and 15 minute wake timers never woke it.\n\nConfidence: high on how, unknown on what sent the signal."))
             .put(item("a2", "question", "🌱", "Garden Watering", "You decide on tonight's watering. Rain is forecast after midnight.", "35 min ago",
                 JSONArray().put(opt("a", "You water tonight", "The timer runs the back beds for 15 minutes at 8 PM."))
                     .put(opt("b", "You skip tonight", "The worker skips tonight and checks the rain gauge at 7 AM.", lean = true,
@@ -212,7 +225,7 @@ object PreviewData {
             .put(todo("o7", "☑️", "To-do", "Photograph the house for insurance", "P3 · No date", "undated"))
         return JSONObject().put("version", "p1").put("protocol", 10)
             .put("asks", asks).put("steps", steps).put("done", done).put("dismissed", dismissed).put("todos", todos)
-            .put("counts", JSONObject().put("needs_you", 3).put("done_for_you", 3).put("dismissed", 1).put("todo", 7))
+            .put("counts", JSONObject().put("needs_you", 4).put("done_for_you", 3).put("dismissed", 1).put("todo", 7))
             .put("later", JSONArray()).put("later_line", "")
             .put("answers", JSONArray().put(JSONObject().put("id", "j0").put("key", "x0").put("state", "sent").put("client_id", "")
                 .put("text", "Delivered to Trip Planning: a · 9:40 AM train.").put("workstream_name", "Trip Planning").put("label", "a")))

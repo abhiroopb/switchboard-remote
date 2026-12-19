@@ -52,6 +52,11 @@ class MainActivity : LockedActivity() {
 
     lateinit var api: Api
     private lateinit var content: FrameLayout
+    /** 1.8.3 (rt-7b29b5cd6c1b): every snackbar shows in this layer over the tabs, so it swipes away, and sits above the
+     *  reply box on screen, never over it. */
+    private lateinit var snackLayer: SnackLayer
+    /** The reply boxes built (Composer), so a snackbar can sit above the one on screen. */
+    private val boxes = java.util.WeakHashMap<Composer, Boolean>()
     private lateinit var status: TextView
     private lateinit var header: View
     private lateinit var nav: NavigationBarView
@@ -410,6 +415,15 @@ class MainActivity : LockedActivity() {
         header = bar
         root.addView(bar)
         content = FrameLayout(this)
+        // The snackbar layer (1.8.3, SnackLayer): over the tabs, taking only touches that start on a snackbar, so touches go
+        // through to the tab under it, and a snackbar in it swipes away sideways (Abhi, Sat Dec 19 2026 ~3:05 PM MYT:
+        // "I need a way to swipe away alerts in switchboard as it blocks the input box").
+        snackLayer = SnackLayer(this)
+        snackLayer.viewTreeObserver.addOnGlobalLayoutListener { reanchor() }
+        val stage = FrameLayout(this).apply {
+            addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
         listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("CoS", R.drawable.ic_chat, 1),
             Triple("Workers", R.drawable.ic_workers, 2), Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
@@ -423,10 +437,10 @@ class MainActivity : LockedActivity() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             (nav as NavigationRailView).menuGravity = Gravity.CENTER_VERTICAL
             row.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            row.addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            row.addView(stage, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         } else {
-            root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             root.addView(nav)
         }
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -752,26 +766,70 @@ class MainActivity : LockedActivity() {
         }.start()
     }
 
-    /** A Snackbar above the phone's bottom navigation bar, never over it (code review). */
-    fun snack(on: View, text: String, long: Boolean = true) {
-        val bar = com.google.android.material.snackbar.Snackbar.make(on, text,
-            if (long) com.google.android.material.snackbar.Snackbar.LENGTH_LONG else com.google.android.material.snackbar.Snackbar.LENGTH_SHORT)
-        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
-        bar.show()
-    }
+    /** A reply box built on this screen (Composer's init), so snackbars can keep clear of it. */
+    fun register(box: Composer) { boxes[box] = true }
 
-    /** A snackbar anchored like snack(), not shown yet, for a caller that updates or dismisses it (1.8.0 dictation). */
-    fun snackBar(on: View, text: String, ms: Int): com.google.android.material.snackbar.Snackbar {
-        val bar = com.google.android.material.snackbar.Snackbar.make(on, text, ms)
-        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
+    /**
+     * A snackbar that never covers a reply box (1.8.3, rt-7b29b5cd6c1b; Abhi, Sat Dec 19 2026 ~2:55 PM MYT: "I had an
+     * issue with the dictation option. It was covering the input and I couldn't actually send"). Up to 1.8.2 every
+     * snackbar sat on the bottom navigation bar, which is exactly where the reply box is, and could not be swiped.
+     * Now it goes in the snackbar layer (swipe it sideways to close it; an Undo window runs on regardless) and sits
+     * above the highest reply box on screen, else above the navigation bar. A view in another window (a sheet or a
+     * dialog) keeps its snackbar in that window, as before.
+     */
+    private fun makeBar(on: View, text: CharSequence, ms: Int): com.google.android.material.snackbar.Snackbar {
+        val here = ::snackLayer.isInitialized && on.rootView === window.decorView
+        val bar = com.google.android.material.snackbar.Snackbar.make(if (here) snackLayer else on, text, ms)
+        bar.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.maxLines = 4
+        // The bar follows its anchor as it moves (the keyboard opening, a page closing): off by default in Material.
+        bar.isAnchorViewLayoutListenerEnabled = true
+        bar.anchorView = if (here) boxOnScreen() ?: navAnchor() else navAnchor()
+        if (here) {
+            shown = bar
+            bar.addCallback(object : com.google.android.material.snackbar.BaseTransientBottomBar.BaseCallback<com.google.android.material.snackbar.Snackbar>() {
+                override fun onDismissed(b: com.google.android.material.snackbar.Snackbar?, event: Int) { if (shown === b) shown = null }
+            })
+        }
         return bar
     }
 
+    private fun navAnchor(): View? = if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) nav else null
+
+    /** The snackbar showing in the snackbar layer, if any, so it can move when a reply box comes or goes. */
+    private var shown: com.google.android.material.snackbar.Snackbar? = null
+
+    /** A bar raised on the list stays clear of the reply box of a card page opened under it, and drops back to the
+     *  navigation bar when the page closes (emulator check, 1.8.3). Runs on every layout of the window. */
+    private fun reanchor() {
+        val bar = shown?.takeIf { it.isShown } ?: return
+        val want = boxOnScreen() ?: navAnchor()
+        if (bar.anchorView === want) return
+        bar.anchorView = want
+        // The bar measures its place from its anchor on the next layout, so ask for one (it settles: same anchor then).
+        bar.view.post { bar.view.requestLayout() }
+    }
+
+    /** The highest reply box showing in this window, or null. */
+    private fun boxOnScreen(): View? {
+        val at = IntArray(2)
+        return boxes.keys.mapNotNull { it?.view }
+            .filter { it.isAttachedToWindow && it.isShown && it.height > 0 && it.rootView === window.decorView }
+            .minByOrNull { it.getLocationInWindow(at); at[1] }
+    }
+
+    /** A Snackbar that keeps clear of the navigation bar and the reply box (see makeBar). */
+    fun snack(on: View, text: String, long: Boolean = true) {
+        makeBar(on, text, if (long) com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+            else com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show()
+    }
+
+    /** A snackbar placed like snack(), not shown yet, for a caller that updates or dismisses it. */
+    fun snackBar(on: View, text: String, ms: Int): com.google.android.material.snackbar.Snackbar = makeBar(on, text, ms)
+
     /** A snackbar with one action (1.4: Undo after a send, a swipe or an action), shown for `ms`. */
     fun snackAction(on: View, text: String, action: String, ms: Int, onAction: () -> Unit) {
-        val bar = com.google.android.material.snackbar.Snackbar.make(on, text, ms)
+        val bar = makeBar(on, text, ms)
         bar.setAction(action) { onAction() }
-        if (::nav.isInitialized && nav is BottomNavigationView && nav.isShown) bar.anchorView = nav
         bar.show()
     }
 

@@ -7,8 +7,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.google.android.material.chip.Chip
 
 /**
@@ -19,6 +19,13 @@ import com.google.android.material.chip.Chip
  *
  * The view is built once and never rebuilt by a feed refresh, so the field keeps its focus and the keyboard stays
  * up. The draft text is kept in Prefs under `draftKey`, so a tab reload or an app restart keeps what was typed.
+ *
+ * 1.8.3 (rt-7b29b5cd6c1b; Abhi, Sat Dec 19 2026 ~2:55 PM MYT: "I had an issue with the dictation option. It was
+ * covering the input and I couldn't actually send"; ~3:00 PM MYT, a question card's option buttons ran off the right
+ * edge): nothing sits over the field or Send. Dictation's "Recording" and "Transcribing" line is part of the composer,
+ * a row above the field ([note]), never a snackbar over it, and other snackbars sit above the composer
+ * (MainActivity.makeBar). The quick picks wrap onto more lines, each at most the composer's width, never one row that
+ * runs off the edge.
  */
 class Composer(
     private val host: MainActivity,
@@ -31,13 +38,24 @@ class Composer(
     private val pal = Palette(host)
     private val stripHolder = FrameLayout(host)
     val attach = Attachments(host) { showStrip() }
-    private val chipRow = Ui.hbox(host)
-    private val chipScroll = HorizontalScrollView(host).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(chipRow)
+    /** The quick picks, wrapped onto as many lines as they need, left-aligned (1.8.3). */
+    private val chipRow = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply {
         visibility = View.GONE
         setPadding(Ui.dp(host, 12), Ui.dp(host, 6), Ui.dp(host, 12), 0)
-        clipToPadding = false
+    }
+    /** Dictation's status line, above the field (1.8.3): what it is doing, and one action (Cancel). */
+    private val noteLine = Ui.text(host, "", 14f, pal.ink, maxLines = 2).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val noteAction = Ui.button(host, "", "text", compact = true) { noteOnAction?.invoke() }
+    private var noteOnAction: (() -> Unit)? = null
+    private val note = Ui.hbox(host).apply {
+        setPadding(Ui.dp(host, 16), Ui.dp(host, 4), Ui.dp(host, 8), 0)
+        minimumHeight = Ui.touch(host)
+        gravity = Gravity.CENTER_VERTICAL
+        addView(noteLine, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(noteAction)
+        visibility = View.GONE
     }
     val box = EditText(host)
     val view: LinearLayout = Ui.vbox(host)
@@ -70,11 +88,43 @@ class Composer(
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         attach.key = draftKey
         if (withImages) host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)
-        view.addView(chipScroll)
+        view.addView(chipRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         view.addView(stripHolder)
+        view.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         view.addView(bar)
         showStrip()
+        host.register(this)
+        host.dictation.attach(box, this)
     }
+
+    private var noteId = 0
+
+    /** Dictation's line above the field (1.8.3), with an optional action; replaces any line already there. Returns the
+     *  line's id, for noteText(id) and hideNote(id). */
+    fun showNote(text: String, action: String? = null, onAction: (() -> Unit)? = null): Int {
+        noteId += 1
+        noteLine.text = text
+        noteOnAction = onAction
+        noteAction.text = action.orEmpty()
+        noteAction.visibility = if (action.isNullOrEmpty()) View.GONE else View.VISIBLE
+        note.visibility = View.VISIBLE
+        return noteId
+    }
+
+    /** The shown line with new words (the recording's clock, "tap Send again"), its action kept. */
+    fun noteText(text: String) { if (note.visibility == View.VISIBLE) noteLine.text = text }
+
+    /** The same, only while line `id` is the one shown. */
+    fun noteText(id: Int, text: String) { if (id == noteId) noteText(text) }
+
+    /** Hides the line; with an id, only when that line is still the one shown. */
+    fun hideNote(id: Int = noteId) {
+        if (id != noteId) return
+        note.visibility = View.GONE
+        noteOnAction = null
+    }
+
+    val noteShown: Boolean get() = note.visibility == View.VISIBLE
 
     var hint: CharSequence?
         get() = box.hint
@@ -83,7 +133,7 @@ class Composer(
     /** Quick picks above the field: label, whether it is the lean or default, and what a tap does. */
     fun setChips(chips: List<Triple<String, Boolean, () -> Unit>>) {
         chipRow.removeAllViews()
-        chipScroll.visibility = if (chips.isEmpty()) View.GONE else View.VISIBLE
+        chipRow.visibility = if (chips.isEmpty()) View.GONE else View.VISIBLE
         for ((label, lean, action) in chips) {
             val chip = Chip(host).apply {
                 text = label
@@ -96,11 +146,11 @@ class Composer(
                     isChipIconVisible = true
                 }
                 contentDescription = label + if (lean) ", recommended" else ""
+                // A label wider than the composer is cut with "…" at its end; the row above says it whole.
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setOnClickListener { action() }
             }
-            chipRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = Ui.dp(host, 8)
-            })
+            chipRow.addView(chip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
 
