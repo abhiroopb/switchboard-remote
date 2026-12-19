@@ -794,6 +794,7 @@ class ChatView(
 
     /** Quote (1.9.x): the selected words go into this chat's reply box as a quote, the box focused. Nothing is sent. */
     private fun quoteIntoBox(q: String) {
+        if (!composer.view.isShown) { host.snack(view, "This chat has no reply box. Copy the words instead."); return }
         val box = composer.box
         box.setText(ReadAloudLogic.withQuote(box.text?.toString().orEmpty(), q))
         box.setSelection(box.text?.length ?: 0)

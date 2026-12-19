@@ -11,8 +11,9 @@ import java.util.Locale
 /**
  * Read aloud (1.9.x, rt-2b6ac204e34d; the Codex phone app reads replies aloud, and the Claude app has a voice mode).
  * Long-press any CoS reply or report in a chat: next to Copy and Select all, **Read aloud** reads the message from the
- * word you pressed to its end (or just the words you selected), with the phone's own text-to-speech. Nothing leaves
- * the phone. A bar says it is reading, with Stop. It stops when the app locks or another read starts.
+ * word you pressed to its end (or just the words you selected), with the phone's own text-to-speech voice (set in
+ * Android's settings; Switchboard sends nothing anywhere for it). A bar says it is reading, with Stop. It stops when
+ * you leave the app (Home, another app, the screen off), when the app locks, or when another read starts.
  */
 class ReadAloud(private val host: MainActivity) {
 
@@ -60,6 +61,7 @@ class ReadAloud(private val host: MainActivity) {
             tts = TextToSpeech(host.applicationContext) { status ->
                 host.runOnUiThread {
                     if (status != TextToSpeech.SUCCESS) {
+                        try { tts?.shutdown() } catch (e: Exception) { }
                         tts = null
                         waiting = null
                         host.snack(host.window.decorView, "This phone has no text-to-speech voice. Add one in Android's settings.")
@@ -84,13 +86,25 @@ class ReadAloud(private val host: MainActivity) {
         parts.forEachIndexed { i, p ->
             engine.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "sb-$mine-$i")
         }
-        bar = host.snackBar(host.window.decorView, "Reading aloud", com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE).apply {
-            setAction("Stop") { stop() }
-            show()
-        }
+        showBar(mine)
     }
 
-    private fun hideBar() { bar?.dismiss(); bar = null }
+    /** The "Reading aloud" bar with Stop. Another message's bar replaces it for a moment, so it comes back after that
+     *  one while the read goes on (review, rt-2b6ac204e34d). */
+    private fun showBar(mine: Int) {
+        val b = host.snackBar(host.window.decorView, "Reading aloud", com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE)
+        b.setAction("Stop") { stop() }
+        b.addCallback(object : com.google.android.material.snackbar.BaseTransientBottomBar.BaseCallback<com.google.android.material.snackbar.Snackbar>() {
+            override fun onDismissed(s: com.google.android.material.snackbar.Snackbar?, event: Int) {
+                if (event == DISMISS_EVENT_ACTION || run != mine || bar !== b) return
+                host.window.decorView.postDelayed({ if (run == mine && bar === b && tts?.isSpeaking == true) showBar(mine) }, BACK_AFTER_MS)
+            }
+        })
+        bar = b
+        b.show()
+    }
+
+    private fun hideBar() { val b = bar; bar = null; b?.dismiss() }
 
     fun stop() {
         run++
@@ -108,6 +122,7 @@ class ReadAloud(private val host: MainActivity) {
 
     companion object {
         private const val MENU_ID = 0x5b01
+        private const val BACK_AFTER_MS = 4000L
         private const val QUOTE_ID = 0x5b02
     }
 }

@@ -296,6 +296,7 @@ class MainActivity : LockedActivity() {
     }
 
     override fun onStop() {
+        readAloud.stop()   // leaving the screen (Home, another app, the power button) ends a read: review, rt-2b6ac204e34d
         if (current >= 0) tabs[current].hidden()
         stopNetworkWatch()
         super.onStop()
@@ -436,13 +437,13 @@ class MainActivity : LockedActivity() {
             }
             return true
         }
-        val (shared, skipped) = try { ShareIn.read(i) } catch (e: Exception) { ShareIn.Shared("", emptyList()) to 0 }
+        val (shared, skipped) = try { ShareIn.read(i, packageName) } catch (e: Exception) { ShareIn.Shared("", emptyList()) to 0 }
         if (shared.isEmpty) {
             snack(window.decorView, if (skipped > 0) "Switchboard takes text and images only." else "Nothing to share came through.")
             return true
         }
         ShareIn.ask(this, shared, skipped,
-            toCos = { select(TAB_COS); cos.prefill(shared.text, shared.images) },
+            toCos = { select(TAB_COS); cos.prefill(ShareIn.forCos(shared.text), shared.images) },
             toWorker = { select(TAB_WORKERS); workers.newWorkerWith(shared.text, shared.images) })
         return true
     }

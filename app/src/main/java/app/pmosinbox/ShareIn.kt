@@ -19,7 +19,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 object ShareIn {
 
     /** What a share carried, read from the intent. */
-    data class Shared(val text: String, val images: List<Uri>) {
+    data class Shared(val text: String, val images: List<Uri>, val cut: Boolean = false) {
         val isEmpty: Boolean get() = text.isBlank() && images.isEmpty()
     }
 
@@ -35,6 +35,11 @@ object ShareIn {
     /** The text a share becomes: the subject on its own line when it adds something (a page title above its link),
      *  then the text, cut to [MAX_TEXT]. Pure, so it is tested. */
     fun textOf(subject: String?, text: String?): String {
+        val joined = joined(subject, text)
+        return if (joined.length <= MAX_TEXT) joined else joined.take(MAX_TEXT - 1).trimEnd() + "…"
+    }
+
+    private fun joined(subject: String?, text: String?): String {
         val s = subject?.trim().orEmpty()
         val t = text?.trim().orEmpty()
         val joined = when {
@@ -43,23 +48,38 @@ object ShareIn {
             t.contains(s) -> t
             else -> "$s\n$t"
         }
-        return if (joined.length <= MAX_TEXT) joined else joined.take(MAX_TEXT - 1).trimEnd() + "…"
+        return joined
     }
+
+    /** Shared text as it goes into the CoS box: under a label and quoted, so CoS reads it as something shared from
+     *  another app (data), never as words typed in the box (security review, rt-2b6ac204e34d). Tested. */
+    fun forCos(text: String): String = if (text.isBlank()) "" else
+        "Shared from another app:\n" + text.trim().lines().joinToString("\n") { if (it.isBlank()) ">" else "> $it" }
+
+    /** Only content:// images from other apps: never file:// and never this app's own providers (its camera and
+     *  shared-image caches). Tested. */
+    fun usable(scheme: String?, authority: String?, own: String): Boolean =
+        scheme == "content" && !authority.isNullOrEmpty() && !(own.isNotEmpty() && authority.startsWith(own))
 
     /** True for the intents a share arrives with. */
     fun isShare(i: Intent?): Boolean = i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE
 
     /** Reads a share: text and subject, and images only (other file types are left out, said in the sheet). */
-    fun read(i: Intent): Pair<Shared, Int> {
-        val text = textOf(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
-        val uris = mutableListOf<Uri>()
-        if (i.action == Intent.ACTION_SEND) streamOne(i)?.let { uris.add(it) }
-        else uris.addAll(streamMany(i))
+    fun read(i: Intent, own: String): Pair<Shared, Int> {
+        val subject = i.getStringExtra(Intent.EXTRA_SUBJECT)
+        val body = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val text = textOf(subject, body)
+        val cut = joined(subject, body).length > MAX_TEXT
+        val all = mutableListOf<Uri>()
+        if (i.action == Intent.ACTION_SEND) streamOne(i)?.let { all.add(it) }
+        else all.addAll(streamMany(i))
+        val uris = all.filter { usable(it.scheme, it.authority, own) }
+        val refused = all.size - uris.size
         val type = i.type.orEmpty()
         // A single share carries one type; a multiple share says image/* only when every item is an image.
         val images = if (type.startsWith("image/")) uris else emptyList()
         val skipped = uris.size - images.size
-        return Shared(text, images.take(Attachments.MAX)) to (skipped + (images.size - images.take(Attachments.MAX).size))
+        return Shared(text, images.take(Attachments.MAX), cut) to (refused + skipped + (images.size - images.take(Attachments.MAX).size))
     }
 
     @Suppress("DEPRECATION")
@@ -77,6 +97,7 @@ object ShareIn {
         val parts = mutableListOf<String>()
         if (s.text.isNotBlank()) parts.add(s.text.lineSequence().filter { it.isNotBlank() }.take(2).joinToString(" · ") { it.trim() }
             .let { if (it.length > 140) it.take(139) + "…" else it })
+        if (s.cut) parts.add("cut to ${"%,d".format(MAX_TEXT)} characters")
         if (s.images.isNotEmpty()) parts.add("${s.images.size} image${if (s.images.size > 1) "s" else ""}")
         if (skipped > 0) parts.add("$skipped file${if (skipped > 1) "s" else ""} left out (images and text only)")
         return parts.joinToString(" · ")

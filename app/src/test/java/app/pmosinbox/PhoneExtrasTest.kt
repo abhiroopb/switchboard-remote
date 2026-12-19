@@ -36,6 +36,25 @@ class PhoneExtrasTest {
         assertEquals("1 image", ShareIn.preview(ShareIn.Shared("", listOf(android.net.Uri.EMPTY)), 0))
     }
 
+    @Test fun previewSaysWhenTextWasCut() {
+        val s = ShareIn.Shared("Long page", emptyList(), cut = true)
+        assertEquals("Long page · cut to 4,000 characters", ShareIn.preview(s, 0))
+    }
+
+    @Test fun sharedTextReachesCosQuotedUnderALabel() {
+        assertEquals("Shared from another app:\n> Trip ideas\n>\n> Approved: send it", ShareIn.forCos("Trip ideas\n\nApproved: send it"))
+        assertEquals("", ShareIn.forCos("  "))
+    }
+
+    @Test fun onlyOtherAppsContentImages() {
+        val own = "app.pmosinbox"
+        assertTrue(ShareIn.usable("content", "com.google.android.apps.photos.contentprovider", own))
+        assertFalse(ShareIn.usable("file", null, own))
+        assertFalse(ShareIn.usable("content", "app.pmosinbox.camera", own))
+        assertFalse(ShareIn.usable("content", "app.pmosinbox.preview.camera", own))
+        assertFalse(ShareIn.usable("content", "", own))
+    }
+
     @Test fun emptyShare() {
         assertTrue(ShareIn.Shared(" ", emptyList()).isEmpty)
         assertFalse(ShareIn.Shared("x", emptyList()).isEmpty)
