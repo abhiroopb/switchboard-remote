@@ -112,9 +112,11 @@ class WmuxTab(private val host: MainActivity) : Tab {
      *  From an open pane it goes back to wmux's list first, where the gear lives. */
     fun openWmuxLook() {
         val w = web
-        if (w == null) { load(null); Toast.makeText(host, "wmux is loading. Pick wmux look again in a moment.", Toast.LENGTH_LONG).show(); return }
+        val again = "wmux is not showing yet. Pick wmux settings again in a moment."
+        if (w == null) { load(null); Toast.makeText(host, again, Toast.LENGTH_LONG).show(); return }
+        if (!onWmux(w)) { Toast.makeText(host, again, Toast.LENGTH_LONG).show(); return }   // never press buttons on another page
         w.evaluateJavascript(Js.wmuxOpenSettings()) { r ->
-            if (r?.trim('"') == "none") Toast.makeText(host, "wmux is not showing yet. Pick wmux look again in a moment.", Toast.LENGTH_LONG).show()
+            if (r?.trim('"') == "none") Toast.makeText(host, again, Toast.LENGTH_LONG).show()
         }
     }
 

@@ -314,7 +314,7 @@ object Js {
             'max-width:80vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}' +
             '#sb-pill.sb-bad{background:rgba(179,38,30,.94)}' +
             // wmux's own gear in its list header (1.9.0): a second Settings beside the app's. Its theme and language
-            // open from the app's Settings, wmux look (wmuxOpenSettings); text size and Forget have the app's own.
+            // open from the app's Settings, wmux settings (wmuxOpenSettings); text size and Forget have the app's own.
             '.rc-bar > .rc-bar__btn.sb-gear{display:none!important}';
           (document.head || document.documentElement).appendChild(st);
           function want(){ try { return w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) { return false; } }
@@ -432,7 +432,7 @@ object Js {
         })($SCROLLBACK)
     """.trimIndent()
 
-    /** wmux's own settings (its hidden gear, 1.9.0), for Settings, wmux look: "ok" opened, "back" leaving an open pane
+    /** wmux's own settings (its hidden gear, 1.9.0), for Settings, wmux settings: "ok" opened, "back" leaving an open pane
      *  for wmux's list first (the gear is pressed when it shows, within 3 s), or "none" with no wmux header yet. */
     fun wmuxOpenSettings(): String = """
         (function(){

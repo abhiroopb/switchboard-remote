@@ -74,7 +74,7 @@ class SettingsActivity : LockedActivity() {
 
         section(prefs.host?.let { "Laptop · ${it.substringBefore('.')}" } ?: "Laptop")
         row(MenuPlan.pairTitle(paired), MenuPlan.pairLine(paired)) { done(ACTION_PAIR) }
-        if (paired) row("wmux look", "Theme and language of the wmux tab.") { done(ACTION_WMUX) }
+        if (paired) row("wmux settings", "wmux's own theme, language and alerts for this tab.") { done(ACTION_WMUX) }
 
         if (prefs.host != null) {
             section("Rarely used")
@@ -145,10 +145,16 @@ class SettingsActivity : LockedActivity() {
             minHeight = Ui.touch(this@SettingsActivity)
         }
         sw.setOnCheckedChangeListener { b, on ->
-            if (on) { prefs.lockEnabled = true; applyRecents(); build(); return@setOnCheckedChangeListener }
-            // Turning the lock off needs the same unlock as the lock itself; the switch stays on until it passes.
-            b.isChecked = true
-            confirmIdentity("Turn off the app lock") { prefs.lockEnabled = false; applyRecents(); build() }
+            val off = { prefs.lockEnabled = false; applyRecents(); build() }
+            when {
+                on -> { prefs.lockEnabled = true; applyRecents(); build() }
+                // Turning the lock off needs the same unlock as the lock itself; the switch stays on until it passes.
+                MenuPlan.needsUnlock(prefs.lockEnabled, turningOff = true, oldMin = 0, newMin = 0) -> {
+                    b.isChecked = true
+                    confirmIdentity("Turn off the app lock", off)
+                }
+                else -> off()
+            }
         }
         wrap.addView(sw)
         wrap.addView(Ui.text(this, MenuPlan.lockLine(prefs.lockEnabled, secure), 13f, pal.muted))
@@ -165,7 +171,8 @@ class SettingsActivity : LockedActivity() {
                 val min = choices[i]
                 val save = { prefs.lockTimeoutMin = min; build() }
                 // Asking less often needs the same unlock as the lock itself.
-                if (min > prefs.lockTimeoutMin) confirmIdentity("Change the app lock", save) else save()
+                if (MenuPlan.needsUnlock(prefs.lockEnabled, turningOff = false, oldMin = prefs.lockTimeoutMin, newMin = min))
+                    confirmIdentity("Change the app lock", save) else save()
             }
             .setNegativeButton("Cancel", null)
             .show())

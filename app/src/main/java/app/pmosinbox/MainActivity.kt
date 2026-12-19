@@ -256,6 +256,7 @@ class MainActivity : LockedActivity() {
         refreshStatus()
         startNetworkWatch()
         if (prefs.paired) outbox.kick()   // 1.8.4: anything held tries again on open
+        runSettingsStep()   // 1.9.0: a Settings step that came back while this screen was locked
     }
 
     private val reachedHook: () -> Unit = {
@@ -615,7 +616,19 @@ class MainActivity : LockedActivity() {
         applyRecents()
         tabs.forEach { it.textSizeChanged() }
         refreshStatus()
-        when (r.data?.getStringExtra(SettingsActivity.EXTRA_ACTION)) {
+        // Turning the lock on in Settings can lock this screen on return. A step that opens a dialog or the scanner
+        // (they are windows of their own, over the lock's cover) waits for the unlock (code review, rt-001308af7ada).
+        pendingSettings = r.data?.getStringExtra(SettingsActivity.EXTRA_ACTION)
+        window.decorView.post { if (started && !isLocked) runSettingsStep() }
+    }
+
+    /** The step Settings handed back, run once this screen is unlocked. */
+    private var pendingSettings: String? = null
+
+    private fun runSettingsStep() {
+        val step = pendingSettings ?: return
+        pendingSettings = null
+        when (step) {
             SettingsActivity.ACTION_PAIR -> scan()
             SettingsActivity.ACTION_FORGET -> forget()
             SettingsActivity.ACTION_LOCK -> lockNow()

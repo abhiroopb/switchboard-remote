@@ -38,6 +38,14 @@ class MenuPlanTest {
         assertEquals(MenuPlan.Scanned.OTHER, MenuPlan.scanned(isPairLink = false, wmuxCode = false, paired = true))
     }
 
+    @Test fun weakeningTheLockNeedsTheUnlock() {
+        assertTrue(MenuPlan.needsUnlock(lockOn = true, turningOff = true, oldMin = 5, newMin = 5))
+        assertTrue(MenuPlan.needsUnlock(lockOn = true, turningOff = false, oldMin = 1, newMin = 15))
+        assertFalse(MenuPlan.needsUnlock(lockOn = true, turningOff = false, oldMin = 15, newMin = 1))
+        assertFalse(MenuPlan.needsUnlock(lockOn = true, turningOff = false, oldMin = 5, newMin = 5))
+        assertFalse(MenuPlan.needsUnlock(lockOn = false, turningOff = false, oldMin = 0, newMin = 60))
+    }
+
     @Test fun lines() {
         assertEquals("5 minutes", MenuPlan.timeoutLabel(5))
         assertEquals("Every time", MenuPlan.timeoutLabel(0))

@@ -23,6 +23,10 @@ object MenuPlan {
     /** "Ask again after" choices, in minutes. */
     val TIMEOUTS = listOf(0, 1, 5, 15, 60)
 
+    /** A change that weakens the app lock needs the same unlock as the lock: turning it off, or asking less often. */
+    fun needsUnlock(lockOn: Boolean, turningOff: Boolean, oldMin: Int, newMin: Int): Boolean =
+        lockOn && (turningOff || newMin > oldMin)
+
     fun timeoutLabel(min: Int): String = when (min) {
         0 -> "Every time"
         1 -> "1 minute"

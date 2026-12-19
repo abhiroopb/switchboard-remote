@@ -260,7 +260,7 @@ class CosTab(private val host: MainActivity) : Tab {
     /** Drops each local message once the feed carries it: as a turn of its own (outbox_id), or delivered, which means
      *  the laptop found it in the CoS transcript and CoS's own turn shows it. A message whose row is gone for 30 s
      *  goes too; one never acknowledged goes after 2 minutes (its composer text was restored if the send failed). */
-    private fun reconcile(turns: JSONArray, outbox: JSONArray) {
+    private fun reconcile(turns: JSONArray, outbox: JSONArray, matchOnly: Boolean = false) {
         val now = System.currentTimeMillis()
         val inFeed = (0 until turns.length()).mapNotNull { turns.getJSONObject(it).optString("outbox_id").ifEmpty { null } }.toSet()
         val it = locals.iterator()
@@ -270,7 +270,7 @@ class CosTab(private val host: MainActivity) : Tab {
             if (row != null) m.state = row.optString("state")
             when {
                 !ChatLogic.localStillNeeded(m.id, inFeed, row?.optString("state")) -> it.remove()
-                m.state == "sending" -> {}
+                matchOnly || m.state == "sending" -> {}
                 m.id != null && row == null && now - m.sentAt > 30_000 -> it.remove()
                 m.id == null && now - m.sentAt > 120_000 -> it.remove()
             }
@@ -342,7 +342,8 @@ class CosTab(private val host: MainActivity) : Tab {
                 // can carry this message, as a waiting turn of its own, before the send's answer names its id. Match
                 // it now against the feed already here, instead of on the next feed, which can be minutes away while
                 // CoS is busy.
-                chat.last?.let { j -> reconcile(j.optJSONArray("turns") ?: JSONArray(), j.optJSONArray("outbox") ?: JSONArray()) }
+                // Only a match drops it here: the feed already here may predate this send (code review).
+                chat.last?.let { j -> reconcile(j.optJSONArray("turns") ?: JSONArray(), j.optJSONArray("outbox") ?: JSONArray(), matchOnly = true) }
                 chat.refreshTail()
                 chat.now()
             }
