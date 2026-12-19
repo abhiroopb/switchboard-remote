@@ -44,8 +44,15 @@ class CosTab(private val host: MainActivity) : Tab {
         "Message CoS", "cos", null, readKey = "cos") { _, text, images -> doSend(text, images) }
     override val view: View get() = chat.view
 
+    /** 1.9.x (rt-9f6ebaaf85f8): the mode CoS runs on, a chip above the composer; a tap opens the mode sheet. */
+    private val modeChip = ModesUi.CosChip(host) { chat.view }
+
     init {
-        chat.onFeed = { json -> reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray()) }
+        chat.composer.view.addView(modeChip.row, 0)
+        chat.onFeed = { json ->
+            modeChip.update(json.optJSONObject("mode"))
+            reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray())
+        }
         chat.tailViews = { tail() }
         host.onOutbox { chat.refreshTail() }   // 1.8.4: a held message's line follows the queue
         chat.onOwnLongPress = { turn, anchor ->
