@@ -99,14 +99,23 @@ class WmuxTab(private val host: MainActivity) : Tab {
         stripHolder.addView(attach.strip())
     }
 
+    /** 1.9.0 (MenuPlan): text size, then the app's Files, Refresh (reloads wmux) and Settings. Page up and Page down
+     *  left the menu: a swipe on the pane pages (1.5.8), and so do the PgUp and PgDn keys under the keyboard button. */
     private fun menu(anchor: View) {
         host.menu(anchor, listOf(
-            "Page up" to { scroll(-1) },
-            "Page down" to { scroll(1) },
             "Smaller text" to { zoom(-10) },
             "Larger text" to { zoom(10) },
-            "Reload wmux" to { web?.reload() ?: load(null) },
         ), withStatus = true)
+    }
+
+    /** wmux's own settings (theme, language), opened from Switchboard's Settings now that its gear is hidden (1.9.0).
+     *  From an open pane it goes back to wmux's list first, where the gear lives. */
+    fun openWmuxLook() {
+        val w = web
+        if (w == null) { load(null); Toast.makeText(host, "wmux is loading. Pick wmux look again in a moment.", Toast.LENGTH_LONG).show(); return }
+        w.evaluateJavascript(Js.wmuxOpenSettings()) { r ->
+            if (r?.trim('"') == "none") Toast.makeText(host, "wmux is not showing yet. Pick wmux look again in a moment.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun toggleKeys() {
@@ -347,7 +356,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
             return
         }
         if (!onWmux(w)) {   // never type into a page that is not the laptop's wmux
-            Toast.makeText(host, "The wmux console is not open. Pick Reload wmux in the menu.", Toast.LENGTH_LONG).show()
+            Toast.makeText(host, "The wmux console is not open. Pick Refresh in the menu.", Toast.LENGTH_LONG).show()
             return
         }
         sending = true

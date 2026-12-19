@@ -738,7 +738,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 val (code, json) = host.api.postJson("/api/session/send", body, 20)
                 if (code in 200..299) true to "" else false to json.optString("text").ifBlank { "Not sent (HTTP $code)." }
             } catch (e: Api.Unpaired) {
-                false to "Not paired. Open the menu and pair again."
+                false to "Not paired. Open Settings and pick Pair again."
             } catch (e: Api.Failed) {
                 false to (e.message ?: "The image did not upload.")
             } catch (e: java.io.IOException) {

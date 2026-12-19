@@ -29,7 +29,7 @@ class Api(private val prefs: Prefs) {
             code == 403 -> when (body?.optString("why")) {
                 "no tailnet name" -> "The laptop could not read its Tailscale name. It tries again on its own."
                 "no Tailscale login" -> "Tailscale did not say who this device is. Check that Tailscale is on and signed in."
-                "wrong host" -> "This device uses an old laptop address. Pair again from the menu."
+                "wrong host" -> "This device uses an old laptop address. Pair again from Settings."
                 else -> "The laptop refused the request (HTTP 403). It tries again on its own."
             }
             code >= 500 -> "The laptop is busy (HTTP $code). It tries again on its own."

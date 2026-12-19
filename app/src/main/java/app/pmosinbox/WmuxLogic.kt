@@ -52,7 +52,7 @@ object WmuxLogic {
         "sent" -> SendStep.Confirm
         "busy" -> SendStep.GiveBack("wmux is still sending the last message. Try again in a moment.")
         "retry" -> if (tries < SEND_TRIES) SendStep.Again(350) else
-            SendStep.GiveBack("wmux did not show its send box. Pick Reload wmux in the menu, then send.")
+            SendStep.GiveBack("wmux did not show its send box. Pick Refresh in the menu, then send.")
         "unbound" -> if (!rebound) SendStep.Rebind else
             SendStep.GiveBack("wmux still gives this phone no send box for that pane. It may be view-only here: " +
                 "check Settings, Remote in wmux on the laptop.")

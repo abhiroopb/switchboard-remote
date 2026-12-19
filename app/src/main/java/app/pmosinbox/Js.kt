@@ -312,12 +312,17 @@ object Js {
             '#sb-pill{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:2147483000;padding:6px 14px;' +
             'border-radius:16px;background:rgba(32,33,36,.9);color:#fff;font:600 14px/1.3 system-ui,sans-serif;' +
             'max-width:80vw;text-align:center;pointer-events:none;opacity:0;transition:opacity .2s}' +
-            '#sb-pill.sb-bad{background:rgba(179,38,30,.94)}';
+            '#sb-pill.sb-bad{background:rgba(179,38,30,.94)}' +
+            // wmux's own gear in its list header (1.9.0): a second Settings beside the app's. Its theme and language
+            // open from the app's Settings, wmux look (wmuxOpenSettings); text size and Forget have the app's own.
+            '.rc-bar > .rc-bar__btn.sb-gear{display:none!important}';
           (document.head || document.documentElement).appendChild(st);
           function want(){ try { return w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) { return false; } }
           function sync(){
             var t = term();
             if (t && t.options.scrollback < limit) t.options.scrollback = limit;
+            var bs = document.querySelectorAll('.rc-bar > .rc-bar__btn:not(.sb-gear)');
+            for (var i = 0; i < bs.length; i++) if ((bs[i].textContent || '').trim() === '\u2699') bs[i].classList.add('sb-gear');
             var b = document.querySelector('.rc-bar__btn--keys');
             if (!b || b.dataset.sbSynced) return;
             b.dataset.sbSynced = '1';
@@ -425,6 +430,28 @@ object Js {
           sync();
           return 'set';
         })($SCROLLBACK)
+    """.trimIndent()
+
+    /** wmux's own settings (its hidden gear, 1.9.0), for Settings, wmux look: "ok" opened, "back" leaving an open pane
+     *  for wmux's list first (the gear is pressed when it shows, within 3 s), or "none" with no wmux header yet. */
+    fun wmuxOpenSettings(): String = """
+        (function(){
+          function gear(){
+            var bs = document.querySelectorAll('.rc-bar > .rc-bar__btn');
+            for (var i = 0; i < bs.length; i++) if ((bs[i].textContent || '').trim() === '\u2699') return bs[i];
+            return null;
+          }
+          var g = gear();
+          if (g) { g.click(); return 'ok'; }
+          var back = document.querySelector('.rc-bar > .rc-bar__btn:first-child');
+          if (!back) return 'none';
+          back.click();
+          var n = 0, t = setInterval(function(){
+            var g2 = gear();
+            if (g2 || ++n >= 30) { clearInterval(t); if (g2) g2.click(); }
+          }, 100);
+          return 'back';
+        })()
     """.trimIndent()
 
     /** wmux's own keyboard button in its pane bar, pressed for the app's keys button. Returns "on", "off" or "none". */

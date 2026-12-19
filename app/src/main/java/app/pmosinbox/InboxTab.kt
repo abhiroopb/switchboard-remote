@@ -1232,7 +1232,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                     code == 0 || code >= 500 -> host.snack(frame, "Not confirmed: the laptop did not answer. Check the list before adding it again.")
                     else -> {
                         todoComposer.restore(text, emptyList())
-                        host.snack(frame, json.optString("text").ifBlank { if (code == -1) "Not paired. Open the menu and pair again." else "Not added (HTTP $code)." })
+                        host.snack(frame, json.optString("text").ifBlank { if (code == -1) "Not paired. Open Settings and pick Pair again." else "Not added (HTTP $code)." })
                     }
                 }
                 poller.now()
@@ -1361,7 +1361,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                         restore?.invoke()
                         last?.let { render(it) }
                         host.snack(frame, when (e) {
-                            is Api.Unpaired -> "Not paired. Open the menu and pair again."
+                            is Api.Unpaired -> "Not paired. Open Settings and pick Pair again."
                             is Api.Failed -> e.message ?: "The image did not upload."
                             else -> "Not sent: cannot reach the laptop. Is Tailscale on?"
                         })
@@ -1382,7 +1382,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                     val (c, j) = host.api.postJson(path, body, timeoutS = 20)
                     code = c; json = j
                 } catch (e: Api.Unpaired) {
-                    code = -1; why = "Not paired. Open the menu and pair again."
+                    code = -1; why = "Not paired. Open Settings and pick Pair again."
                 } catch (e: Exception) {
                     code = 0
                 }

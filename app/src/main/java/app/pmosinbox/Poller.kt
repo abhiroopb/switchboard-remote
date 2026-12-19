@@ -114,7 +114,7 @@ class Poller(
                     pause(Reach.QuietRetry.RETRY_MS)
                 }
             } catch (e: Api.Unpaired) {
-                host.runOnUiThread { if (g == gen) problem("Not paired. Open the menu and pair again.") }
+                host.runOnUiThread { if (g == gen) problem("Not paired. Open Settings and pick Pair again.") }
                 pause(30_000)
             } catch (e: Throwable) {   // 1.5.2: an Error too, so the poll thread never dies and freezes the feed
                 if (quiet.failed()) {

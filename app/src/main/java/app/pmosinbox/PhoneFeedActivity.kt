@@ -17,7 +17,7 @@ import java.time.LocalDate
 
 /**
  * The Phone feed screen (Switchboard 1.7): a pause switch, a switch per offered app, what is read and where it goes,
- * the way to grant notification access, and what waits to be sent. Opened from the menu.
+ * the way to grant notification access, and what waits to be sent. Opened from Settings.
  */
 class PhoneFeedActivity : LockedActivity() {
 

@@ -145,7 +145,7 @@ object DictationLogic {
         if (said.isNotEmpty()) return if (said.length <= 200) said else said.take(199) + "…"
         return when {
             code == 404 || code == 503 -> "The laptop can't transcribe right now. Hold the mic to dictate on the phone."
-            code == 403 -> "The laptop refused the recording. Pair again from the menu if it keeps happening."
+            code == 403 -> "The laptop refused the recording. Pair again from Settings if it keeps happening."
             code == 413 -> "That recording is too long. Split it into shorter messages."
             code == 429 -> "The laptop is still transcribing. Try again in a moment."
             else -> "The laptop couldn't transcribe that (HTTP $code). Try again."

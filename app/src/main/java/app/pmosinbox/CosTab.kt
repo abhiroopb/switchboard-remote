@@ -20,7 +20,7 @@ import java.time.Instant
  *
  * 1.5.4 (rt-97a6f5354f6b; Abhi, Dec 10 2026: "Can you get rid of the unsent messages from CoS. Or give me like a delete
  * option"): hold one of your messages for its menu. One that never reached CoS can be deleted (the laptop then never
- * sends it), and one that is missing or expired can be sent again. "Clear unsent messages" in the menu deletes them
+ * sends it), and one that is missing or expired can be sent again. "Delete all N unsent" on a held-down message deletes them
  * all. A delivered message is part of CoS history: holding it says so, and offers Copy.
  */
 class CosTab(private val host: MainActivity) : Tab {
@@ -142,7 +142,7 @@ class CosTab(private val host: MainActivity) : Tab {
                     else -> json.optString("text").ifBlank { if (json.optBoolean("ok")) "Done." else "Not done (HTTP $code)." }
                 }
             } catch (e: Api.Unpaired) {
-                "Not paired. Open the menu and pair again."
+                "Not paired. Open Settings and pick Pair again."
             } catch (e: java.net.ConnectException) {
                 "Cannot reach the laptop. Is Tailscale on? Nothing was pressed."
             } catch (e: Exception) {
@@ -169,6 +169,9 @@ class CosTab(private val host: MainActivity) : Tab {
         val can = ChatLogic.ownActions(outboxId, pending)
         val p = host.track(PopupMenu(host, anchor))
         if (can.delete) p.menu.add(0, 1, 0, "Delete")
+        // 1.9.0: Clear unsent left the app menu; with more than one unsent, holding one offers them all here.
+        val unsent = if (can.delete) unsentIds() else emptySet()
+        if (unsent.size > 1) p.menu.add(0, 6, 0, "Delete all ${unsent.size} unsent")
         if (can.retry) p.menu.add(0, 2, 1, "Send again")
         p.menu.add(0, 3, 2, "Copy text")
         if (can.note == ChatLogic.DELIVERED_NOTE) p.menu.add(0, 4, 3, "Delivered: can't be deleted").isEnabled = false
@@ -179,6 +182,7 @@ class CosTab(private val host: MainActivity) : Tab {
                 2 -> act("retry", outboxId, local)
                 3 -> copy(text)
                 4 -> host.snack(view, ChatLogic.DELIVERED_NOTE)
+                6 -> clearUnsent()
             }
             true
         }
@@ -191,12 +195,18 @@ class CosTab(private val host: MainActivity) : Tab {
         host.snack(view, "Copied", long = false)
     }
 
-    /** "Clear unsent messages" in the menu while the CoS tab shows: every message of yours not in CoS, after a confirm. */
-    fun clearUnsent() {
+    /** Every message of yours the laptop holds and CoS does not have yet. */
+    private fun unsentIds(): Set<String> {
         val turns = chat.last?.optJSONArray("turns") ?: JSONArray()
         val inFeed = (0 until turns.length()).map { turns.getJSONObject(it) }
             .map { it.optString("outbox_id") to it.optString("pending") }
-        val ids = (ChatLogic.unsentIds(inFeed) + locals.mapNotNull { m -> m.id?.takeIf { localPending(m.state) in ChatLogic.DELETABLE } }).toSet()
+        return (ChatLogic.unsentIds(inFeed) + locals.mapNotNull { m -> m.id?.takeIf { localPending(m.state) in ChatLogic.DELETABLE } }).toSet()
+    }
+
+    /** "Delete all N unsent" on a held-down message (1.9.0; it was "Clear unsent messages" in the app menu up to 1.8.4):
+     *  every message of yours not in CoS, after a confirm. */
+    private fun clearUnsent() {
+        val ids = unsentIds()
         if (ids.isEmpty()) {
             host.snack(view, "Nothing unsent. Every message you sent is in CoS.")
             return
@@ -229,7 +239,7 @@ class CosTab(private val host: MainActivity) : Tab {
                     else -> false to laptop.ifBlank { "Not done (HTTP $code)." }
                 }
             } catch (e: Api.Unpaired) {
-                false to "Not paired. Open the menu and pair again."
+                false to "Not paired. Open Settings and pick Pair again."
             } catch (e: Exception) {
                 false to "Cannot reach the laptop. Is Tailscale on?"
             }
@@ -306,7 +316,7 @@ class CosTab(private val host: MainActivity) : Tab {
                     else -> Triple("failed", null, "Not sent (HTTP $code).")
                 }
             } catch (e: Api.Unpaired) {
-                Triple("failed", null, "Not paired. Open the menu and pair again.")
+                Triple("failed", null, "Not paired. Open Settings and pick Pair again.")
             } catch (e: Api.Failed) {
                 Triple("failed", null, e.message ?: "The image did not upload.")
             } catch (e: java.io.IOException) {
@@ -328,6 +338,11 @@ class CosTab(private val host: MainActivity) : Tab {
                     chat.composer.restore(m.text, images)   // never lose what was typed, nor what was attached
                     host.snack(view, why)
                 }
+                // 1.9.0 (Abhi, Sat Dec 19 2026 ~7:00 PM MYT, a screenshot of one message drawn twice): the laptop's feed
+                // can carry this message, as a waiting turn of its own, before the send's answer names its id. Match
+                // it now against the feed already here, instead of on the next feed, which can be minutes away while
+                // CoS is busy.
+                chat.last?.let { j -> reconcile(j.optJSONArray("turns") ?: JSONArray(), j.optJSONArray("outbox") ?: JSONArray()) }
                 chat.refreshTail()
                 chat.now()
             }

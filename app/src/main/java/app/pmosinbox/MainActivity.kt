@@ -22,18 +22,14 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.google.android.material.slider.Slider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -486,34 +482,16 @@ class MainActivity : LockedActivity() {
         track(popup)
         if (withStatus && status.text.isNotBlank()) popup.menu.add(0, 100, 0, status.text).isEnabled = false
         extra.forEachIndexed { i, (label, _) -> popup.menu.add(0, 200 + i, 0, label) }
-        val held = outbox.all().size
-        if (held > 0) popup.menu.add(0, 12, 0, "Held on the phone ($held)")   // 1.8.4
-        popup.menu.add(0, 5, 0, "Settings")
-        if (prefs.paired) popup.menu.add(0, 9, 0, "Files")
-        if (prefs.paired) popup.menu.add(0, 6, 1, "Refresh")
-        popup.menu.add(0, 1, 2, "Pair again (scan QR)")
-        if (prefs.paired) popup.menu.add(0, 7, 3, "Pair wmux (scan its QR)")
-        popup.menu.add(0, 2, 4, if (batteryExempt()) "Battery: keep running" else "Battery: keep running (off, alerts may stop)")
-        popup.menu.add(0, 3, 5, "Notification settings")
-        popup.menu.add(0, 11, 5, "Phone feed")   // 1.7
-        if (prefs.lockEnabled) popup.menu.add(0, 8, 6, "Lock now")
-        if (prefs.host != null) popup.menu.add(0, 4, 7, "Forget this laptop")
-        if (prefs.paired && tabs.getOrNull(current) === cos) popup.menu.add(0, 10, 1, "Clear unsent messages")   // 1.5.4
+        // 1.9.0 (MenuPlan): Files where the header is hidden, Refresh and Settings. Everything set once is in Settings,
+        // and held messages show in the header ("2 held", a tap opens the list).
+        val actions = mapOf(MenuPlan.FILES to { openFiles() }, MenuPlan.REFRESH to { refreshTab() },
+            MenuPlan.SETTINGS to { settings() })
+        val own = MenuPlan.items(prefs.paired, headerHidden = tabs.getOrNull(current)?.fullBleed == true)
+        own.forEachIndexed { i, label -> popup.menu.add(0, 300 + i, 0, label) }
         popup.setOnMenuItemClickListener {
-            if (it.itemId >= 200) { extra.getOrNull(it.itemId - 200)?.second?.invoke(); return@setOnMenuItemClickListener true }
-            when (it.itemId) {
-                1 -> scan()
-                9 -> openFiles()
-                2 -> askBatteryExemption(force = true)
-                3 -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                4 -> forget()
-                5 -> settings()
-                6 -> refreshTab()
-                7 -> scanWmuxPairing()
-                8 -> lockNow()
-                10 -> cos.clearUnsent()
-                11 -> startActivity(Intent(this, PhoneFeedActivity::class.java))
-                12 -> OutboxSheet(this).show()
+            when {
+                it.itemId >= 300 -> own.getOrNull(it.itemId - 300)?.let { label -> actions[label]?.invoke() }
+                it.itemId >= 200 -> extra.getOrNull(it.itemId - 200)?.second?.invoke()
             }
             true
         }
@@ -630,55 +608,23 @@ class MainActivity : LockedActivity() {
 
     // --- settings ------------------------------------------------------------------------------------------------
 
+    /** The Settings screen (1.9.0, SettingsActivity). A step that needs this screen (Pair again, Forget, Lock now,
+     *  wmux's look) comes back as its result; text size and the lock are saved already and applied here. */
+    private val settingsResult = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        applyRecents()
+        tabs.forEach { it.textSizeChanged() }
+        refreshStatus()
+        when (r.data?.getStringExtra(SettingsActivity.EXTRA_ACTION)) {
+            SettingsActivity.ACTION_PAIR -> scan()
+            SettingsActivity.ACTION_FORGET -> forget()
+            SettingsActivity.ACTION_LOCK -> lockNow()
+            SettingsActivity.ACTION_WMUX -> if (prefs.paired && tabs.isNotEmpty()) { select(TAB_WMUX); wmux.openWmuxLook() }
+        }
+    }
+
     private fun settings() {
-        val pal = Palette(this)
-        val box = Ui.vbox(this, 24, 8)
-        val lock = MaterialSwitch(this).apply {
-            text = "App lock (fingerprint, face or PIN)"
-            textSize = 16f
-            isChecked = prefs.lockEnabled
-            minHeight = Ui.touch(this@MainActivity)
-        }
-        box.addView(lock)
-        box.addView(Ui.text(this, "Ask again after this long in the background", 14f, pal.muted).apply { setPadding(0, dp(14), 0, dp(4)) })
-        val choices = listOf(0 to "Every time", 1 to "1 minute", 5 to "5 minutes", 15 to "15 minutes", 60 to "1 hour")
-        val group = RadioGroup(this)
-        choices.forEachIndexed { i, (min, label) ->
-            group.addView(RadioButton(this).apply { id = 100 + i; text = label; isChecked = prefs.lockTimeoutMin == min; minHeight = Ui.touch(this@MainActivity) })
-        }
-        box.addView(group)
-        val sizeLabel = Ui.text(this, "Text size: ${prefs.textPercent}%", 14f, pal.muted).apply { setPadding(0, dp(14), 0, dp(4)) }
-        box.addView(sizeLabel)
-        val slider = Slider(this).apply {
-            valueFrom = 70f; valueTo = 200f; stepSize = 10f
-            value = (((prefs.textPercent - 70) / 10) * 10 + 70).toFloat().coerceIn(70f, 200f)
-            contentDescription = "Text size"
-            addOnChangeListener { _, v, _ -> sizeLabel.text = "Text size: ${v.toInt()}%" }
-        }
-        box.addView(slider)
-        box.addView(Ui.text(this, if (deviceSecure()) "Opening the app asks for the unlock. Notifications name the workstream and the ask. Android's lock-screen setting can hide their text."
-            else "Lock unavailable: this device has no screen lock. Set one in Android settings first.", 13f, pal.muted).apply {
-            setPadding(0, dp(12), 0, 0)
-        })
-        track(MaterialAlertDialogBuilder(this)
-            .setTitle("Settings")
-            .setView(android.widget.ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Save") { _, _ ->
-                val picked = group.checkedRadioButtonId - 100
-                val save = {
-                    prefs.lockEnabled = lock.isChecked
-                    if (picked in choices.indices) prefs.lockTimeoutMin = choices[picked].first
-                    prefs.textPercent = slider.value.toInt()
-                    applyRecents()
-                    tabs.forEach { it.textSizeChanged() }
-                }
-                val weaker = prefs.lockEnabled && (!lock.isChecked ||
-                    (picked in choices.indices && choices[picked].first > prefs.lockTimeoutMin))
-                // Turning the lock off, or making it ask less often, needs the same unlock as the lock itself.
-                if (weaker) confirmIdentity("Change the app lock", save) else save()
-            }
-            .setNegativeButton("Cancel", null)
-            .show())
+        settingsResult.launch(Intent(this, SettingsActivity::class.java))
     }
 
     // --- pairing -------------------------------------------------------------------------------------------------
@@ -695,30 +641,35 @@ class MainActivity : LockedActivity() {
     private fun scanner() = GmsBarcodeScanning.getClient(this,
         GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
 
+    /** One scan for either QR code (1.9.0: one Pair again replaces Pair again and Pair wmux): Switchboard's from
+     *  `inbox_server.py pair`, or wmux's own (wmux Settings, Remote, Pair a device), opened in the wmux tab, same laptop
+     *  only. Once paired, a wrong code says so and leaves the tabs as they are. */
     private fun scan() {
         scanner().startScan()
             .addOnSuccessListener { code ->
                 val raw = code.rawValue
-                if (accept(PairLink.parse(raw))) return@addOnSuccessListener
-                // The most common mix-up (the owner on the Tab, Dec 9 2026): wmux's QR code scanned on the inbox screen.
-                showSetup(if (WmuxPair.plausible(raw)) "That is wmux's pairing code. Pair the inbox first with the code from inbox_server.py pair; wmux pairs after, from the wmux tab."
-                          else "That QR code is not an inbox pairing code.")
-            }
-            .addOnFailureListener { showSetup("The scanner did not start (${it.javaClass.simpleName}). Try again in a minute.") }
-    }
-
-    /** wmux's own pairing QR code (wmux Settings, Remote, Pair a device): opened in the wmux tab, same laptop only. */
-    fun scanWmuxPairing() {
-        if (!prefs.paired) return
-        scanner().startScan()
-            .addOnSuccessListener { code ->
-                val raw = code.rawValue ?: ""
-                select(TAB_WMUX)
-                if (!wmux.pairHandedOver(raw, WmuxPair.deviceName(this))) {
-                    Toast.makeText(this, "That QR code is not this laptop's wmux pairing code.", Toast.LENGTH_LONG).show()
+                val link = PairLink.parse(raw)
+                when (MenuPlan.scanned(link != null, WmuxPair.plausible(raw), prefs.paired)) {
+                    MenuPlan.Scanned.SWITCHBOARD -> accept(link)
+                    MenuPlan.Scanned.WMUX -> handWmux(raw ?: "")
+                    // The most common mix-up (the owner on the Tab, Dec 9 2026): wmux's QR code before Switchboard's.
+                    MenuPlan.Scanned.WMUX_FIRST -> showSetup("That is wmux's pairing code. Pair Switchboard first with the code from inbox_server.py pair, then scan wmux's code from Settings, Pair again.")
+                    MenuPlan.Scanned.OTHER ->
+                        if (prefs.paired) Toast.makeText(this, "That QR code is not a pairing code from this laptop.", Toast.LENGTH_LONG).show()
+                        else showSetup("That QR code is not an inbox pairing code.")
                 }
             }
-            .addOnFailureListener { Toast.makeText(this, "The scanner did not start.", Toast.LENGTH_SHORT).show() }
+            .addOnFailureListener {
+                if (prefs.paired) Toast.makeText(this, "The scanner did not start. Try again in a minute.", Toast.LENGTH_LONG).show()
+                else showSetup("The scanner did not start (${it.javaClass.simpleName}). Try again in a minute.")
+            }
+    }
+
+    private fun handWmux(raw: String) {
+        select(TAB_WMUX)
+        if (!wmux.pairHandedOver(raw, WmuxPair.deviceName(this))) {
+            Toast.makeText(this, "That QR code is not this laptop's wmux pairing code.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun handleLink(intent: Intent?): Boolean {
@@ -740,7 +691,7 @@ class MainActivity : LockedActivity() {
             showHome()
             track(MaterialAlertDialogBuilder(this)
                 .setTitle("Already paired")
-                .setMessage("This app is paired with $now. To pair with ${link.host} instead, open the menu and pick Forget this laptop first.")
+                .setMessage("This app is paired with $now. To pair with ${link.host} instead, open Settings and pick Forget this laptop first.")
                 .setPositiveButton("OK", null)
                 .show())
             return true

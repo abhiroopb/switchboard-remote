@@ -134,7 +134,7 @@ object OutboxLogic {
         return when {
             code in 200..299 -> Outcome.Sent(id)
             code == 0 -> Outcome.Later("The laptop did not answer.", NO_ANSWER_WAIT_MS)
-            code == -1 -> Outcome.Later("Not paired. Pair again from the menu; it sends after that.", 0L)
+            code == -1 -> Outcome.Later("Not paired. Pair again from Settings; it sends after that.", 0L)
             // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
             tries + 1 >= MAX_ANSWERED_TRIES && (code == 429 || code == 404 || code == 403 || code >= 500 ||
                 state == "full" || state == "limited") ->

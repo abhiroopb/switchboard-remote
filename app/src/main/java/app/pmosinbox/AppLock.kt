@@ -274,7 +274,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         })
     }
 
-    /** Lock at once (the menu's "Lock now"). */
+    /** Lock at once (Settings, Lock now). */
     fun lockNow() {
         clock.lockNow()
         showCover()
