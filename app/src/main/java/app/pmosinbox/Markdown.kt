@@ -130,6 +130,9 @@ object Markdown {
     }
 
     /** Inline markup to plain text plus style spans. Unclosed markers stay as written. */
+    /** The characters a backslash keeps as text (nudge_tab.MD_SPECIAL). */
+    const val ESCAPABLE = "\\`*_<>#|~"
+
     fun inline(src: String): Inline {
         val sb = StringBuilder()
         val spans = mutableListOf<Span>()
@@ -140,6 +143,12 @@ object Markdown {
         }
         while (i < src.length) {
             val c = src[i]
+            // A backslash before a Markdown character keeps that character as text (1.9.1, rt-56f1e0e8b09b): the
+            // laptop escapes email text this way (nudge_tab.md_safe), so a sender's *, _ or # never styles his card
+            // and no backslash shows. Only these characters, so Windows paths keep their backslashes.
+            if (c == '\\' && i + 1 < src.length && src[i + 1] in ESCAPABLE) {
+                sb.append(src[i + 1]); i += 2; continue
+            }
             if (c == '`') {
                 val j = closing("`", i + 1)
                 if (j > 0) {

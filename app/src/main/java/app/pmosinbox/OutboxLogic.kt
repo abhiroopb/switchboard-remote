@@ -107,7 +107,9 @@ object OutboxLogic {
         "/api/session/send", "/api/workers/new",
         // 1.9.0: a Wrong mark in the Nudges tab. The same mark twice is the same state on the laptop, so a resend is
         // harmless. His yes to labels and archive is never held: it is for the run on screen (NudgesLogic.askBlocked).
-        NudgesLogic.WRONG)
+        NudgesLogic.WRONG,
+        // 1.9.1: his own words on one nudge. The laptop keeps the same words once, so a resend is harmless.
+        NudgesLogic.ANSWER)
     private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
     private val UPLOAD_ID = Regex("^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
     private fun strings(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
@@ -138,6 +140,7 @@ object OutboxLogic {
             code in 200..299 -> Outcome.Sent(id)
             // A Wrong mark for an email the backlog run no longer has (it was run again meanwhile): kept is pointless.
             path == NudgesLogic.WRONG && code == 404 -> Outcome.NotSent(NUDGE_GONE)
+            path == NudgesLogic.ANSWER && code == 404 -> Outcome.NotSent(ANSWER_GONE)
             code == 0 -> Outcome.Later("The laptop did not answer.", NO_ANSWER_WAIT_MS)
             code == -1 -> Outcome.Later("Not paired. Pair again from Settings; it sends after that.", 0L)
             // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
@@ -155,6 +158,7 @@ object OutboxLogic {
         }
     }
 
+    const val ANSWER_GONE = "The laptop could not place your words on that nudge. Say them to CoS instead."
     const val NUDGE_GONE = "That email is no longer in the backlog run, so the Wrong mark was not kept. Open Nudges to see the latest run."
 
     const val GONE = "The card changed or closed while this waited, so nothing was sent. Open the Inbox to answer the card as it is now."

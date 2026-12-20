@@ -17,6 +17,11 @@ object NudgesLogic {
     const val ITEMS = "/api/nudges/items"
     const val WRONG = "/api/nudges/wrong"
     const val APPROVE = "/api/nudges/approve"
+    /** 1.9.1 (rt-56f1e0e8b09b): the whole email, read now on the laptop, and his own words on one nudge. */
+    const val EMAIL = "/api/nudges/email"
+    const val ANSWER = "/api/nudges/answer"
+    /** His own words on one nudge, at most this many characters (the laptop refuses longer). */
+    const val ANSWER_MAX = 1000
     /** The feed protocol this app reads. A newer laptop still answers in this shape for the fields used here. */
     const val PROTOCOL = 1
     /** A bucket page asks for this many emails at a time (the laptop allows up to 100). */
@@ -40,7 +45,17 @@ object NudgesLogic {
     data class Wrong(val want: String, val wantName: String, val scope: String, val note: String, val own: Boolean)
     data class Item(val id: String, val kind: String, val kindName: String, val bucket: String, val label: String,
                     val why: String, val received: String, val title: String, val summary: String, val meta: String,
-                    val link: String, val pending: Boolean, val from: String, val sensitive: Boolean, val wrong: Wrong?)
+                    val link: String, val pending: Boolean, val from: String, val sensitive: Boolean, val wrong: Wrong?,
+                    /** 1.9.1: the card shape, its options, whether the whole email can be read here, his last words. */
+                    val brief: BriefCard.Brief? = null, val options: List<Option> = emptyList(),
+                    val readable: Boolean = false, val answered: String = "", val chat: Boolean = false,
+                    /** The desktop Gmail address for the email (nudge_tab.gmail_links), handed to the Gmail app. */
+                    val webLink: String = "")
+    /** One option on a nudge's card: what he can tap, and in one line what it does. */
+    data class Option(val key: String, val label: String, val outcome: String)
+    /** One source Nudges reads (Gmail, WhatsApp, Messages): whether it is read now, why not, and the phone screen that
+     *  turns it on ("phone_feed") when the phone can. */
+    data class Source(val source: String, val name: String, val on: Boolean, val line: String, val fix: String)
 
     // --- the overview ------------------------------------------------------------------------------------------------
 
@@ -98,7 +113,7 @@ object NudgesLogic {
 
     /** What the laptop said about a held item: the Nudges routes say why in "error" (nudge_tab.py), the others in "text". */
     fun outboxSaid(path: String, text: String, error: String): String =
-        text.ifBlank { if (path == WRONG) error else "" }
+        text.ifBlank { if (path == WRONG || path == ANSWER) error else "" }
 
     /** What the phone says after his tap, from the laptop's answer. `ok` is true when the yes was recorded. */
     data class Said(val ok: Boolean, val text: String, val reload: Boolean)
@@ -182,6 +197,90 @@ object NudgesLogic {
 
     /** The one Gmail host "Open in Gmail" hands on. */
     fun gmailLink(scheme: String?, host: String?): Boolean = scheme == "https" && host == "mail.google.com"
+
+    // --- 1.9.1: the card, his own words, sources (rt-56f1e0e8b09b) -------------------------------------------------
+
+    /** What a tap on an option does: nothing ("Looks right" on an email with no mark), take a mark off, mark it Wrong
+     *  with that want, or open the box for his own words. */
+    sealed class Tap {
+        object Nothing : Tap()
+        object Clear : Tap()
+        data class Mark(val want: String) : Tap()
+        object Own : Tap()
+    }
+
+    fun tap(option: String, wants: List<Choice>, marked: Boolean): Tap = when {
+        option == "own" -> Tap.Own
+        option == "ok" -> if (marked) Tap.Clear else Tap.Nothing
+        wants.any { it.key == option } -> Tap.Mark(option)
+        else -> Tap.Nothing
+    }
+
+    /** The options to draw: the laptop's, or for an older laptop the same set built here. */
+    fun optionsFor(i: Item, wants: List<Choice>): List<Option> = i.options.ifEmpty {
+        if (i.chat) listOf(Option("own", "Something else", "Say in your own words what should happen."))
+        else listOf(Option("ok", "Looks right", "Nothing to do. It stays as your rules have it.")) +
+            wantsFor(i.bucket, wants).map { Option(it.key, it.name, "Marks it Wrong: ${it.name.lowercase()}. Nothing changes in Gmail now.") } +
+            Option("own", "Something else", "Say in your own words what should happen.")
+    }
+
+    /** Which option is his current choice, for the tick: his own Wrong mark, else "Looks right". */
+    fun chosen(i: Item): String = i.wrong?.takeIf { it.own }?.want ?: if (i.wrong == null) "ok" else ""
+
+    /** The words can go once there are some and they fit. Null when they can, else why not. */
+    fun answerBlocked(text: String): String? = when {
+        text.isBlank() -> "Say what should happen."
+        text.trim().length > ANSWER_MAX -> "Keep it under $ANSWER_MAX characters."
+        else -> null
+    }
+
+    fun answerSaid(code: Int, error: String, held: Boolean): Said = when {
+        held -> Said(true, "Held on the phone. Your words go to the Nudges worker when the laptop is back.", false)
+        code in 200..299 -> Said(true, "Sent. A Nudges worker acts on it or learns from it.", true)
+        code == 404 -> Said(false, "That nudge is no longer here. Pull down to see the latest.", true)
+        code == 400 -> Said(false, sentence(error.ifBlank { "The laptop didn't take that" }), false)
+        code == -1 -> Said(false, "Not paired. Open Settings and pick Pair again.", false)
+        else -> Said(false, sentence(error.ifBlank { "The laptop did not take it (HTTP $code)" }), false)
+    }
+
+    /** His last words on a nudge, as the card shows them. */
+    fun answeredLine(text: String): String? = text.trim().takeIf { it.isNotEmpty() }?.let { "You said: $it" }
+
+    /** The held item's title, saved in the outbox file: never his words or the email's text. */
+    const val ANSWER_HELD_TITLE = "Nudges · Your own words"
+
+    /** The sources line under the Backlog heading: which are read, which are not. */
+    fun sourcesLine(all: List<Source>): String {
+        if (all.isEmpty()) return ""
+        val on = all.filter { it.on }.map { it.name }
+        val off = all.filter { !it.on }.map { it.name }
+        return listOfNotNull(
+            if (on.isNotEmpty()) "Reading ${names(on)}." else null,
+            if (off.isNotEmpty()) "${names(off)} ${if (off.size == 1) "is" else "are"} off." else null,
+        ).joinToString(" ")
+    }
+
+    private fun names(n: List<String>): String = when (n.size) {
+        1 -> n[0]
+        2 -> "${n[0]} and ${n[1]}"
+        else -> n.dropLast(1).joinToString(", ") + " and " + n.last()
+    }
+
+    /** The browser half of "Open in Gmail": any browser but the Gmail app itself or the chooser. The phone's Gmail
+     *  site opens the conversation (nudge_tab.gmail_links). */
+    fun gmailInBrowser(pkg: String?): Boolean = pkg != null && pkg != GMAIL_APP && pkg != "android"
+    const val GMAIL_APP = "com.google.android.gm"
+
+    /** What "Open in Gmail" hands the Gmail app first (Abhi asked for the app, rt-c287ac448c12): the desktop address
+     *  for the email, the form Gmail's own links take, else the phone address. Gmail documents no way in to one
+     *  thread, so the app may show its inbox. "Open in browser" on the card is the sure path. Empty: no Gmail link. */
+    fun gmailAppLink(link: String, webLink: String): String = listOf(webLink, link).firstOrNull {
+        val u = runCatching { java.net.URI(it) }.getOrNull()
+        u != null && gmailLink(u.scheme, u.host)
+    }.orEmpty()
+
+    /** The chats heading: "WhatsApp and Messages · 2". */
+    fun chatsTitle(n: Int): String = "WhatsApp and Messages · $n"
 
     // --- a bucket page -----------------------------------------------------------------------------------------------
 
