@@ -1,0 +1,227 @@
+package app.pmosinbox
+
+import android.content.Context
+import android.text.method.LinkMovementMethod
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import org.json.JSONObject
+
+/**
+ * One card shape for every summary Switchboard shows: Inbox cards and Nudges (Switchboard 1.9.x; rt-56f1e0e8b09b with
+ * the card-brief worker rt-420b8c5554fa, one renderer for both).
+ *
+ * Abhi, Sun Dec 20 2026 ~8:45 AM MYT, on the Inbox cards: "subheading that summarizes what's going on in a few
+ * sentences; clear sections and bullet points of what happened, what's the next step, and options; details are in a
+ * more expandable section [...] The key is I need to be able to quickly understand what you did and what the options
+ * will do." And on Nudges the same morning: "I can't read enough of the emails in the little summary you have."
+ *
+ * In order, each part only when it has text:
+ *   title      a plain question or headline
+ *   summary    two or three sentences, the subheading
+ *   happened   "What happened", up to four one-line bullets
+ *   next       "Next step", one line
+ *   verbatim   text he approves word for word (a draft, a command): quoted, never folded or rewritten
+ *   options    "Options", rows the caller builds (Inbox: its option rows with Recommended and send on tap; Nudges:
+ *              its own), each saying in one line what happens if he taps it
+ *   details    a collapsed "Details" fold (Markdown), plus anything the caller adds inside it (Nudges: the whole email)
+ *
+ * The laptop enforces the caps (system/scripts/card_brief.py: title 160, summary 300, bullet 160, four bullets, next
+ * 200, outcome 140), and every field arrives phone-masked. This file has no Nudges or Inbox code, so both tabs share
+ * the same bytes. The pure part (`parse`, `has`) is unit tested in BriefCardTest.
+ */
+object BriefCard {
+
+    data class Brief(
+        val title: String = "",
+        val summary: String = "",
+        val happened: List<String> = emptyList(),
+        val next: String = "",
+        val verbatim: String = "",
+        val details: String = "",
+        val shaped: Boolean = false,
+    ) {
+        /** True when there is anything above the fold to draw. */
+        val hasTop: Boolean get() = summary.isNotBlank() || happened.isNotEmpty() || next.isNotBlank() || verbatim.isNotBlank()
+    }
+
+    /** At most this many "What happened" bullets are drawn, whatever arrives (the laptop sends at most four). */
+    const val HAPPENED_SHOWN = 4
+
+    /** A brief from the laptop's JSON, or null when the object is missing or has nothing in it. */
+    fun parse(o: JSONObject?): Brief? {
+        if (o == null) return null
+        val arr = o.optJSONArray("happened")
+        val happened = (0 until (arr?.length() ?: 0)).map { i -> arr!!.optString(i) }
+        return of(o.optString("title"), o.optString("summary"), happened, o.optString("next"), o.optString("verbatim"),
+            o.optString("details"), o.optBoolean("shaped"))
+    }
+
+    /** The fields tidied (blank bullets dropped, at most HAPPENED_SHOWN), or null when nothing is left. Pure. */
+    fun of(title: String, summary: String, happened: List<String>, next: String, verbatim: String, details: String,
+           shaped: Boolean = false): Brief? {
+        val b = Brief(title.trim(), summary.trim(), happened.map { it.trim() }.filter { it.isNotEmpty() }.take(HAPPENED_SHOWN),
+            next.trim(), verbatim.trimEnd(), details.trim(), shaped)
+        return if (b.title.isBlank() && !b.hasTop && b.details.isBlank()) null else b
+    }
+
+    /** What TalkBack reads for the part above the fold, as one line. */
+    fun spoken(b: Brief): String = listOfNotNull(
+        b.title.takeIf { it.isNotBlank() },
+        b.summary.takeIf { it.isNotBlank() },
+        if (b.happened.isNotEmpty()) "What happened: " + b.happened.joinToString("; ") else null,
+        b.next.takeIf { it.isNotBlank() }?.let { "Next step: $it" },
+    ).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ") { if (it.last() in ".?!") it else "$it." }
+
+    /**
+     * The card body. `options` are drawn by `optionRow`, under an "Options" heading, between the verbatim text and
+     * Details. `foldKey` names this card's Details fold in `openFolds`, so the fold stays open across a redraw.
+     * `detailsExtra` goes inside the fold, under the Markdown, and `onDetails` hears each open and close.
+     */
+    fun <T> build(
+        ctx: Context,
+        pal: Palette,
+        brief: Brief,
+        scale: Float,
+        onLink: (String) -> Unit,
+        options: List<T> = emptyList(),
+        optionRow: (T) -> View = { View(ctx) },
+        optionsTitle: String = "Options",
+        showTitle: Boolean = true,
+        foldKey: String = "",
+        openFolds: MutableSet<String> = HashSet(),
+        detailsExtra: View? = null,
+        onDetails: ((Boolean) -> Unit)? = null,
+    ): LinearLayout {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        if (showTitle && brief.title.isNotBlank()) box.addView(Ui.text(ctx, brief.title, 20f * scale, pal.ink, bold = true).apply {
+            isAccessibilityHeading = true
+            setLineSpacing(0f, 1.1f)
+        })
+        if (brief.summary.isNotBlank()) box.addView(Ui.text(ctx, md(ctx, pal, brief.summary, onLink), 16f * scale, pal.ink).apply {
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, Ui.dp(ctx, if (showTitle && brief.title.isNotBlank()) 8 else 0), 0, 0)
+            linksOn()
+        })
+        if (brief.happened.isNotEmpty()) {
+            box.addView(section(ctx, pal, "What happened", scale))
+            for (line in brief.happened) box.addView(bullet(ctx, pal, line, scale, onLink))
+        }
+        if (brief.next.isNotBlank()) {
+            box.addView(section(ctx, pal, "Next step", scale))
+            box.addView(bullet(ctx, pal, brief.next, scale, onLink))
+        }
+        if (brief.verbatim.isNotBlank()) box.addView(Ui.text(ctx, brief.verbatim, 14f * scale, pal.ink).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            background = pal.rounded(pal.code, Ui.dpf(ctx, 8f))
+            setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 10), Ui.dp(ctx, 12), Ui.dp(ctx, 10))
+            setTextIsSelectable(true)
+            contentDescription = "Word for word: ${brief.verbatim}"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = Ui.dp(ctx, 10)
+        })
+        if (options.isNotEmpty()) {
+            box.addView(section(ctx, pal, optionsTitle, scale))
+            for (o in options) box.addView(optionRow(o))
+        }
+        if (brief.details.isNotBlank() || detailsExtra != null) {
+            box.addView(detailsFold(ctx, pal, "Details", brief.details, scale, onLink, foldKey, openFolds, detailsExtra, onDetails))
+        }
+        return box
+    }
+
+    /**
+     * The collapsed Details fold, the same look as the Inbox's 1.8.3 fold: an accent label with a chevron, a touch-high
+     * row, Expanded or Collapsed for TalkBack. The body is Markdown, plus `extra` under it. Also used for a CoS chat
+     * `<details>` block.
+     */
+    fun detailsFold(
+        ctx: Context,
+        pal: Palette,
+        title: String,
+        markdown: String,
+        scale: Float,
+        onLink: (String) -> Unit,
+        key: String,
+        openFolds: MutableSet<String>,
+        extra: View? = null,
+        onToggle: ((Boolean) -> Unit)? = null,
+    ): View {
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        if (markdown.isNotBlank()) body.addView(Ui.text(ctx, md(ctx, pal, markdown, onLink), 14f * scale, pal.muted).apply {
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, Ui.dp(ctx, 8), 0, 0)
+            linksOn()
+        })
+        if (extra != null) {
+            (extra.parent as? ViewGroup)?.removeView(extra)
+            body.addView(extra)
+        }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = Ui.touch(ctx)
+            setPadding(0, Ui.dp(ctx, 12), 0, 0)
+            isClickable = true
+            isFocusable = true
+            val ta = ctx.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+            foreground = ta.getDrawable(0)
+            ta.recycle()
+        }
+        val label = Ui.text(ctx, "", 15f * scale, pal.accent, bold = true)
+        val chevron = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_arrow_down)
+            imageTintList = Ui.tint(pal.accent)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        head.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(chevron, LinearLayout.LayoutParams(Ui.dp(ctx, 20), Ui.dp(ctx, 20)))
+        fun draw() {
+            val open = key in openFolds
+            label.text = if (open) "Hide ${title.lowercase()}" else title
+            chevron.rotation = if (open) 180f else 0f
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            head.contentDescription = if (open) "Hide ${title.lowercase()}" else "$title. Show"
+            ViewCompat.setStateDescription(head, if (open) "Expanded" else "Collapsed")
+        }
+        head.setOnClickListener {
+            if (!openFolds.add(key)) openFolds.remove(key)
+            draw()
+            onToggle?.invoke(key in openFolds)
+        }
+        draw()
+        col.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(body)
+        return col
+    }
+
+    private fun md(ctx: Context, pal: Palette, src: String, onLink: (String) -> Unit): CharSequence =
+        Render.markdown(src, onLink, pal.accent, pal.code, ctx.resources.displayMetrics.density)
+
+    private fun TextView.linksOn() {
+        setTextIsSelectable(true)
+        movementMethod = LinkMovementMethod.getInstance()
+    }
+
+    private fun section(ctx: Context, pal: Palette, text: String, scale: Float) =
+        Ui.text(ctx, text, 13f * scale, pal.accent, bold = true).apply {
+            setPadding(0, Ui.dp(ctx, 18), 0, Ui.dp(ctx, 2))
+            isAccessibilityHeading = true
+        }
+
+    private fun bullet(ctx: Context, pal: Palette, text: String, scale: Float, onLink: (String) -> Unit): View {
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(ctx, 4), 0, 0) }
+        row.addView(Ui.text(ctx, "•", 15f * scale, pal.muted).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(Ui.dp(ctx, 16), ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(Ui.text(ctx, md(ctx, pal, text, onLink), 15f * scale, pal.ink).apply {
+            setLineSpacing(0f, 1.15f)
+            linksOn()
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+}
