@@ -662,7 +662,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                 pal.ink, bold = true, maxLines = 3).apply {
                 setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4)); setLineSpacing(0f, 1.15f)
             })
-            if (brief.summary.isNotBlank()) body.addView(Ui.text(host, mdText(brief.summary), 14f * scale, pal.muted, maxLines = 3).apply {
+            if (brief.summary.isNotBlank()) body.addView(Ui.text(host, mdText(brief.summary), 14f * scale, pal.muted, maxLines = 2).apply {
                 setPadding(0, 0, 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
             })
         } else {
@@ -768,7 +768,9 @@ class InboxTab(private val host: MainActivity) : Tab {
         row.addView(head)
         // 1.9.1: on a card with a brief, each option says in one line what happens if he taps it (`outcome`); the
         // whole option text is under Details ("Options in full") when that line had to cut it.
-        val text = if (item.has("brief") && o.has("outcome")) o.optString("outcome")
+        // In the list a brief card's options are their names only; the open card says what each does.
+        val text = if (item.has("brief") && compact) ""
+            else if (item.has("brief") && o.has("outcome")) o.optString("outcome")
             else o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
         val reason = o.optString("reason")
         // What TalkBack reads for the row: the whole option once More has opened it (1.8.3 code review).
@@ -1079,9 +1081,9 @@ class InboxTab(private val host: MainActivity) : Tab {
             // understand what you did and what the options will do"): the question, a two- or three-sentence summary,
             // What happened, Next step, any word-for-word text, the options each with its one-line outcome, then the
             // actions, then everything else folded under Details. Drawn by BriefCard, shared with Nudges.
-            // The headline reads like the CoS message he named as the target: "<emoji> <Workstream>: <title>".
-            val head = brief.title.ifBlank { situation(item) ?: item.optString("ask") }
-            val shown = brief.copy(title = if (who(item).isBlank()) head else "${who(item)}: $head", details = "")
+            // The headline reads like the CoS message he named as the target: the page's own header line already says
+            // "<emoji> <Workstream>" right above it, so the title is the plain question (design review: no repeat).
+            val shown = brief.copy(title = brief.title.ifBlank { situation(item) ?: item.optString("ask") }, details = "")
             box.addView(BriefCard.build(host, pal, shown, scale, { host.openLink(it) }, opts,
                 { o: JSONObject -> optionRow(item, o, opts, compact = false).apply { layoutParams = rowLp() } },
                 optionsTitle = "Your options", foldKey = key, openFolds = detailsOpen))
@@ -1120,7 +1122,9 @@ class InboxTab(private val host: MainActivity) : Tab {
             // (Tab test pass, rt-6fba775f0425: after choosing Red the chip still ticked the default, Blue).
             val anyChosen = opts.any { it.optBoolean("chosen") }
             val anyLean = opts.any { it.optBoolean("lean") }
-            comp.setChips(opts.map { o ->
+            // On a brief card the option rows above already say what each tap does, so the reply box keeps only the
+            // typed answer (design review, 1.9.1: the ticked chip read as a choice already made).
+            if (brief != null) comp.setChips(emptyList()) else comp.setChips(opts.map { o ->
                 Triple(o.optString("label").ifBlank { o.optString("letter") },
                     if (anyChosen) o.optBoolean("chosen")
                     else o.optBoolean("lean") || (!anyLean && o.optBoolean("default"))) { sendOption(current(key) ?: item, o) }

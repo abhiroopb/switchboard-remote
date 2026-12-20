@@ -32,12 +32,17 @@ object ChatFolds {
     private const val MARK = '\u0000'
 
     /** The turn's parts in order: plain Markdown and folds. A turn with no `<details>` is one Text part. */
-    fun split(text: String): List<Part> {
-        if ('<' !in text) return listOf(Part.Text(text))
+    fun split(input: String): List<Part> {
+        if ('<' !in input) return listOf(Part.Text(input))
+        // The placeholder character can never come from the turn itself (security review: a crafted turn with it
+        // could crash the chat view on every open).
+        val text = input.replace(MARK.toString(), "")
         val kept = mutableListOf<String>()
         fun keep(m: MatchResult): String { kept.add(m.value); return "$MARK${kept.size - 1}$MARK" }
         val masked = SPAN.replace(FENCE.replace(text) { keep(it) }) { keep(it) }
-        fun restore(s: String): String = Regex("$MARK(\\d+)$MARK").replace(s) { kept[it.groupValues[1].toInt()] }
+        fun restore(s: String): String = Regex("$MARK(\\d+)$MARK").replace(s) { m ->
+            m.groupValues[1].toIntOrNull()?.let { kept.getOrNull(it) } ?: ""
+        }
 
         val out = mutableListOf<Part>()
         var i = 0
@@ -56,6 +61,12 @@ object ChatFolds {
                 depth += if (lower.startsWith("</", next.range.first)) -1 else 1
                 j = next.range.last + 1
                 if (depth == 0) { end = next.range.first; after = j; break }
+            }
+            if (depth != 0) {
+                // Never closed (a reply still streaming, or quoted email HTML): shown as text, so nothing after it
+                // folds away out of sight (security review).
+                addText(out, restore(clean(masked.substring(open.range.first))))
+                break
             }
             var inner = masked.substring(open.range.last + 1, end)
             var title = ""

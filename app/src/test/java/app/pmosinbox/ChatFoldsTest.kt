@@ -26,9 +26,23 @@ class ChatFoldsTest {
         assertEquals(listOf(Part.Fold("How I checked", "Read the log.")), parts)
     }
 
-    @Test fun missingSummaryIsCalledDetailsAndAnUnclosedFoldRunsToTheEnd() {
-        assertEquals(listOf(Part.Text("Done."), Part.Fold("Details", "Still streaming the rest")),
-            ChatFolds.split("Done.\n<details>Still streaming the rest"))
+    @Test fun missingSummaryIsCalledDetails() {
+        assertEquals(listOf(Part.Fold("Details", "Tests pass.")), ChatFolds.split("<details>Tests pass.</details>"))
+    }
+
+    @Test fun anUnclosedFoldIsShownAsTextSoNothingHides() {
+        val parts = ChatFolds.split("Done.\n<details><summary>Signature</summary>Quoted mail.\n\nNeeds you: reply by 5 PM.")
+        assertTrue(parts.all { it is Part.Text })
+        val all = parts.joinToString(" ") { (it as Part.Text).markdown }
+        assertTrue(all.contains("Needs you: reply by 5 PM."))
+        assertFalse(all.contains("<"))
+    }
+
+    @Test fun aPlaceholderCharacterInTheTurnNeverCrashes() {
+        val text = "Odd \u00001\u0000 text <b>bold</b> and \u000099\u0000."
+        val parts = ChatFolds.split(text)
+        assertEquals(1, parts.size)
+        assertFalse((parts[0] as Part.Text).markdown.contains('\u0000'))
     }
 
     @Test fun foldInsideAFoldIsFlattened() {
