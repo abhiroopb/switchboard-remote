@@ -282,6 +282,29 @@ object NudgesLogic {
     /** The chats heading: "WhatsApp and Messages · 2". */
     fun chatsTitle(n: Int): String = "WhatsApp and Messages · $n"
 
+    // --- 1.9.x: texts, the 30-day test set (rt-28475dbb799d) -----------------------------------------------------------
+
+    /** A test-set text, by the laptop's id for it. */
+    fun isText(id: String): Boolean = id.startsWith("sms-")
+
+    fun textsTitle(eyes: Int): String = "Texts · $eyes ${if (eyes == 1) "needs" else "need"} your eyes"
+
+    /** wrongSaid for a text: his answer is recorded, and nothing on the phone changes (never "Gmail" or "Wrong"). */
+    fun forText(s: Said, held: Boolean): Said = when {
+        held -> s.copy(text = "Held on the phone. It's recorded when the laptop is back.")
+        s.ok -> s.copy(text = "Recorded. Nothing changes on your phone.")
+        s.text.startsWith("That email") -> s.copy(text = "That text left the test set. Pull down to see the latest.")
+        else -> s
+    }
+
+    /** His answer on a test-set text, in his words' own label. */
+    fun textMarkLine(w: Wrong?): String? = w?.let { "You said: ${it.wantName.ifBlank { it.want }}." }
+
+    /** What the Texts section says before any texts reached the laptop. */
+    fun textsWaiting(laptopKnows: Boolean): String =
+        if (laptopKnows) "Reading your texts. The last 30 days arrive over the next few minutes."
+        else "Reading your texts. They show here once the laptop's Nudges are updated."
+
     // --- a bucket page -----------------------------------------------------------------------------------------------
 
     /** The page's heading: "Label and archive" or "Label and archive · Newsletters". */

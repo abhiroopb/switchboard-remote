@@ -82,6 +82,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
     /** 1.9.1: the sources line, the chat nudges, the open card, its Details folds and its own-words boxes. */
     private var sources: List<NudgesLogic.Source> = emptyList()
     private var chats: List<NudgesLogic.Item> = emptyList()
+    /** 1.9.x: the 30-day text test set's texts that would need his eyes (rt-28475dbb799d). */
+    private var texts: List<NudgesLogic.Item> = emptyList()
     private var detail: Detail? = null
     private val folds = HashSet<String>()
     private val composers = HashMap<String, Composer>()
@@ -163,8 +165,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
         scopes = choices(json.optJSONArray("scopes"), "scope").ifEmpty { DEFAULT_SCOPES }
         sources = parseSources(json.optJSONArray("sources"))
         chats = parseItems(json.optJSONObject("chats")?.optJSONArray("items"), chat = true)
+        texts = parseItems(json.optJSONObject("texts")?.optJSONArray("items"))
         draw(json)
         detail?.let { d -> if (d.item.chat) chats.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
+        detail?.let { d -> if (NudgesLogic.isText(d.item.id)) texts.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
         // A page whose run was redone shows the new run's emails.
         val run = json.optJSONObject("backlog")?.optString("run_at").orEmpty()
         page?.let { if (it.runAt.isNotEmpty() && it.runAt != run) it.load(reset = true) }
@@ -228,6 +232,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             list.addView(section(NudgesLogic.chatsTitle(chats.size)))
             list.addView(chatsCard(), margins(bottom = 10))
         }
+        drawTexts(json)
         val askState = askOf(json)?.state ?: "none"
         if (NudgesLogic.empty(total)) {
             list.addView(Ui.card(host, pal).apply {
@@ -795,7 +800,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 error.visibility = View.VISIBLE
             } else {
                 sheet?.dismiss()
-                host.snack(frame, why ?: NudgesLogic.wrongSaid(0, "", clear, held = true).text)
+                host.snack(frame, why ?: NudgesLogic.wrongSaid(0, "", clear, held = true)
+                    .let { if (NudgesLogic.isText(item.id)) NudgesLogic.forText(it, held = true) else it }.text)
             }
             page?.draw()
             last?.let { drawAsk(it) }
@@ -819,6 +825,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 save?.isEnabled = true
                 if (offline) { hold(); return@runOnUiThread }
                 val said = NudgesLogic.wrongSaid(code, json.optString("error"), clear, held = false)
+                    .let { if (NudgesLogic.isText(item.id)) NudgesLogic.forText(it, held = false) else it }
                 if (said.ok || error == null || sheet?.isShowing != true) {
                     sheet?.dismiss()
                     host.snack(frame, said.text)
@@ -1017,17 +1024,21 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val brief = i.brief ?: BriefCard.of(i.title.ifBlank { "An email" }, i.summary.ifBlank { if (i.pending) "Reading it from Gmail…" else "" },
                 listOf(NudgesLogic.itemLine(i)), "", "", i.meta) ?: BriefCard.Brief(title = i.title)
             val held = if (i.chat) null else heldFor(i.id)
-            val chosen = if (held != null) "" else NudgesLogic.chosen(i)
+            val text = NudgesLogic.isText(i.id)
+            // A text with no answer yet has no "Looks right" option, so nothing shows as chosen.
+            val chosen = if (held != null) "" else NudgesLogic.chosen(i).let { if (text && it == "ok") "" else it }
             val extra = Ui.vbox(host)
             drawBody(extra)
             val card = BriefCard.build(host, pal, brief, scale, { },   // links off: email text never opens anything
                 options = NudgesLogic.optionsFor(i, wants), optionRow = { o -> optionRow(o, chosen) },
                 foldKey = "nudge:${i.id}", openFolds = folds, detailsExtra = extra,
                 onDetails = { open -> if (open && bodyState == "idle") loadBody() },
-                detailsHint = if (i.chat) "" else "the whole email")
+                detailsHint = if (i.chat) "" else if (text) "the whole text" else "the whole email")
             box.addView(card)
-            val marks = listOfNotNull(held?.let { NudgesLogic.heldLine(it.body.optBoolean("clear"), wantName(it.body.optString("want"))) }
-                ?: NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
+            val marks = listOfNotNull(held?.let {
+                if (text) "Held on the phone: ${optionLabel(it.body.optString("want"))}. It goes when the laptop is back."
+                else NudgesLogic.heldLine(it.body.optBoolean("clear"), wantName(it.body.optString("want")))
+            } ?: if (text) NudgesLogic.textMarkLine(i.wrong) else NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
             for (m in marks) box.addView(Ui.text(host, m, 15f * scale, pal.accent).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
             val actions = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
             if (!i.chat && android.net.Uri.parse(i.link).let { NudgesLogic.gmailLink(it.scheme, it.host) }) {
@@ -1036,7 +1047,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
                     contentDescription = "Open in browser: this email on the Gmail website"
                 })
             }
-            if (!i.chat && page != null) actions.addView(Ui.button(host, "More choices", "text", compact = true) { correct(i) }.apply {
+            if (!i.chat && !text && page != null) actions.addView(Ui.button(host, "More choices", "text", compact = true) { correct(i) }.apply {
                 contentDescription = "More choices: every email from this sender, and a note"
             })
             if (actions.childCount > 0) box.addView(actions)
@@ -1082,20 +1093,28 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 is NudgesLogic.Tap.Mark -> sendMark(i, JSONObject().put("id", i.id).put("want", t.want)
                     .put("scope", i.wrong?.takeIf { it.own }?.scope?.ifBlank { null } ?: "email")
                     .put("note", i.wrong?.takeIf { it.own }?.note.orEmpty()),
-                    clear = false, wantName = wantName(t.want), sheet = null, save = null, error = null)
+                    clear = false, wantName = if (NudgesLogic.isText(i.id)) o.label else wantName(t.want),
+                    sheet = null, save = null, error = null)
             }
         }
+
+        /** A text's option label by its key ("leave" is "Doesn't need me" there, never the email list's name). */
+        private fun optionLabel(key: String): String = item.options.firstOrNull { it.key == key }?.label ?: wantName(key)
 
         /** The whole email, under Details: read from the laptop the first time Details opens. */
         private fun drawBody(col: LinearLayout) {
             val i = item
             if (i.chat) return
-            col.addView(Ui.text(host, "The whole email", 16f * scale, pal.ink, bold = true).apply {
+            val text = NudgesLogic.isText(i.id)
+            col.addView(Ui.text(host, if (text) "The whole text" else "The whole email", 16f * scale, pal.ink, bold = true).apply {
                 setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 4)); isAccessibilityHeading = true
             })
             when {
-                !i.readable && i.brief != null -> col.addView(Ui.text(host, "This one isn't shown here. Open it in Gmail to read it.", 15f * scale, pal.muted))
-                bodyState == "loading" || bodyState == "idle" -> col.addView(Ui.text(host, "Reading it from Gmail…", 15f * scale, pal.muted))
+                !i.readable && i.brief != null -> col.addView(Ui.text(host,
+                    if (text) "This one isn't shown here. Open Messages to read it." else "This one isn't shown here. Open it in Gmail to read it.",
+                    15f * scale, pal.muted))
+                bodyState == "loading" || bodyState == "idle" -> col.addView(Ui.text(host,
+                    if (text) "Reading it from the laptop…" else "Reading it from Gmail…", 15f * scale, pal.muted))
                 bodyState == "failed" -> {
                     col.addView(Ui.text(host, bodyNote, 15f * scale, pal.error))
                     col.addView(Ui.button(host, "Try again", "outlined", R.drawable.ic_refresh, compact = true) { loadBody() })
@@ -1177,6 +1196,105 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 BriefCard.parse(b), options, o.optBoolean("readable"), o.optJSONObject("answered")?.optString("text").orEmpty(), chat,
                 o.optString("web_link"))
         }
+
+    // --- 1.9.x: texts (rt-28475dbb799d) ---------------------------------------------------------------------------------
+
+    /** The Texts section: the one ask for access until he allows it, then the 30-day test set's texts that would
+     *  need his eyes, each with Needs me or Doesn't need me. */
+    private fun drawTexts(json: JSONObject) {
+        val block = json.optJSONObject("texts")
+        if (!SmsReader.allowed(host)) {
+            list.addView(section("Texts"))
+            list.addView(if (host.prefs.smsCardHidden) smsOffRow() else smsAskCard(), margins(bottom = 10))
+            return
+        }
+        if (block == null || !block.optBoolean("seen")) {
+            list.addView(section("Texts"))
+            list.addView(plainCard(NudgesLogic.textsWaiting(block != null)), margins(bottom = 10))
+            return
+        }
+        list.addView(section(NudgesLogic.textsTitle(block.optInt("eyes"))))
+        val line = block.optString("line")
+        if (line.isNotBlank()) list.addView(Ui.text(host, line, 14f * scale, pal.muted).apply {
+            setPadding(Ui.dp(host, 6), Ui.dp(host, 2), Ui.dp(host, 6), Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
+        })
+        if (texts.isNotEmpty()) list.addView(textsCard(), margins(bottom = 10))
+    }
+
+    private fun plainCard(text: String): View = Ui.card(host, pal).apply {
+        isClickable = false
+        addView(Ui.text(host, text, 15f * scale, pal.ink).apply {
+            setPadding(Ui.dp(host, 18), Ui.dp(host, 14), Ui.dp(host, 18), Ui.dp(host, 14)); setLineSpacing(0f, 1.15f)
+        })
+    }
+
+    /** The ask, in plain words before Android's own prompt. Android asks only on his tap. */
+    private fun smsAskCard(): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host, 18, 14)
+        col.addView(Ui.text(host, SmsRules.ASK_TITLE, 16f * scale, pal.ink, bold = true))
+        col.addView(Ui.text(host, SmsRules.ASK_BODY, 14f * scale, pal.muted).apply {
+            setPadding(0, Ui.dp(host, 6), 0, 0); setLineSpacing(0f, 1.15f)
+        })
+        val row = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
+        row.addView(Ui.button(host, "Allow reading texts", "filled", compact = true) { askSms() })
+        row.addView(Ui.button(host, "Not now", "text", compact = true) {
+            host.prefs.smsCardHidden = true
+            last?.let { draw(it) }
+        })
+        col.addView(row)
+        card.addView(col)
+        return card
+    }
+
+    /** After Not now: one line and the same button, never a prompt on its own. */
+    private fun smsOffRow(): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host, 18, 10)
+        col.addView(Ui.text(host, "Texts are not read.", 15f * scale, pal.ink))
+        col.addView(Ui.button(host, "Allow reading texts", "outlined", compact = true) { askSms() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Ui.dp(host, 6)
+            })
+        card.addView(col)
+        return card
+    }
+
+    private fun askSms() {
+        host.askSms { granted ->
+            if (granted) {
+                host.prefs.smsCardHidden = false
+                host.snack(frame, NudgesLogic.textsWaiting(true))
+            }
+            last?.let { draw(it) }
+        }
+    }
+
+    private fun textsCard(): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host)
+        texts.forEachIndexed { i, c ->
+            if (i > 0) col.addView(divider())
+            val row = Ui.vbox(host, 16, 12).apply {
+                isClickable = true
+                isFocusable = true
+                background = ripple()
+                minimumHeight = Ui.touch(host)
+                contentDescription = listOf(c.title, c.summary, c.received).filter { it.isNotBlank() }.joinToString(". ") + ". Opens the card."
+                setOnClickListener { openDetail(c, "Texts") }
+            }
+            row.addView(Ui.text(host, c.title, 16f * scale, pal.ink, bold = true, maxLines = 2))
+            if (c.summary.isNotBlank()) row.addView(Ui.text(host, c.summary, 14f * scale, pal.muted, maxLines = 3).apply {
+                setPadding(0, Ui.dp(host, 2), 0, 0)
+            })
+            if (c.received.isNotBlank()) row.addView(small(c.received))
+            (NudgesLogic.textMarkLine(c.wrong) ?: NudgesLogic.answeredLine(c.answered))
+                ?.let { row.addView(Ui.text(host, it, 14f * scale, pal.accent, maxLines = 2)) }
+            col.addView(row)
+        }
+        card.addView(col)
+        return card
+    }
 
     private fun parseSources(arr: JSONArray?): List<NudgesLogic.Source> =
         (0 until (arr?.length() ?: 0)).mapNotNull { i ->

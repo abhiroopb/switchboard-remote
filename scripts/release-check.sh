@@ -4,7 +4,8 @@
 #   - carries the certificate every published Switchboard carries, so Obtainium updates it in place;
 #   - one signer, APK Signature Scheme v2 or v3, not debuggable, not test-only, no cleartext traffic;
 #   - targetSdk 35 or higher (Play Protect warns about apps built for an older Android);
-#   - no permission outside the list below, so a new one is a reviewed choice, never a library's side effect.
+#   - no permission outside the list below, so a new one is a reviewed choice, never a library's side effect, and
+#     none on the never list (SMS sends, receives and writes, contacts, calls), whatever the list says;
 #   scripts/release-check.sh [apk]   default app/build/outputs/apk/release/app-release.apk
 # A planned certificate change sets SB_RELEASE_CERT to the new certificate's SHA-256 (colon form) for that build.
 set -euo pipefail
@@ -32,7 +33,21 @@ android.permission.RECEIVE_BOOT_COMPLETED
 android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 android.permission.USE_BIOMETRIC
 android.permission.RECORD_AUDIO
+android.permission.READ_SMS
 app.pmosinbox.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+"
+# READ_SMS (rt-28475dbb799d): text reading for Nudges, read only, added on purpose. These never ship, even if a
+# later edit adds them to the list above: Switchboard never sends, receives as the SMS app, or writes texts.
+never_permissions="
+android.permission.SEND_SMS
+android.permission.RECEIVE_SMS
+android.permission.RECEIVE_MMS
+android.permission.RECEIVE_WAP_PUSH
+android.permission.WRITE_SMS
+android.permission.BROADCAST_SMS
+android.permission.READ_CONTACTS
+android.permission.READ_CALL_LOG
+android.permission.CALL_PHONE
 "
 
 fail=0
@@ -57,6 +72,7 @@ if ! has "$target" "^[0-9]+$" || [ "$target" -lt 35 ]; then refuse "targetSdk '$
 while read -r perm; do
   [ -z "$perm" ] && continue
   printf '%s\n' "$allowed_permissions" | grep -xF -- "$perm" >/dev/null || refuse "permission not on the list: $perm"
+  if printf '%s\n' "$never_permissions" | grep -xF -- "$perm" >/dev/null; then refuse "permission never shipped: $perm"; fi
 done < <(lines "$badging" "^uses-permission(-sdk-23)?: name=" | cut -d"'" -f2)
 
 manifest="$(aapt2 dump xmltree --file AndroidManifest.xml "$apk")"

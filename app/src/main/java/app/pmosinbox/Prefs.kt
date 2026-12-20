@@ -113,6 +113,38 @@ class Prefs(context: Context) {
         get() = sp.getLong("feed_last_sent", 0L)
         set(v) = sp.edit().putLong("feed_last_sent", v).apply()
 
+    /** Text reading (rt-28475dbb799d): the date of the newest text the laptop took and the ids at that millisecond,
+     *  whether the 30-day test set is all sent, the last post, the Nudges card hidden by Not now, and whether the
+     *  laptop heard that access was taken away. No text, number or thread is kept here. */
+    var smsCursor: Long
+        get() = sp.getLong("sms_cursor", 0L)
+        set(v) = sp.edit().putLong("sms_cursor", v).apply()
+    var smsCursorIds: Set<String>
+        get() = sp.getStringSet("sms_cursor_ids", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("sms_cursor_ids", HashSet(v.take(50))).apply()
+    var smsBackfillDone: Boolean
+        get() = sp.getBoolean("sms_backfill_done", false)
+        set(v) = sp.edit().putBoolean("sms_backfill_done", v).apply()
+    var smsLastPost: Long
+        get() = sp.getLong("sms_last_post", 0L)
+        set(v) = sp.edit().putLong("sms_last_post", v).apply()
+    var smsCardHidden: Boolean
+        get() = sp.getBoolean("sms_card_hidden", false)
+        set(v) = sp.edit().putBoolean("sms_card_hidden", v).apply()
+    var smsToldRevoked: Boolean
+        get() = sp.getBoolean("sms_told_revoked", false)
+        set(v) = sp.edit().putBoolean("sms_told_revoked", v).apply()
+    /** The highest MMS row id read, the MMS row ids still downloading, and the newest reply time the laptop has. */
+    var smsMmsLastId: Long
+        get() = sp.getLong("sms_mms_last_id", 0L)
+        set(v) = sp.edit().putLong("sms_mms_last_id", v).apply()
+    var smsMmsPending: Set<String>
+        get() = sp.getStringSet("sms_mms_pending", null)?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("sms_mms_pending", HashSet(v.take(SmsRules.PENDING_MAX))).apply()
+    var smsSentPosted: Long
+        get() = sp.getLong("sms_sent_posted", 0L)
+        set(v) = sp.edit().putLong("sms_sent_posted", v).apply()
+
     val base: String? get() = host?.let { "${scheme(it)}://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
     val wmuxBase: String? get() = host?.let { "https://$it" }
