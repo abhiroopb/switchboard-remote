@@ -25,6 +25,13 @@ class DeviceZoneTest {
         assertEquals("Europe/Paris", DeviceZone.current())
     }
 
+    @Test fun versionIsNameAndCode() {
+        assertEquals("1.9.1 (30)", DeviceZone.version("1.9.1", 30))
+        assertEquals("1.9.1-preview (30)", DeviceZone.version("1.9.1-preview", 30))
+        // The laptop's switchboard_version.parse reads this exact shape.
+        assert(Regex("^\\d+(\\.\\d+){1,3}(-[a-z]+)? \\(\\d+\\)$").matches(DeviceZone.version()))
+    }
+
     @Test fun aCustomOffsetIsNotSent() {
         TimeZone.setDefault(TimeZone.getTimeZone("GMT+08:00"))
         assertNull(DeviceZone.current())
