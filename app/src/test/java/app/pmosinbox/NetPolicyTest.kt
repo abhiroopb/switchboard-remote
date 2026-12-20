@@ -69,6 +69,14 @@ class NetPolicyTest {
         assertTrue(NetPolicy.online(listOf(unvalidated), known = true, vouched = true))
     }
 
+    @Test fun anUnvalidatedNetworkIsTriedTwoMinutesApartOrByTheBackoff() {
+        val t = 30 * min
+        assertEquals(0L, NetPolicy.maybeDue(lastTryAt = 0L, failures = 0, saver = false))   // never tried: now
+        assertEquals(t + 2 * min, NetPolicy.maybeDue(t, failures = 1, saver = false))
+        assertEquals(t + 5 * min, NetPolicy.maybeDue(t, failures = 9, saver = false))
+        assertEquals(t + 10 * min, NetPolicy.maybeDue(t, failures = 9, saver = true))
+    }
+
     @Test fun aLaptopAnswerNeverMakesADeadZoneOrAirplaneModeOnline() {
         val suspended = NetPolicy.Link(internet = true, validated = true, suspended = true)
         assertFalse(NetPolicy.online(listOf(suspended), known = true, vouched = true))

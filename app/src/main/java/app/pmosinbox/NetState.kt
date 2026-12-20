@@ -66,13 +66,13 @@ class NetState private constructor(private val app: Context) {
                 val before = links.put(network, now)
                 // A network that lost Android's check or was suspended (a lift, a tunnel) takes back the laptop's word:
                 // the answer it gave came before that. One that was never validated keeps it (code review).
-                if (before != null && ((before.validated && !now.validated) || (!before.suspended && now.suspended))) vouched = false
+                if (before != null && ((before.validated && !now.validated) || (!before.suspended && now.suspended))) unvouch()
                 changed()
             }
             override fun onLost(network: Network) {
                 seedOnly.remove(network)
                 links.remove(network)
-                vouched = false   // the network the laptop answered on may be the one that went
+                unvouch()   // the network the laptop answered on may be the one that went
                 changed()
             }
         }
@@ -86,7 +86,11 @@ class NetState private constructor(private val app: Context) {
             // over what it already reported, and dropped unless it confirms them within SEED_CONFIRM_MS (code review).
             cm.allNetworks.forEach { n ->
                 val c = cm.getNetworkCapabilities(n)
-                if (c != null && tracked(c) && links.putIfAbsent(n, link(c)) == null) seedOnly.add(n)
+                if (c != null && tracked(c)) {
+                    // Marked first, so a callback that lands in between always confirms it (code review).
+                    seedOnly.add(n)
+                    if (links.putIfAbsent(n, link(c)) != null) seedOnly.remove(n)
+                }
             }
             known = true
             if (seedOnly.isNotEmpty()) Handler(Looper.getMainLooper()).postDelayed({
@@ -116,8 +120,17 @@ class NetState private constructor(private val app: Context) {
      */
     fun reached() {
         if (vouched) return
+        // An answer to a request sent before a network lost its check or went must not undo that (code review).
+        if (android.os.SystemClock.elapsedRealtime() - unvouchedAt < NetPolicy.IN_FLIGHT_MS) return
         vouched = true
         changed()
+    }
+
+    @Volatile private var unvouchedAt = -NetPolicy.IN_FLIGHT_MS
+
+    private fun unvouch() {
+        vouched = false
+        unvouchedAt = android.os.SystemClock.elapsedRealtime()
     }
 
     /** True when the phone has a validated, unsuspended network of its own, the laptop answered on the networks up

@@ -36,7 +36,11 @@ object NetPolicy {
      *  5 min, and a flapping signal never restarts the run from 5 s. */
     const val FAILURES_AFTER_CUT = 4
 
-    const val OFFLINE_LINE = "No network on this phone. Switchboard waits for one"
+    /** The longest a request can be in flight (20 s to connect, 75 s for a held read): an answer that old says nothing
+     *  about a network that changed since. */
+    const val IN_FLIGHT_MS = 75_000L
+
+    const val OFFLINE_LINE ="No network on this phone. Switchboard waits for one"
     const val OFFLINE_PROBLEM = "No network on this phone. Waiting for one…"
 
     fun first(saver: Boolean): Long = if (saver) SAVER_FIRST_MS else FIRST_MS
@@ -53,6 +57,13 @@ object NetPolicy {
     /** How long a returning network must still wait before a fresh try: 0 when one may start now. */
     fun gapLeft(now: Long, lastTryAt: Long): Long =
         if (lastTryAt <= 0L) 0L else (lastTryAt + MIN_GAP_MS - now).coerceIn(0L, MIN_GAP_MS)
+
+    /**
+     * When a network Android has not validated gets its next try: two minutes after the last try, or the failure
+     * backoff if that is longer, so a hotel Wi-Fi that never reaches the laptop settles to one try every 5 minutes.
+     */
+    fun maybeDue(lastTryAt: Long, failures: Int, saver: Boolean): Long =
+        if (lastTryAt <= 0L) 0L else lastTryAt + maxOf(MIN_GAP_MS, backoff(failures, saver))
 
     /** The pause after a good answer: none, or SAVER_POLL_GAP_MS on battery saver when nothing new came. */
     fun afterOk(saver: Boolean, quiet: Boolean): Long = if (saver && quiet) SAVER_POLL_GAP_MS else 0L
