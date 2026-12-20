@@ -165,23 +165,31 @@ object SmsReader {
                     }
                 }
             }
+            val found = ArrayList<SmsRules.MmsRow>()
+            val texts = HashMap<Long, Triple<String, String, Long>>()   // id to text, thread, date
             ctx.contentResolver.query(Telephony.Mms.Inbox.CONTENT_URI, cols,
                 "${Telephony.Mms._ID} > ? AND ${Telephony.Mms.DATE} >= ?",
                 arrayOf(afterId.toString(), (sinceMs / 1000).toString()), "${Telephony.Mms._ID} ASC")?.use { c ->
                 while (rows < SmsRules.MMS_MAX && c.moveToNext()) {
                     rows++
                     val id = c.getLong(0)
-                    lastId = maxOf(lastId, id)
                     val dateMs = c.getLong(2) * 1000
                     val text = mmsText(ctx, id)
-                    if (text.isNotBlank()) out.add(message(ctx, "m$id", c.getLong(1).toString(), dateMs, mmsFrom(ctx, id), text, "mms"))
-                    else if (nowMs - dateMs < SmsRules.PENDING_MS && pending.size < SmsRules.PENDING_MAX) pending.add(id.toString())
+                    found.add(SmsRules.MmsRow(id, dateMs, text.isNotBlank()))
+                    if (text.isNotBlank()) texts[id] = Triple(text, c.getLong(1).toString(), dateMs)
                 }
             }
+            val scan = SmsRules.mmsScan(found, afterId, nowMs, pending.size, readCapped = rows >= SmsRules.MMS_MAX)
+            for (id in scan.send) {
+                val (text, thread, dateMs) = texts[id] ?: continue
+                out.add(message(ctx, "m$id", thread, dateMs, mmsFrom(ctx, id), text, "mms"))
+            }
+            scan.pending.forEach { pending.add(it.toString()) }
+            lastId = scan.lastId
+            return Read(out, capped = scan.capped, lastId = lastId, pending = pending)
         } catch (e: Exception) {   // an MMS store some phones lock down: SMS still go, MMS try again next run
             return Read(emptyList(), capped = false, lastId = afterId, pending = pendingBefore)
         }
-        return Read(out, capped = rows >= SmsRules.MMS_MAX, lastId = lastId, pending = pending)
     }
 
     private fun mmsText(ctx: Context, id: Long): String {

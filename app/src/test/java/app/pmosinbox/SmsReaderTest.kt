@@ -80,12 +80,35 @@ class SmsReaderTest {
         assertFalse(SmsRules.fresh(3, "s3", 4, emptySet()))
     }
 
+    @Test fun mmsCursorNeverPassesATextItCouldNotKeepTrackOf() {
+        val now = 10 * SmsRules.DAY_MS
+        val fresh = now - 60_000L
+        val old = now - SmsRules.PENDING_MS - 1
+        val rows = listOf(SmsRules.MmsRow(11, fresh, true), SmsRules.MmsRow(12, fresh, false),
+            SmsRules.MmsRow(13, old, false), SmsRules.MmsRow(14, fresh, true))
+        val s = SmsRules.mmsScan(rows.reversed(), 10, now, 0, readCapped = false)
+        assertEquals(listOf(11L, 14L), s.send)
+        assertEquals(listOf(12L), s.pending)          // still downloading: looked at again
+        assertEquals(14L, s.lastId)                   // the old empty row is passed
+        assertFalse(s.capped)
+        // a full pending list stops the cursor before the row it can't track, and the run is not complete
+        val full = SmsRules.mmsScan(rows, 10, now, SmsRules.PENDING_MAX, readCapped = false)
+        assertEquals(listOf(11L), full.send)
+        assertEquals(11L, full.lastId)
+        assertTrue(full.capped)
+        assertFalse(SmsRules.complete(5, full))
+        // a read that hit its cap is never complete, and neither is an SMS read at its cap
+        assertFalse(SmsRules.complete(5, SmsRules.mmsScan(emptyList(), 0, now, 0, readCapped = true)))
+        assertFalse(SmsRules.complete(SmsRules.READ_MAX, s))
+        assertTrue(SmsRules.complete(SmsRules.READ_MAX - 1, s))
+    }
+
     @Test fun readerKeepsTheTestSetHonest() {
         val code = src("SmsReader.kt")
         // the 30 days are done only when neither read hit its cap, and the cursor moves only on SMS
         assertTrue(code.contains("val complete = !sms.capped && !mms.capped"))
         assertTrue(code.contains("capped = rows >= SmsRules.READ_MAX"))
-        assertTrue(code.contains("capped = rows >= SmsRules.MMS_MAX"))
+        assertTrue(code.contains("SmsRules.mmsScan(found, afterId, nowMs, pending.size, readCapped = rows >= SmsRules.MMS_MAX)"))
         assertTrue(code.contains("b.filter { it.rawId.startsWith(\"s\") }"))
         // a fresh 30 days tells the laptop to replace an earlier set; a skipped salt never sends new ids
         assertTrue(code.contains("body.put(\"start\", true)"))

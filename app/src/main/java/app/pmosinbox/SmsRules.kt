@@ -59,6 +59,34 @@ object SmsRules {
     const val PENDING_MS = 6 * 60 * 60 * 1000L
     const val PENDING_MAX = 20
 
+    /** One MMS inbox row as read: its id, date and whether it has text yet. */
+    data class MmsRow(val id: Long, val dateMs: Long, val hasText: Boolean)
+    data class MmsScan(val send: List<Long>, val lastId: Long, val pending: List<Long>, val capped: Boolean)
+
+    /** What a run does with the MMS rows after the id cursor, in id order: rows with text go; a row still downloading
+     *  goes on the pending list (up to PENDING_MAX with the `pendingKept` already there) and the cursor passes it; an
+     *  old row with no text is passed. When the pending list is full, the cursor stops before that row, so it is read
+     *  again next run, and the run counts as capped (the 30 days aren't all sent). */
+    fun mmsScan(rows: List<MmsRow>, afterId: Long, nowMs: Long, pendingKept: Int, readCapped: Boolean): MmsScan {
+        val send = ArrayList<Long>()
+        val pending = ArrayList<Long>()
+        var lastId = afterId
+        for (r in rows.sortedBy { it.id }) {
+            when {
+                r.hasText -> send.add(r.id)
+                nowMs - r.dateMs < PENDING_MS -> {
+                    if (pendingKept + pending.size >= PENDING_MAX) return MmsScan(send, lastId, pending, capped = true)
+                    pending.add(r.id)
+                }
+            }
+            lastId = maxOf(lastId, r.id)
+        }
+        return MmsScan(send, lastId, pending, readCapped)
+    }
+
+    /** The 30 days are all sent only when neither read stopped short. */
+    fun complete(smsRows: Int, mms: MmsScan): Boolean = smsRows < READ_MAX && !mms.capped
+
     /** A text read again at the cursor's own millisecond is skipped when its id went already. */
     fun fresh(dateMs: Long, rawId: String, cursor: Long, atCursor: Set<String>): Boolean =
         dateMs > cursor || (dateMs == cursor && rawId !in atCursor)
