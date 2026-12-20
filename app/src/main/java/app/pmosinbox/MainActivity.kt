@@ -493,8 +493,10 @@ class MainActivity : LockedActivity() {
         bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // 1.9.x (MenuPlan.HEADER_BUTTONS): Files and a gear for Settings, no menu. Refresh is a pull down, or a tap
         // on the open tab (nav's reselect).
-        bar.addView(Ui.iconButton(this, R.drawable.ic_folder, MenuPlan.FILES) { openFiles() })   // 1.5.4
-        bar.addView(Ui.iconButton(this, R.drawable.ic_settings, MenuPlan.SETTINGS) { settings() })
+        for (b in MenuPlan.HEADER_BUTTONS) when (b) {
+            MenuPlan.FILES -> bar.addView(Ui.iconButton(this, R.drawable.ic_folder, b) { openFiles() })   // 1.5.4
+            MenuPlan.SETTINGS -> bar.addView(Ui.iconButton(this, R.drawable.ic_settings, b) { settings() })
+        }
         header = bar
         root.addView(bar)
         content = FrameLayout(this)
@@ -514,6 +516,20 @@ class MainActivity : LockedActivity() {
             Triple("CoS", R.drawable.ic_chat, TAB_COS), Triple("Workers", R.drawable.ic_workers, TAB_WORKERS),
             Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
             nav.menu.add(Menu.NONE, id, id, label).setIcon(icon)
+        }
+        // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
+        // (design review). The item view carries the item's id; posted so the item views exist.
+        nav.post {
+            val ids = listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX)
+            val found = ids.count { id ->
+                val item = nav.findViewById<View>(id) ?: return@count false
+                androidx.core.view.ViewCompat.addAccessibilityAction(item, MenuPlan.REFRESH) { _, _ ->
+                    if (current == id) refreshTab() else select(id)
+                    true
+                }
+                true
+            }
+            if (BuildConfig.DEBUG) android.util.Log.d("Switchboard", "tab refresh actions: $found of ${ids.size}")
         }
         nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         nav.setOnItemSelectedListener { select(it.itemId); true }

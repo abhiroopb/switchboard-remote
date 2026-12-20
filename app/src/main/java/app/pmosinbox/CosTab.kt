@@ -399,4 +399,10 @@ interface Tab {
     /** A tap on the open tab (1.9.x, the header has no Refresh): ask again, with the pull spinner showing while it
      *  does. A tab without a spinner just reconnects. */
     fun refresh() = reconnect()
+
+    companion object {
+        /** A refresh spinner comes down after this even when no answer came (a feed with no version, a laptop
+         *  mid-restart), so it never sits there until the tab is left (code review). */
+        const val SPIN_CAP_MS = 20_000L
+    }
 }

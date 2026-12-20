@@ -180,6 +180,9 @@ class ChatView(
             false
         }
         // 1.6.0: the jump button floats over the chat, just above the composer, clear of its image and mic icons.
+        // Nested scrolling on, so a drag that extends a text selection in a bubble stays a selection and never
+        // becomes a pull (code review: SwipeRefreshLayout ignores the bubble's disallow-intercept otherwise).
+        scroll.isNestedScrollingEnabled = true
         pull.addView(scroll)
         pull.setColorSchemeColors(pal.accent)
         pull.setOnRefreshListener { refresh() }
@@ -226,7 +229,7 @@ class ChatView(
         if (gone) { stopPull(); return }
         pull.isRefreshing = true
         pull.removeCallbacks(pullDone)
-        pull.postDelayed(pullDone, 20_000)
+        pull.postDelayed(pullDone, Tab.SPIN_CAP_MS)
         restart()
     }
 
@@ -251,6 +254,7 @@ class ChatView(
         showTyping(null)
         poller.stop()
         stopPull()
+        pull.isEnabled = false   // nothing to ask again
         status.text = goneText
         status.setTextColor(pal.muted)
         composer.setVisible(false)
