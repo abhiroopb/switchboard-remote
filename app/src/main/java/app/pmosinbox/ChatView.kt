@@ -8,6 +8,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -74,6 +75,10 @@ class ChatView(
     private val dotAnims = mutableListOf<android.animation.ObjectAnimator>()
     private val content = Ui.vbox(host, 12, 4)
     private val scroll = ScrollView(host)
+    /** 1.9.x (rt-97a3351c23b0): pull down at the top of the chat to refresh, now that the header has no Refresh. */
+    private val pull = SwipeRefreshLayout(host)
+    /** A refresh that never answers (no feed version) still ends its spinner. */
+    private val pullDone = Runnable { pull.isRefreshing = false }
     val composer = Composer(host, composerHint, draftKey) { text, images -> onSend(this, text, images) }
     val view: View
 
@@ -175,7 +180,13 @@ class ChatView(
             false
         }
         // 1.6.0: the jump button floats over the chat, just above the composer, clear of its image and mic icons.
-        stage.addView(scroll, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Nested scrolling on, so a drag that extends a text selection in a bubble stays a selection and never
+        // becomes a pull (code review: SwipeRefreshLayout ignores the bubble's disallow-intercept otherwise).
+        scroll.isNestedScrollingEnabled = true
+        pull.addView(scroll)
+        pull.setColorSchemeColors(pal.accent)
+        pull.setOnRefreshListener { refresh() }
+        stage.addView(pull, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         stage.addView(jump, android.widget.FrameLayout.LayoutParams(Ui.dp(host, 56), Ui.dp(host, 56),
             Gravity.BOTTOM or Gravity.END).apply { marginEnd = Ui.dp(host, 10); bottomMargin = Ui.dp(host, 6) })
         stage.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
@@ -202,6 +213,7 @@ class ChatView(
     /** The chat leaves the screen: the dashed line clears and the read point goes to the laptop. */
     fun stop() {
         poller.stop()
+        stopPull()
         if (active) leave()
     }
 
@@ -209,6 +221,21 @@ class ChatView(
     fun restart() {
         poller.stop()
         if (!gone) poller.start()
+    }
+
+    /** A pull down, or a tap on the open tab (1.9.x): restart with the spinner up until the feed answers. A worker
+     *  whose tab closed has nothing to ask again. */
+    fun refresh() {
+        if (gone) { stopPull(); return }
+        pull.isRefreshing = true
+        pull.removeCallbacks(pullDone)
+        pull.postDelayed(pullDone, Tab.SPIN_CAP_MS)
+        restart()
+    }
+
+    private fun stopPull() {
+        pull.removeCallbacks(pullDone)
+        pull.isRefreshing = false
     }
 
     fun now() = poller.now()
@@ -226,6 +253,8 @@ class ChatView(
         gone = true
         showTyping(null)
         poller.stop()
+        stopPull()
+        pull.isEnabled = false   // nothing to ask again
         status.text = goneText
         status.setTextColor(pal.muted)
         composer.setVisible(false)
@@ -234,6 +263,7 @@ class ChatView(
     }
 
     private fun problem(text: String) {
+        stopPull()
         status.text = "$name · $text"
         status.setTextColor(pal.muted)
     }
@@ -247,7 +277,7 @@ class ChatView(
     }
 
     private fun render(json: JSONObject, cached: Boolean) {
-        if (!cached) onFeed(json)
+        if (!cached) { stopPull(); onFeed(json) }
         last = json
         val st = json.optJSONObject("status")
         val word = if (cached) null else ChatLogic.typingWord(st?.optString("typing").orEmpty(), st?.optString("activity").orEmpty())

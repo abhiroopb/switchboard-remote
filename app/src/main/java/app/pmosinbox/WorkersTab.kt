@@ -256,6 +256,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
     override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick); writeSaved() }
     /** 1.6.0: a network change or Refresh keeps an open worker's visit (and its dashed line). */
     override fun reconnect() { poller.stop(); poller.start(); chat?.restart() }
+    /** 1.9.x: a tap on the open Workers tab, like a pull down: the lists, and an open worker's chat, ask again. */
+    override fun refresh() {
+        swipe.isRefreshing = true
+        swipe.removeCallbacks(spinCap)
+        swipe.postDelayed(spinCap, Tab.SPIN_CAP_MS)
+        poller.stop(); poller.start(); chat?.refresh()
+    }
+    private val spinCap = Runnable { swipe.isRefreshing = false }
     override fun textSizeChanged() { last?.let { render(it) } }
 
     /** Back closes an open worker first (phone). */

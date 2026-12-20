@@ -491,8 +491,12 @@ class MainActivity : LockedActivity() {
             setPadding(dp(8), 0, 0, 0)
         }
         bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(Ui.iconButton(this, R.drawable.ic_folder, "Files") { openFiles() })   // 1.5.4
-        bar.addView(Ui.iconButton(this, R.drawable.ic_more, "Menu") { menu(it) })
+        // 1.9.x (MenuPlan.HEADER_BUTTONS): Files and a gear for Settings, no menu. Refresh is a pull down, or a tap
+        // on the open tab (nav's reselect).
+        for (b in MenuPlan.HEADER_BUTTONS) when (b) {
+            MenuPlan.FILES -> bar.addView(Ui.iconButton(this, R.drawable.ic_folder, b) { openFiles() })   // 1.5.4
+            MenuPlan.SETTINGS -> bar.addView(Ui.iconButton(this, R.drawable.ic_settings, b) { settings() })
+        }
         header = bar
         root.addView(bar)
         content = FrameLayout(this)
@@ -512,6 +516,20 @@ class MainActivity : LockedActivity() {
             Triple("CoS", R.drawable.ic_chat, TAB_COS), Triple("Workers", R.drawable.ic_workers, TAB_WORKERS),
             Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
             nav.menu.add(Menu.NONE, id, id, label).setIcon(icon)
+        }
+        // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
+        // (design review). The item view carries the item's id; posted so the item views exist.
+        nav.post {
+            val ids = listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX)
+            val found = ids.count { id ->
+                val item = nav.findViewById<View>(id) ?: return@count false
+                androidx.core.view.ViewCompat.addAccessibilityAction(item, MenuPlan.REFRESH) { _, _ ->
+                    if (current == id) refreshTab() else select(id)
+                    true
+                }
+                true
+            }
+            if (BuildConfig.DEBUG) android.util.Log.d("Switchboard", "tab refresh actions: $found of ${ids.size}")
         }
         nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         nav.setOnItemSelectedListener { select(it.itemId); true }
@@ -541,8 +559,8 @@ class MainActivity : LockedActivity() {
         else nav.removeBadge(tab)
     }
 
-    /** The header's menu. The wmux tab, which hides the header, opens it from its own button with its own items
-     *  first and the laptop's state as the top line (1.5.7). */
+    /** The wmux tab's menu, opened from its own button (the header has none since 1.9.x), with its own items first
+     *  and the laptop's state as the top line (1.5.7). */
     fun menu(anchor: View, extra: List<Pair<String, () -> Unit>> = emptyList(), withStatus: Boolean = false) {
         val popup = PopupMenu(this, anchor)
         track(popup)
@@ -564,11 +582,11 @@ class MainActivity : LockedActivity() {
         popup.show()
     }
 
+    /** A tap on the open tab, or wmux's Refresh: the tab asks again and shows its spinner while it does (1.9.x). */
     private fun refreshTab() {
-        when (tabs.getOrNull(current)) {
-            inbox -> inbox.reload()
+        when (val tab = tabs.getOrNull(current)) {
             wmux -> wmux.load(null)
-            else -> tabs.getOrNull(current)?.reconnect()
+            else -> tab?.refresh()
         }
     }
 

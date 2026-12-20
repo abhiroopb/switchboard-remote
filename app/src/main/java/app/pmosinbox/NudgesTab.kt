@@ -433,6 +433,16 @@ class NudgesTab(private val host: MainActivity) : Tab {
         if (moved && p.root.isAttachedToWindow) { p.load(reset = true); poller.now() } else p.draw()
     }
 
+    /** 1.9.x (rt-97a3351c23b0): a tap on the open Nudges tab, like a pull down, with the spinner. Kept away from
+     *  shown() and reconnect() so it merges beside the Nudges fixes branch. */
+    override fun refresh() {
+        swipe.isRefreshing = true
+        swipe.removeCallbacks(spinCap)
+        swipe.postDelayed(spinCap, Tab.SPIN_CAP_MS)
+        reconnect()
+    }
+    private val spinCap = Runnable { swipe.isRefreshing = false }
+
     /** Wrong marks and clears still waiting on the phone. */
     private fun heldMarks(): Int = host.outbox.all().count { it.path == NudgesLogic.WRONG && it.waiting }
 

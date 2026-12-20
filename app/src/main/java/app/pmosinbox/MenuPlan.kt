@@ -10,15 +10,25 @@ package app.pmosinbox
  * Gone as duplicates: Settings' second home in wmux (its gear, now hidden; its theme and language open from Settings),
  * Pair wmux (Pair again takes either QR code), Clear unsent messages (the Held list, and Delete on a held-down message,
  * which offers Delete all when more than one waits), Page up and Page down (a swipe on the pane, or wmux's keys).
+ * 1.9.x: the header's three-dot menu itself (a gear for Settings; refresh by pull or a tap on the open tab).
  */
 object MenuPlan {
     const val FILES = "Files"
     const val REFRESH = "Refresh"
     const val SETTINGS = "Settings"
 
-    /** The menu's own items, after the tab's. Files only where the header, and its Files button, is hidden. */
+    /** The menu's own items, after the tab's. Files only where the header, and its Files button, is hidden. Since
+     *  1.9.x only the wmux tab has a menu (its own button), so in practice headerHidden is true. */
     fun items(paired: Boolean, headerHidden: Boolean): List<String> =
         listOfNotNull(FILES.takeIf { paired && headerHidden }, REFRESH.takeIf { paired }, SETTINGS)
+
+    /**
+     * 1.9.x (rt-97a3351c23b0; Abhi picked "Drop the three-dot menu on Inbox, CoS and Workers for a gear button, with
+     * refresh by pull or by tapping the tab again", Sun Dec 20 2026 MYT): the header has no menu. Its buttons, left to
+     * right, are Files and a gear that opens Settings. Refresh is a pull down on the list or chat, or a tap on the tab
+     * that is already open. The wmux tab hides the header and keeps its own menu button.
+     */
+    val HEADER_BUTTONS = listOf(FILES, SETTINGS)
 
     /** "Ask again after" choices, in minutes. */
     val TIMEOUTS = listOf(0, 1, 5, 15, 60)
