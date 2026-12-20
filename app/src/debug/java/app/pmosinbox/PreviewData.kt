@@ -191,7 +191,15 @@ object PreviewData {
             section = "todo", title = title, composer = false, group = group, groupTitle = todoGroups[group] ?: "",
             later = false).put("swipe", JSONObject().put("dismiss", false).put("later", false)).put("overdue", overdue)
 
+    /** 1.9.2 (rt-ae8edcee21a6): the Inbox as five tabs, invented, from assets/inbox-tabs-preview.json (shaped by the
+     *  laptop's inbox_overview and inbox_tabs). A files/tabs-variant file turns it on. */
+    private fun tabsVariant(): JSONObject? = try {
+        if (!java.io.File(appContext!!.filesDir, "tabs-variant").isFile) null
+        else JSONObject(appContext!!.assets.open("inbox-tabs-preview.json").bufferedReader().readText())
+    } catch (e: Exception) { null }
+
     private fun inbox(): JSONObject {
+        tabsVariant()?.let { return it }
         val asks = JSONArray()
             .put(item("a1", "question", "🧳", "Trip Planning", "You pick the Saturday train. Both have two seats together.", "8 min ago",
                 JSONArray().put(opt("a", "You book the 9:40 AM", "The worker books the 9:40 AM train, arriving 12:05 PM. It is **12% cheaper** and leaves time for lunch.",
