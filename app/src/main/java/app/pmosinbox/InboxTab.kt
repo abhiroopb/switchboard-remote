@@ -110,6 +110,9 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var fyiOpen = false
     /** 1.9.1: the Inbox's folded Everything else card is open. */
     private var otherOpen = false
+    private val scroller = ScrollView(host)
+    /** The four sections' headings on screen, for the summary line's jumps. */
+    private val sectionViews = HashMap<String, View>()
     /** Read cards moved back from here, hidden from Read until the laptop's list moves them. */
     private val movedBack = HashSet<String>()
 
@@ -157,8 +160,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             if (largeText) b.maxLines = 2   // after addView: the toggle group sets every button to one line (segText)
         }
-        val scroll = ScrollView(host).apply { isFillViewport = true; addView(list) }
-        swipe.addView(scroll)
+        scroller.apply { isFillViewport = true; addView(list) }
+        swipe.addView(scroller)
         swipe.setOnRefreshListener { poller.now() }
         swipe.setColorSchemeColors(pal.accent)
         val left = Ui.vbox(host)
@@ -262,7 +265,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     /** Back closes the open question page first, then leaves Read for Done (1.9.1). */
     fun back(): Boolean {
         if (page != null) { closePage(); return true }
-        if (section == "read") { section = "done"; selected = null; last?.let { render(it) }; return true }
+        if (section == "read") { section = homeOrDone(); selected = null; last?.let { render(it) }; return true }
         return false
     }
 
@@ -456,7 +459,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val ov = json.optJSONObject("overview")
         val home = ov != null && v8
         if (home && section == "done") section = "needs"
-        val actionN = if (home) sectionItems(ov!!, "action", needs + done + todos).size else needsN
+        val actionN = if (home) sectionItems(ov!!, "action", needs + done + todos).count(waitsHere) else needsN
         segNeeds.text = segText(if (home) "Inbox" else "Needs you", actionN)
         segDone.text = segText("Done", toRead.size)
         segDone.visibility = if (home) View.GONE else View.VISIBLE
@@ -466,7 +469,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         segDismissed.text = segText("Dismissed", dismissed.size)
         segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
         if (section == "dismissed" && dismissed.isEmpty() && !segDismissed.isChecked) section = "needs"
-        if (section == "read" && read.isEmpty()) section = "done"
+        if (section == "read" && read.isEmpty()) section = if (home) "needs" else "done"   // design review
         toggle.check(when (section) { "done" -> segDone.id; "read" -> if (home) segNeeds.id else segDone.id
             "todo" -> segTodo.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
         todoComposer.setVisible(section == "todo")
@@ -507,7 +510,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (section == "needs") {
             if (later.isNotEmpty() && !withTodos) list.addView(laterRow(json.optString("later_line"), later))
             val folded = json.optString("folded")
-            if (folded.isNotBlank()) {
+            if (folded.isNotBlank() && !home) {
                 list.addView(Ui.text(host, "Not in this list: $folded.", 13f * scale, pal.muted).apply {
                     setPadding(Ui.dp(host, 6), Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 24))
                 })
@@ -1595,6 +1598,8 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     // --- The Inbox in four sections (1.9.1, the steer on rt-f60e87695a0f) -------------------------------------------
 
+    private fun homeOrDone() = if (last?.has("overview") == true) "needs" else "done"
+
     private fun backLabel() = if (last?.has("overview") == true) "Back to Inbox" else "Back to Done"
 
     private fun keysOf(sec: JSONObject): List<String> =
@@ -1612,40 +1617,80 @@ class InboxTab(private val host: MainActivity) : Tab {
         return keysOf(sec).mapNotNull { byKey[it] }
     }
 
-    private fun sectionHeader(title: String, n: Int): View = Ui.text(host, "$title · $n", 16f * scale, pal.ink, bold = true).apply {
-        setPadding(0, Ui.dp(host, 20), 0, Ui.dp(host, 6))
+    private fun sectionHeader(id: String, title: String, n: Int): View = Ui.text(host, "$title · $n", 20f * scale, pal.ink, bold = true).apply {
+        setPadding(0, Ui.dp(host, 24), 0, Ui.dp(host, 8))
         isAccessibilityHeading = true
+        sectionViews[id] = this
     }
 
     private fun quietLine(text: String): View = Ui.text(host, text, 14f * scale, pal.muted).apply {
         setPadding(0, Ui.dp(host, 2), 0, Ui.dp(host, 6))
     }
 
+    private fun subHeader(text: String, n: Int): View = Ui.text(host, "$text · $n", 13f * scale, pal.muted, bold = true).apply {
+        setPadding(0, Ui.dp(host, 12), 0, Ui.dp(host, 2))
+        isAccessibilityHeading = true
+    }
+
+    /** The summary at the top (design review): each count jumps to its section. */
+    private fun summaryRow(counts: List<Triple<String, Int, String>>): View = android.widget.HorizontalScrollView(host).apply {
+        isHorizontalScrollBarEnabled = false
+        val row = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 8), 0, 0) }
+        for ((id, n, label) in counts) {
+            row.addView(Ui.text(host, "$n $label", 14f * scale, if (n > 0) pal.accent else pal.muted, bold = n > 0).apply {
+                minimumHeight = Ui.dp(host, 48)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(host, 4), 0, Ui.dp(host, 12), 0)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "$n $label. Go to section"
+                setOnClickListener {
+                    if (id == "other" && !otherOpen) { otherOpen = true; last?.let { render(it) } }
+                    list.postDelayed({ sectionViews[id]?.let { v -> scroller.smoothScrollTo(0, (v.top - Ui.dp(host, 8)).coerceAtLeast(0)) } }, 120)
+                }
+            })
+        }
+        addView(row)
+    }
+
     /** Needs your action, For you to read, Coming up, then Everything else folded in one card. */
     private fun homeView(ov: JSONObject, needs: List<JSONObject>, done: List<JSONObject>, todos: List<JSONObject>,
                          read: List<JSONObject>) {
+        sectionViews.clear()
         val dim = if (stale || fromCache) 0.55f else 1f
         val shown = needs + done + todos
         val action = sectionItems(ov, "action", shown)
-        list.addView(sectionHeader(ovSection(ov, "action")?.optString("title") ?: "Needs your action", action.size))
+        val toRead = sectionItems(ov, "read", shown)
+        val soon = sectionItems(ov, "coming", shown)
+        val other = ovSection(ov, "other")
+        val waiting = action.count { it.optString("group") != "defaulted" }
+        list.addView(summaryRow(listOf(Triple("action", waiting, "need you"), Triple("read", toRead.size, "to read"),
+            Triple("coming", soon.size, "coming up"), Triple("other", other?.optInt("count") ?: 0, "other"))))
+        if (waiting + toRead.size + soon.size == 0) list.addView(quietLine("Nothing needs you. All clear."))
+
+        list.addView(sectionHeader("action", ovSection(ov, "action")?.optString("title") ?: "Needs your action", waiting))
         if (action.isEmpty()) list.addView(quietLine("Nothing waits on you."))
         val asks = action.filter { it.optString("kind") != "todo" }
         if (asks.isNotEmpty()) groups(asks, single = true)
         action.filter { it.optString("kind") == "todo" }.forEach { list.addView(card(it).apply { alpha = dim }) }
 
-        val toRead = sectionItems(ov, "read", shown)
-        list.addView(sectionHeader(ovSection(ov, "read")?.optString("title") ?: READ_TITLE, toRead.size))
+        list.addView(sectionHeader("read", ovSection(ov, "read")?.optString("title") ?: READ_TITLE, toRead.size))
         if (toRead.isEmpty()) list.addView(quietLine("Nothing new to read."))
         toRead.forEach { list.addView(card(it).apply { alpha = dim }) }
 
         val coming = ovSection(ov, "coming")
-        val soon = sectionItems(ov, "coming", shown)
-        list.addView(sectionHeader(coming?.optString("title") ?: "Coming up", soon.size))
+        list.addView(sectionHeader("coming", coming?.optString("title") ?: "Coming up", soon.size))
         if (soon.isEmpty()) list.addView(quietLine("Nothing due this week."))
         val leads = coming?.optJSONObject("leads")
         soon.forEach { list.addView(todoLine(it, leads?.optString(it.optString("key")).orEmpty()).apply { alpha = dim }) }
 
-        ovSection(ov, "other")?.let { list.addView(otherCard(it, shown, read).apply { alpha = dim }) }
+        other?.let { list.addView(otherCard(it, shown, read).apply { alpha = dim }) }
+    }
+
+    private fun chevron(tint: Int): View = android.widget.ImageView(host).apply {
+        setImageResource(R.drawable.ic_chevron_right)
+        imageTintList = Ui.tint(tint)
+        layoutParams = LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18))
     }
 
     /** One to-do on one line: its day as the bold lead, then its title. A tap opens it, with Done. */
@@ -1656,22 +1701,35 @@ class InboxTab(private val host: MainActivity) : Tab {
         val head = lead.ifBlank { item.optString("due_label").ifBlank { "To-do" } }
         addView(Ui.text(host, mdText("**$head:** $title"), 15f * scale, pal.ink, maxLines = 2),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(android.widget.ImageView(host).apply { setImageResource(R.drawable.ic_chevron_right); imageTintList = Ui.tint(pal.muted) },
-            LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+        addView(chevron(pal.muted))
         isClickable = true
         isFocusable = true
         contentDescription = "$head: $title. Open"
         setOnClickListener { open(item) }
     }
 
+    /** A row's bold lead and text, without a repeated source name or a second colon (design review). A title that
+     *  names a numbered worker ("Moving House 2 books the van") keeps its words under the lead Worker. */
+    private fun rowText(who: String, raw: String): Pair<String, String> {
+        var text = raw.trim()
+        if (who.isNotBlank() && text.startsWith(who, ignoreCase = true)) {
+            val rest = text.substring(who.length)
+            if (Regex("^ \\d+ ").containsMatchIn(rest)) return "Worker" to text
+            text = rest.trimStart(' ', ':')
+        }
+        if (text.startsWith("You answered: ")) text = "answered, " + text.removePrefix("You answered: ")
+        return who to text.ifBlank { raw }
+    }
+
     /** A card inside Everything else, on one line: its source as the bold lead, then its title. A tap opens it. */
     private fun miniLine(item: JSONObject): View = Ui.hbox(host).apply {
         minimumHeight = Ui.dp(host, 48)
         gravity = Gravity.CENTER_VERTICAL
-        val who = item.optString("workstream_name").ifBlank { "PM OS" }
-        val title = item.optString("title").ifBlank { item.optString("situation").ifBlank { item.optString("ask") } }
-        addView(Ui.text(host, mdText("**$who:** $title"), 14f * scale, pal.ink, maxLines = 1),
+        val (who, title) = rowText(item.optString("workstream_name").ifBlank { "PM OS" },
+            item.optString("title").ifBlank { item.optString("situation").ifBlank { item.optString("ask") } })
+        addView(Ui.text(host, mdText("**$who:** $title"), 14f * scale, pal.ink, maxLines = 2),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(chevron(pal.muted))
         isClickable = true
         isFocusable = true
         contentDescription = "$who: $title. Open"
@@ -1685,17 +1743,17 @@ class InboxTab(private val host: MainActivity) : Tab {
             LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
         addView(Ui.text(host, text, 14f * scale, pal.accent, bold = true).apply { setPadding(Ui.dp(host, 8), 0, 0, 0) },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(android.widget.ImageView(host).apply { setImageResource(R.drawable.ic_chevron_right); imageTintList = Ui.tint(pal.accent) },
-            LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+        addView(chevron(pal.accent))
         isClickable = true
         isFocusable = true
         contentDescription = "$text. Open"
         setOnClickListener { go() }
     }
 
-    /** Everything else: one card, folded, with its count. Open, it lists each kind with a bold lead, the finished
-     *  cards with nothing to read (and Mark all read), steps waiting on others, to-dos the laptop closed (each with
-     *  Reopen), and the way to the full to-do list and to Read. */
+    /** Everything else: one card, folded, with its count. Open, it lists each kind under a heading with its count:
+     *  the finished cards with nothing to read (and Got it for all of them), steps waiting on others and later
+     *  to-dos, to-dos the laptop closed (each with Reopen), the laptop's other lines, and the way to the full to-do
+     *  list and to Read. */
     private fun otherCard(sec: JSONObject, shown: List<JSONObject>, read: List<JSONObject>): View {
         val c = Ui.card(host, pal)
         val box = Ui.vbox(host, 16, 8)
@@ -1709,46 +1767,49 @@ class InboxTab(private val host: MainActivity) : Tab {
         val toggleRow = Ui.hbox(host).apply {
             minimumHeight = Ui.dp(host, 48)
             gravity = Gravity.CENTER_VERTICAL
-            addView(android.widget.ImageView(host).apply {
-                setImageResource(R.drawable.ic_chevron_right)
-                imageTintList = Ui.tint(pal.muted)
-                rotation = if (otherOpen) 90f else 0f
-            }, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
-            addView(Ui.text(host, label, 15f * scale, pal.ink, bold = true).apply { setPadding(Ui.dp(host, 6), 0, 0, 0) },
+            addView(chevron(pal.muted).apply { rotation = if (otherOpen) 90f else 0f })
+            addView(Ui.text(host, label, 16f * scale, pal.ink, bold = true).apply { setPadding(Ui.dp(host, 6), 0, 0, 0) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             isClickable = true
             isFocusable = true
             isAccessibilityHeading = true
             contentDescription = label
-            stateDescription = if (otherOpen) "Open" else "Folded"
+            stateDescription = if (otherOpen) "Expanded" else "Collapsed"
             setOnClickListener { otherOpen = !otherOpen; last?.let { render(it) } }
         }
+
         top.addView(toggleRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (clearable.isNotEmpty()) top.addView(Ui.button(host, "Mark all read", "text", R.drawable.ic_done_all, compact = true) {
+        if (clearable.isNotEmpty()) top.addView(Ui.button(host, "Got it, all ${clearable.size}", "text", R.drawable.ic_done_all, compact = true) {
             dismissAll(clearable)
-        }.apply { textSize = 14f * scale; contentDescription = "Mark all ${clearable.size} finished cards read" })
+        }.apply { textSize = 14f * scale; contentDescription = "Got it for all ${clearable.size} finished cards with nothing to read" })
         box.addView(top)
         if (otherOpen) {
+            // Lines for what has no rows of its own here (workers, answers sent, later to-dos counted on the laptop).
+            val rowed = setOf("fyi", "waiting", "closed")
             sec.optJSONArray("lines")?.let { a ->
                 for (i in 0 until a.length()) {
                     val ln = a.optJSONObject(i) ?: continue
-                    if (ln.optString("id") == "closed") continue   // listed one by one below, each with Reopen
+                    if (ln.optString("id") in rowed) continue
                     box.addView(Ui.text(host, mdText("**${ln.optString("lead")}:** ${ln.optString("text")}"), 14f * scale, pal.ink).apply {
-                        setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
+                        setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6))
                     })
                 }
             }
+            val folded = last?.optString("folded").orEmpty()
+            if (folded.isNotBlank()) box.addView(Ui.text(host, mdText("**Not shown:** $folded."), 14f * scale, pal.ink).apply {
+                setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6))
+            })
             if (fyi.isNotEmpty()) {
-                box.addView(Ui.text(host, FYI_TITLE, 13f * scale, pal.muted, bold = true).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
+                box.addView(subHeader("Upkeep", fyi.sumOf { it.optInt("batch", 1) }))
                 fyi.forEach { box.addView(miniLine(it)) }
             }
             val waiting = items.filter { it.optString("kind") == "todo" && it.optString("key") != "t:more" }
             if (waiting.isNotEmpty()) {
-                box.addView(Ui.text(host, "Waiting on others or later", 13f * scale, pal.muted, bold = true).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
+                box.addView(subHeader("Waiting on others or later", waiting.size))
                 waiting.forEach { box.addView(miniLine(it)) }
             }
             sec.optJSONArray("closed")?.let { a ->
-                if (a.length() > 0) box.addView(Ui.text(host, "Closed for you", 13f * scale, pal.muted, bold = true).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
+                if (a.length() > 0) box.addView(subHeader("Closed for you", a.length()))
                 for (i in 0 until a.length()) {
                     val row = a.optJSONObject(i) ?: continue
                     box.addView(closedLine(row))
@@ -1760,18 +1821,21 @@ class InboxTab(private val host: MainActivity) : Tab {
             })
         }
         c.addView(box)
-        return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 24)); addView(c) }
+        return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 24), 0, Ui.dp(host, 24)); addView(c) }.also { sectionViews["other"] = it }
     }
 
-    /** A to-do the laptop closed because a live source showed it done: its title, the evidence, and Reopen. */
+    /** A to-do the laptop closed because a live source showed it done: how (the lead), its title and the evidence,
+     *  and Reopen. */
     private fun closedLine(row: JSONObject): View = Ui.hbox(host).apply {
-        minimumHeight = Ui.dp(host, 48)
+        minimumHeight = Ui.dp(host, 56)
         gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8))
         val title = row.optString("title")
-        addView(Ui.text(host, mdText("**$title:** ${row.optString("evidence")}"), 14f * scale, pal.ink, maxLines = 3),
+        val lead = row.optString("lead").ifBlank { "Closed" }
+        addView(Ui.text(host, mdText("**$lead:** $title (${row.optString("evidence")})"), 14f * scale, pal.ink, maxLines = 4),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val id = row.optString("todo_id")
-        if (id.isNotBlank() && !fromCache) addView(Ui.button(host, "Reopen", "text", R.drawable.ic_refresh, compact = true) {
+        if (id.isNotBlank()) addView(Ui.button(host, "Reopen", "text", R.drawable.ic_refresh, compact = true) {
             reopenTodo(id, title)
         }.apply { textSize = 14f * scale; contentDescription = "Reopen $title" })
     }

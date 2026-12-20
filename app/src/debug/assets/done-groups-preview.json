@@ -1765,7 +1765,7 @@
     "summary": "Order the drip hose",
     "context": "",
     "note": "",
-    "age": "P3 · P3",
+    "age": "P3 · No date",
     "state": "to-do open",
     "tab": "",
     "continues": false,
@@ -1773,7 +1773,7 @@
     "dismissable": false,
     "section": "todo",
     "situation": "Order the drip hose",
-    "body": "**P3** · P3\n\nWorkstream: Garden Watering",
+    "body": "**No date** · P3\n\nWorkstream: Garden Watering",
     "title": "Order the drip hose",
     "links": [],
     "actions": [
@@ -1796,12 +1796,12 @@
     "group_title": "No date",
     "priority": "P3",
     "due": "",
-    "due_label": "P3",
+    "due_label": "No date",
     "overdue": false
    }
   ],
   "overview": {
-   "version": "d9b606630ffd",
+   "version": "bcf04e7c32ef",
    "sections": [
     {
      "id": "action",
@@ -1857,8 +1857,8 @@
      "lines": [
       {
        "id": "fyi",
-       "lead": "Done, nothing to read",
-       "text": "4 finished: upkeep, fixes and answers you already gave"
+       "lead": "Upkeep",
+       "text": "4 finished with nothing to read, fixes and answers you already gave"
       },
       {
        "id": "workers",
@@ -1878,25 +1878,28 @@
       {
        "id": "closed",
        "lead": "Closed for you",
-       "text": "Approve the buy of the pruning shears (bought them from shop.example on Dec 19); Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)"
+       "text": "Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)"
       }
      ],
      "closed": [
       {
        "todo_id": "c1",
        "title": "Approve the buy of the pruning shears",
+       "lead": "Bought",
        "evidence": "bought them from shop.example on Dec 19",
-       "at": "2026-12-20T05:08:02.405144+00:00"
+       "at": "2026-12-20T05:21:45.013897+00:00"
       },
       {
        "todo_id": "c2",
        "title": "Book the bus back from the city",
+       "lead": "Confirmed",
        "evidence": "Gmail, Dec 18: a confirmation from bus.example",
-       "at": "2026-12-20T05:08:02.405144+00:00"
+       "at": "2026-12-20T05:21:45.013897+00:00"
       }
      ]
     }
-   ]
+   ],
+   "summary": "7 need you · 2 to read · 2 coming up · 13 other"
   }
  },
  "home_old": {
@@ -2363,7 +2366,7 @@
     "summary": "Order the drip hose",
     "context": "",
     "note": "",
-    "age": "P3 · P3",
+    "age": "P3 · No date",
     "state": "to-do open",
     "tab": "",
     "continues": false,
@@ -2371,7 +2374,7 @@
     "dismissable": false,
     "section": "todo",
     "situation": "Order the drip hose",
-    "body": "**P3** · P3\n\nWorkstream: Garden Watering",
+    "body": "**No date** · P3\n\nWorkstream: Garden Watering",
     "title": "Order the drip hose",
     "links": [],
     "actions": [
@@ -2394,22 +2397,22 @@
     "group_title": "No date",
     "priority": "P3",
     "due": "",
-    "due_label": "P3",
+    "due_label": "No date",
     "overdue": false
    }
   ],
   "asks_first": [
    {
     "key": "o:overview",
-    "version": "a982cdaf25d7",
+    "version": "82cff6bae5df",
     "kind": "report",
     "emoji": "🧭",
     "workstream_name": "Your Inbox",
     "ask": "Your Inbox at a glance",
-    "summary": "2 need you · 2 to read · 2 coming up · 10 other",
+    "summary": "2 need you · 2 to read · 2 coming up · 13 other",
     "title": "Your Inbox at a glance",
-    "situation": "2 need you · 2 to read · 2 coming up · 10 other",
-    "body": "**Needs your action · 2**\n- **Today:** Unlock the laptop in RustDesk so the build can run\n- **Tomorrow:** Drop the bike at the shop before noon\n\n**For you to read · 2**\n- **Barber Search:** Barbers near the hotel for Saturday\n- **Reading List:** Summaries of the three saved articles\n\n**Coming up · 2**\n- **Thu Dec 24:** Submit the arrival card for the next stay\n- **Sat Dec 26:** Pick the next book club title\n\n**Everything else (folded on the phone) · 10**\n- **Done, nothing to read:** 1 finished: upkeep, fixes and answers you already gave\n- **Workers:** 3 running, 1 queued\n- **Waiting on others:** Moving House 2 books the van once the quote lands\n- **Later to-dos:** 2 with a later date, no date, or held for now\n- **Closed for you:** Approve the buy of the pruning shears (bought them from shop.example on Dec 19); Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)\n",
+    "situation": "2 need you · 2 to read · 2 coming up · 13 other",
+    "body": "**Needs your action · 2**\n- **Today:** Unlock the laptop in RustDesk so the build can run\n- **Tomorrow:** Drop the bike at the shop before noon\n\n**For you to read · 2**\n- **Barber Search:** Barbers near the hotel for Saturday\n- **Reading List:** Summaries of the three saved articles\n\n**Coming up · 2**\n- **Thu Dec 24:** Submit the arrival card for the next stay\n- **Sat Dec 26:** Pick the next book club title\n\n**Everything else · 13**\n- **Upkeep:** 4 finished with nothing to read, fixes and answers you already gave\n- **Workers:** 3 running, 1 queued\n- **Waiting on others:** Moving House 2 books the van once the quote lands\n- **Later to-dos:** 2 with a later date, no date, or held for now\n- **Closed for you:** Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)\n",
     "details": "",
     "note": "",
     "age": "",
