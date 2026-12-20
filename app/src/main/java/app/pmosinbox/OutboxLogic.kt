@@ -139,7 +139,8 @@ object OutboxLogic {
         return when {
             code in 200..299 -> Outcome.Sent(id)
             // A Wrong mark for an email the backlog run no longer has (it was run again meanwhile): kept is pointless.
-            (path == NudgesLogic.WRONG || path == NudgesLogic.ANSWER) && code == 404 -> Outcome.NotSent(NUDGE_GONE)
+            path == NudgesLogic.WRONG && code == 404 -> Outcome.NotSent(NUDGE_GONE)
+            path == NudgesLogic.ANSWER && code == 404 -> Outcome.NotSent(ANSWER_GONE)
             code == 0 -> Outcome.Later("The laptop did not answer.", NO_ANSWER_WAIT_MS)
             code == -1 -> Outcome.Later("Not paired. Pair again from Settings; it sends after that.", 0L)
             // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
@@ -157,6 +158,7 @@ object OutboxLogic {
         }
     }
 
+    const val ANSWER_GONE = "The laptop could not place your words on that nudge. Say them to CoS instead."
     const val NUDGE_GONE = "That email is no longer in the backlog run, so the Wrong mark was not kept. Open Nudges to see the latest run."
 
     const val GONE = "The card changed or closed while this waited, so nothing was sent. Open the Inbox to answer the card as it is now."

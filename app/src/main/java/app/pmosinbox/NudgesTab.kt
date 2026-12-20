@@ -124,6 +124,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         if (last == null) note.text = LOADING
         poller.start()
         page?.load(reset = true)
+        detail?.draw()   // a whole-email read cut off by hidden() starts again if Details is open
     }
 
     override fun hidden() { poller.stop(); page?.stop(); detail?.stop() }
@@ -390,6 +391,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
     // --- a bucket page -----------------------------------------------------------------------------------------------
 
     private fun openPage(b: NudgesLogic.Bucket, k: NudgesLogic.Kind?) {
+        detail?.let { closeDetail(it) }
         page?.let { closePage(it) }
         val p = Page(b.bucket, b.name, b.help, k?.kind.orEmpty(), k?.name.orEmpty())
         page = p
@@ -407,6 +409,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
     }
 
     private fun closePage(p: Page) {
+        detail?.let { closeDetail(it) }
         p.stop()
         (p.root.parent as? ViewGroup)?.removeView(p.root)
         if (page === p) page = null
@@ -908,15 +911,18 @@ class NudgesTab(private val host: MainActivity) : Tab {
             .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
         val pm = host.packageManager
         val pkg = try {
-            pm.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-                ?.takeIf { NudgesLogic.gmailInBrowser(it) }
-                ?: pm.queryIntentActivities(probe, 0).map { it.activityInfo.packageName }.firstOrNull { NudgesLogic.gmailInBrowser(it) }
+            // Only apps that call themselves a browser, the default one first (security review).
+            val browsers = pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_APP_BROWSER), 0).map { it.activityInfo.packageName }
+                .filter { NudgesLogic.gmailInBrowser(it) }
+            val default = pm.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            default?.takeIf { it in browsers } ?: browsers.firstOrNull()
         } catch (e: Exception) { null }
-        if (pkg != null) view.setPackage(pkg)
+        if (pkg == null) { host.snack(frame, "No browser on this phone to open it."); return }
         try {
-            host.startActivity(view)
+            host.startActivity(view.setPackage(pkg))
         } catch (e: Exception) {
-            try { host.startActivity(view.setPackage(null)) } catch (e2: Exception) { host.snack(frame, "No browser to open it.") }
+            host.snack(frame, "No browser on this phone to open it.")
         }
     }
 
@@ -983,7 +989,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
             root.addView(comp.view)
         }
 
-        fun stop() { gen++ }
+        fun stop() {
+            gen++
+            if (bodyState == "loading") bodyState = "idle"   // the next draw reads it again (code review)
+        }
 
         fun update(fresh: NudgesLogic.Item) { item = fresh; draw() }
 
@@ -996,7 +1005,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val chosen = if (held != null) "" else NudgesLogic.chosen(i)
             val extra = Ui.vbox(host)
             drawBody(extra)
-            val card = BriefCard.build(host, pal, brief, scale, { host.openLink(it) },
+            val card = BriefCard.build(host, pal, brief, scale, { },   // links off: email text never opens anything
                 options = NudgesLogic.optionsFor(i, wants), optionRow = { o -> optionRow(o, chosen) },
                 foldKey = "nudge:${i.id}", openFolds = folds, detailsExtra = extra,
                 onDetails = { open -> if (open && bodyState == "idle") loadBody() },
@@ -1052,7 +1061,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 }
                 NudgesLogic.Tap.Nothing -> host.snack(frame, if (i.chat) "Kept as it is." else "Nothing to change. It stays as your rules have it.")
                 NudgesLogic.Tap.Clear -> clearMark(i)
-                is NudgesLogic.Tap.Mark -> sendMark(i, JSONObject().put("id", i.id).put("want", t.want).put("scope", "email").put("note", ""),
+                is NudgesLogic.Tap.Mark -> sendMark(i, JSONObject().put("id", i.id).put("want", t.want)
+                    .put("scope", i.wrong?.takeIf { it.own }?.scope?.ifBlank { null } ?: "email")
+                    .put("note", i.wrong?.takeIf { it.own }?.note.orEmpty()),
                     clear = false, wantName = wantName(t.want), sheet = null, save = null, error = null)
             }
         }

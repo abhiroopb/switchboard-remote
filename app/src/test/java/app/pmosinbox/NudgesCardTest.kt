@@ -62,6 +62,17 @@ class NudgesCardTest {
         assertEquals("", NudgesLogic.sourcesLine(emptyList()))
     }
 
+    @Test fun emailTextFromTheLaptopShowsAsTextWithNoLinks() {
+        // What nudge_tab.md_safe sends for: ship_confirm <a@b.example> [here](https://evil.example) *now* #1
+        val safe = "ship\\_confirm \\<a@b.example\\> \uff3bhere\uff3d(https:\u2060//evil.example) \\*now\\* \\#1"
+        val i = Markdown.inline(safe)
+        assertFalse(i.text.contains("\\"))
+        assertTrue(i.text.startsWith("ship_confirm <a@b.example>"))
+        assertTrue(i.text.endsWith("*now* #1"))
+        assertTrue(i.spans.none { it.style == Markdown.Style.LINK || it.style == Markdown.Style.BOLD })
+        assertEquals("C:\\Users\\me", Markdown.inline("C:\\Users\\me").text.substringBefore(" "))   // paths keep backslashes
+    }
+
     @Test fun gmailOpensInABrowserNeverTheGmailApp() {
         assertTrue(NudgesLogic.gmailInBrowser("com.brave.browser"))
         assertFalse(NudgesLogic.gmailInBrowser("com.google.android.gm"))

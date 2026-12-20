@@ -60,7 +60,7 @@ class PhoneFeedActivity : LockedActivity() {
         for (offer in offers) {
             val open = offer.pkg == FeedRules.SHELL || FeedRules.canEnable(offer.pkg, today)
             val sw = MaterialSwitch(this).apply {
-                text = if (open) offer.label else "${offer.label} (after Dec 27)"
+                text = if (open) offer.label else "${offer.label} (not offered yet)"
                 textSize = 16f
                 isChecked = open && offer.pkg in prefs.feedApps
                 isEnabled = open
@@ -74,7 +74,7 @@ class PhoneFeedActivity : LockedActivity() {
             switches.add(offer to sw)
             box.addView(sw)
         }
-        box.addView(muted("All apps start off. Messages opens after Dec 27. Bank apps are never offered."))
+        box.addView(muted("All apps start off, and each is read only once you switch it on. Bank apps are never offered."))
 
         box.addView(label("What is read"))
         box.addView(Ui.text(this, "For the apps you switch on: the app, the notification channel, the title, the text " +
