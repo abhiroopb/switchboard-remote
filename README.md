@@ -92,7 +92,9 @@ You need JDK 17 and the Android SDK (platform 36).
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-Release builds are signed with the build machine's debug keystore, so an APK you build won't update the published one in place. Before publishing, run `scripts/release-check.sh <apk>` on the exact APK: it refuses a test or preview build, because a test build skips the app lock.
+Release builds are signed with the build machine's debug keystore, so an APK you build won't update the published one in place. Before publishing, run `scripts/release-check.sh <apk>` on the exact APK. It refuses a test or preview build (a test build skips the app lock), a debuggable or test-only build, any certificate but the one above, a signature without scheme v2 or v3, a targetSdk below 35, cleartext traffic (in the manifest or the network security config), trust in user-added certificates, and any permission not on its list.
+
+The build is reproducible on the release machine: the same commit, with the same JDK, Android Gradle plugin, build tools and keystore, gives the same APK byte for byte. Anyone else gets the same files inside the APK and a different signature.
 
 `assembleDebug` builds a preview ("Switchboard preview") that installs beside the real app and shows made-up sample data, handy for design work with no laptop.
 
