@@ -19,8 +19,8 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.9.0.1"
+        versionCode = 30
+        versionName = "1.9.1"
         buildConfigField("boolean", "TEST_NO_LOCK", sbTestBuild.toString())
     }
 
