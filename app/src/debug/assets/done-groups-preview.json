@@ -1,0 +1,1009 @@
+{
+ "before": {
+  "done": [
+   {
+    "key": "d:task:rt-0000000000b1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "💈",
+    "workstream_name": "Barber Search",
+    "ask": "Barbers near the hotel for Saturday",
+    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "note": "",
+    "age": "25 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
+    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "details": "",
+    "title": "Barbers near the hotel for Saturday",
+    "links": [
+     {
+      "label": "Map of the three",
+      "url": "https://example.com/map"
+     }
+    ],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Mark read",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T04:10:34Z",
+    "brief": {
+     "title": "Barbers near the hotel for Saturday",
+     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "happened": [
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+     ],
+     "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
+     "verbatim": "",
+     "details": "prices are from each shop's own page today.",
+     "shaped": true
+    }
+   },
+   {
+    "key": "d:task:rt-0000000000c1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Backup copy repaired",
+    "summary": "PM OS Maintenance: Backup copy repaired",
+    "note": "",
+    "age": "40 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "The nightly copy to the backup drive runs again.",
+    "body": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+    "details": "",
+    "title": "Backup copy repaired",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Mark read",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:55:34Z",
+    "brief": {
+     "title": "Backup copy repaired",
+     "summary": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+     "shaped": false
+    }
+   },
+   {
+    "key": "d:task:rt-0000000000c2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Guard gaps closed",
+    "summary": "PM OS Maintenance: Guard gaps closed",
+    "note": "",
+    "age": "55 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Two guard gaps from yesterday's review are closed and tested.",
+    "body": "Two guard gaps closed and tested.",
+    "details": "",
+    "title": "Guard gaps closed",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Mark read",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:40:34Z",
+    "brief": {
+     "title": "Guard gaps closed",
+     "summary": "Two guard gaps closed and tested.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "Two guard gaps closed and tested.",
+     "shaped": false
+    }
+   },
+   {
+    "key": "d:task:rt-0000000000b2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "📚",
+    "workstream_name": "Reading List",
+    "ask": "Summaries of the three saved articles",
+    "summary": "Reading List: Summaries of the three saved articles",
+    "note": "",
+    "age": "1 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three summaries saved, one page each.",
+    "body": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+    "details": "",
+    "title": "Summaries of the three saved articles",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Mark read",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:25:34Z",
+    "brief": {
+     "title": "Summaries of the three saved articles",
+     "summary": "Three summaries saved, one page each.",
+     "happened": [
+      "**Soil:** Soil health basics.",
+      "**Rail:** A short history of timetables.",
+      "**Packing:** Packing light for a weekend."
+     ],
+     "next": "",
+     "verbatim": "",
+     "details": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+     "shaped": true
+    }
+   },
+   {
+    "key": "d:task:rt-0000000000c3",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Suites rerun after model modes",
+    "summary": "PM OS Maintenance: Suites rerun after model modes",
+    "note": "",
+    "age": "1 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "All 412 server tests pass on main.",
+    "body": "All 412 server tests pass on main.",
+    "details": "",
+    "title": "Suites rerun after model modes",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Mark read",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c3",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:00:34Z",
+    "brief": {
+     "title": "Suites rerun after model modes",
+     "summary": "",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "All 412 server tests pass on main.",
+     "shaped": false
+    }
+   },
+   {
+    "key": "a:rt-0000000000c4:q1",
+    "version": "v1",
+    "kind": "worker_question",
+    "emoji": "🛠️",
+    "workstream_name": "Bike Repair",
+    "ask": "You answered: drop it off Thursday",
+    "summary": "Bike Repair: You answered: drop it off Thursday",
+    "note": "",
+    "age": "2 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "You chose (a). The worker booked Thursday at 9 AM.",
+    "body": "You chose (a). The worker booked Thursday at 9 AM.",
+    "details": "",
+    "title": "You answered: drop it off Thursday",
+    "links": [],
+    "actions": [],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "answered",
+    "group_title": "You answered",
+    "card_id": "a:rt-0000000000c4:q1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T02:35:34Z",
+    "brief": {
+     "title": "You answered: drop it off Thursday",
+     "summary": "You chose (a). The worker booked Thursday at 9 AM.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "You chose (a). The worker booked Thursday at 9 AM.",
+     "shaped": false
+    }
+   }
+  ]
+ },
+ "old_app": {
+  "done": [
+   {
+    "key": "d:task:rt-0000000000b1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "💈",
+    "workstream_name": "Barber Search",
+    "ask": "Barbers near the hotel for Saturday",
+    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "note": "",
+    "age": "25 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
+    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "details": "",
+    "title": "Barbers near the hotel for Saturday",
+    "links": [
+     {
+      "label": "Map of the three",
+      "url": "https://example.com/map"
+     }
+    ],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T04:10:34Z",
+    "brief": {
+     "title": "Barbers near the hotel for Saturday",
+     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "happened": [
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+     ],
+     "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
+     "verbatim": "",
+     "details": "prices are from each shop's own page today.",
+     "shaped": true
+    },
+    "read_group": "read",
+    "read_group_title": "For you to read"
+   },
+   {
+    "key": "d:task:rt-0000000000b2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "📚",
+    "workstream_name": "Reading List",
+    "ask": "Summaries of the three saved articles",
+    "summary": "Reading List: Summaries of the three saved articles",
+    "note": "",
+    "age": "1 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three summaries saved, one page each.",
+    "body": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+    "details": "",
+    "title": "Summaries of the three saved articles",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:25:34Z",
+    "brief": {
+     "title": "Summaries of the three saved articles",
+     "summary": "Three summaries saved, one page each.",
+     "happened": [
+      "**Soil:** Soil health basics.",
+      "**Rail:** A short history of timetables.",
+      "**Packing:** Packing light for a weekend."
+     ],
+     "next": "",
+     "verbatim": "",
+     "details": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+     "shaped": true
+    },
+    "read_group": "read",
+    "read_group_title": "For you to read"
+   },
+   {
+    "key": "d:fyi:87ed9c2d7871",
+    "version": "f4122444e1a2",
+    "kind": "report",
+    "emoji": "✅",
+    "workstream_name": "Done, nothing to read",
+    "ask": "4 finished, nothing to read",
+    "summary": "4 finished, nothing to read",
+    "note": "",
+    "age": "",
+    "state": "task done",
+    "tab": "",
+    "continues": false,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "title": "4 finished, nothing to read",
+    "situation": "Upkeep, fixes and follow-ups you didn't ask to see. Got it clears all of them.",
+    "body": "- **PM OS Maintenance:** Backup copy repaired\n- **PM OS Maintenance:** Guard gaps closed\n- **PM OS Maintenance:** Suites rerun after model modes\n- **Bike Repair:** You answered: drop it off Thursday",
+    "details": "",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it, clear all",
+      "body": "Marks all 4 read.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": false
+    },
+    "group": "",
+    "group_title": "",
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read",
+    "card_id": "d:fyi:87ed9c2d7871",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:55:34Z",
+    "batch": 4
+   }
+  ]
+ },
+ "after": {
+  "done": [
+   {
+    "key": "d:task:rt-0000000000b1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "💈",
+    "workstream_name": "Barber Search",
+    "ask": "Barbers near the hotel for Saturday",
+    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "note": "",
+    "age": "25 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
+    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "details": "",
+    "title": "Barbers near the hotel for Saturday",
+    "links": [
+     {
+      "label": "Map of the three",
+      "url": "https://example.com/map"
+     }
+    ],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T04:10:34Z",
+    "brief": {
+     "title": "Barbers near the hotel for Saturday",
+     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "happened": [
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+     ],
+     "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
+     "verbatim": "",
+     "details": "prices are from each shop's own page today.",
+     "shaped": true
+    },
+    "read_group": "read",
+    "read_group_title": "For you to read"
+   },
+   {
+    "key": "d:task:rt-0000000000c1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Backup copy repaired",
+    "summary": "PM OS Maintenance: Backup copy repaired",
+    "note": "",
+    "age": "40 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "The nightly copy to the backup drive runs again.",
+    "body": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+    "details": "",
+    "title": "Backup copy repaired",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:55:34Z",
+    "brief": {
+     "title": "Backup copy repaired",
+     "summary": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "The nightly copy to the backup drive runs again. The drive was full, and old copies were moved to the Recycle Bin.",
+     "shaped": false
+    },
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read"
+   },
+   {
+    "key": "d:task:rt-0000000000c2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Guard gaps closed",
+    "summary": "PM OS Maintenance: Guard gaps closed",
+    "note": "",
+    "age": "55 min ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Two guard gaps from yesterday's review are closed and tested.",
+    "body": "Two guard gaps closed and tested.",
+    "details": "",
+    "title": "Guard gaps closed",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:40:34Z",
+    "brief": {
+     "title": "Guard gaps closed",
+     "summary": "Two guard gaps closed and tested.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "Two guard gaps closed and tested.",
+     "shaped": false
+    },
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read"
+   },
+   {
+    "key": "d:task:rt-0000000000b2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "📚",
+    "workstream_name": "Reading List",
+    "ask": "Summaries of the three saved articles",
+    "summary": "Reading List: Summaries of the three saved articles",
+    "note": "",
+    "age": "1 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Three summaries saved, one page each.",
+    "body": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+    "details": "",
+    "title": "Summaries of the three saved articles",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000b2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:25:34Z",
+    "brief": {
+     "title": "Summaries of the three saved articles",
+     "summary": "Three summaries saved, one page each.",
+     "happened": [
+      "**Soil:** Soil health basics.",
+      "**Rail:** A short history of timetables.",
+      "**Packing:** Packing light for a weekend."
+     ],
+     "next": "",
+     "verbatim": "",
+     "details": "Three summaries saved, one page each.\n\nWhat happened:\n- **Soil:** soil health basics.\n- **Rail:** a short history of timetables.\n- **Packing:** packing light for a weekend.",
+     "shaped": true
+    },
+    "read_group": "read",
+    "read_group_title": "For you to read"
+   },
+   {
+    "key": "d:task:rt-0000000000c3",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Suites rerun after model modes",
+    "summary": "PM OS Maintenance: Suites rerun after model modes",
+    "note": "",
+    "age": "1 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "All 412 server tests pass on main.",
+    "body": "All 412 server tests pass on main.",
+    "details": "",
+    "title": "Suites rerun after model modes",
+    "links": [],
+    "actions": [
+     {
+      "id": "mark_read",
+      "label": "Got it",
+      "body": "Takes it off this list. The report stays in CoS.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000c3",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T03:00:34Z",
+    "brief": {
+     "title": "Suites rerun after model modes",
+     "summary": "",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "All 412 server tests pass on main.",
+     "shaped": false
+    },
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read"
+   },
+   {
+    "key": "a:rt-0000000000c4:q1",
+    "version": "v1",
+    "kind": "worker_question",
+    "emoji": "🛠️",
+    "workstream_name": "Bike Repair",
+    "ask": "You answered: drop it off Thursday",
+    "summary": "Bike Repair: You answered: drop it off Thursday",
+    "note": "",
+    "age": "2 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "You chose (a). The worker booked Thursday at 9 AM.",
+    "body": "You chose (a). The worker booked Thursday at 9 AM.",
+    "details": "",
+    "title": "You answered: drop it off Thursday",
+    "links": [],
+    "actions": [],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": true,
+     "later": true
+    },
+    "group": "answered",
+    "group_title": "You answered",
+    "card_id": "a:rt-0000000000c4:q1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-20T02:35:34Z",
+    "brief": {
+     "title": "You answered: drop it off Thursday",
+     "summary": "You chose (a). The worker booked Thursday at 9 AM.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "You chose (a). The worker booked Thursday at 9 AM.",
+     "shaped": false
+    },
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read"
+   }
+  ],
+  "read": [
+   {
+    "key": "d:task:rt-0000000000a1",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "🧳",
+    "workstream_name": "Trip Planning",
+    "ask": "Train times for Sunday",
+    "summary": "Trip Planning: Train times for Sunday",
+    "note": "",
+    "age": "5 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "Two trains back on Sunday, both with seats.",
+    "body": "Two trains back on Sunday, both with seats.",
+    "details": "",
+    "title": "Train times for Sunday",
+    "links": [],
+    "actions": [
+     {
+      "id": "unread",
+      "label": "Move back",
+      "body": "Puts it back in Done.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": false,
+     "later": false
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000a1",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-19T23:35:34Z",
+    "brief": {
+     "title": "Train times for Sunday",
+     "summary": "Two trains back on Sunday, both with seats.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "Two trains back on Sunday, both with seats.",
+     "shaped": false
+    },
+    "read_group": "read",
+    "read_group_title": "For you to read",
+    "read_at": "2026-12-20T01:35:34Z"
+   },
+   {
+    "key": "d:task:rt-0000000000a2",
+    "version": "v1",
+    "kind": "report",
+    "emoji": "⚙️",
+    "workstream_name": "PM OS Maintenance",
+    "ask": "Disk check cleared",
+    "summary": "PM OS Maintenance: Disk check cleared",
+    "note": "",
+    "age": "6 h ago",
+    "state": "task done",
+    "tab": "",
+    "continues": true,
+    "options": [],
+    "dismissable": false,
+    "section": "done_for_you",
+    "situation": "12 GB free after the cleanup.",
+    "body": "12 GB free after the cleanup.",
+    "details": "",
+    "title": "Disk check cleared",
+    "links": [],
+    "actions": [
+     {
+      "id": "unread",
+      "label": "Move back",
+      "body": "Puts it back in Done.",
+      "style": "text"
+     }
+    ],
+    "composer": {
+     "enabled": false,
+     "hint": ""
+    },
+    "swipe": {
+     "dismiss": false,
+     "later": false
+    },
+    "group": "",
+    "group_title": "",
+    "card_id": "d:task:rt-0000000000a2",
+    "chosen": "",
+    "task_id": "",
+    "answered_by": "",
+    "task_live": false,
+    "code": null,
+    "at": "2026-12-19T21:55:34Z",
+    "brief": {
+     "title": "Disk check cleared",
+     "summary": "12 GB free after the cleanup.",
+     "happened": [],
+     "next": "",
+     "verbatim": "",
+     "details": "12 GB free after the cleanup.",
+     "shaped": false
+    },
+    "read_group": "fyi",
+    "read_group_title": "Done, nothing to read",
+    "read_at": "2026-12-19T23:35:34Z"
+   }
+  ]
+ }
+}
