@@ -108,6 +108,7 @@ class MainActivity : LockedActivity() {
         cameraFile?.let { outState.putString(STATE_CAMERA_FILE, it.path) }
         (attachTo?.key ?: cameraKey)?.let { outState.putString(STATE_CAMERA_KEY, it) }
         outState.putBoolean(STATE_MIC_RATIONALE, micRationaleBefore)
+        outState.putBoolean(STATE_SMS_RATIONALE, smsRationaleBefore)
     }
 
     fun pickImage(to: Attachments) {
@@ -181,8 +182,43 @@ class MainActivity : LockedActivity() {
                 .show())
     }
 
+    private var smsThen: ((Boolean) -> Unit)? = null
+    private var smsRationaleBefore = false
+
+    /** READ_SMS, asked only from the Nudges tab's Texts card, on his tap (rt-28475dbb799d). When Android refuses
+     *  without asking (denied for good, or a restricted setting on a sideloaded app), App info is the way. */
+    fun askSms(then: (Boolean) -> Unit) {
+        smsThen = then
+        smsRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)
+        keepDialogsWhileAway()
+        requestPermissions(arrayOf(Manifest.permission.READ_SMS), REQ_SMS)
+    }
+
+    fun openAppInfo() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) { }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_SMS) {
+            keepDialogsWhileAway(false)
+            val then = smsThen
+            smsThen = null
+            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            if (granted) SmsReader.moment(this, now = true)
+            else if (SmsRules.settingsNext(false, smsRationaleBefore, shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS))) {
+                if (!isFinishing && !isDestroyed) track(MaterialAlertDialogBuilder(this)
+                    .setTitle(SmsRules.ASK_TITLE)
+                    .setMessage(SmsRules.ASK_SETTINGS)
+                    .setPositiveButton("Open App info") { _, _ -> openAppInfo() }
+                    .setNegativeButton("Cancel", null)
+                    .show())
+            }
+            then?.invoke(granted)
+            return
+        }
         if (requestCode != REQ_MIC) return
         keepDialogsWhileAway(false)
         val then = micThen
@@ -230,6 +266,7 @@ class MainActivity : LockedActivity() {
         // A photo left from a camera request the app never got back (the app was closed meanwhile): delete it. A request
         // still open across a process death keeps its file, and its result is handed to the composer (rt-001308af7ada).
         micRationaleBefore = savedInstanceState?.getBoolean(STATE_MIC_RATIONALE) ?: false
+        smsRationaleBefore = savedInstanceState?.getBoolean(STATE_SMS_RATIONALE) ?: false
         val shot = savedInstanceState?.getString(STATE_CAMERA_FILE)
         if (shot != null) {
             cameraFile = java.io.File(shot)
@@ -257,6 +294,7 @@ class MainActivity : LockedActivity() {
         if (Api.preview == null) askNotificationPermission()
         if (prefs.paired && Api.preview == null) InboxWatchService.start(this)
         if (prefs.paired) PhoneFeed.moment(this, FeedRules.Moment.OPEN)   // 1.7: what waits rides the app open
+        if (prefs.paired) SmsReader.moment(this)   // texts, read only, once allowed (rt-28475dbb799d)
         publishShortcuts()
         if (!consumeIntent()) showHome()
         refreshStatus()
@@ -997,9 +1035,11 @@ class MainActivity : LockedActivity() {
         /** 1.8.4: the "held items" notification opens the Held on the phone list. */
         const val EXTRA_OPEN_HELD = "open_held"
         private const val REQ_MIC = 8
+        private const val REQ_SMS = 9
         private const val STATE_CAMERA_FILE = "camera_file"
         private const val STATE_CAMERA_KEY = "camera_key"
         private const val STATE_MIC_RATIONALE = "mic_rationale"
+        private const val STATE_SMS_RATIONALE = "sms_rationale"
         const val EXTRA_WMUX_PAIR = "wmux_pair"
         const val TAB_INBOX = 0
         const val TAB_NUDGES = 1

@@ -226,6 +226,7 @@ class InboxWatchService : Service() {
                     reach(reached = true)   // moves lastOkAt, at most once a minute
                     updateOngoing(result.asks, result.waiting)
                     PhoneFeed.moment(applicationContext, FeedRules.Moment.WATCH)   // 1.7: rides this cycle, no timer
+                    SmsReader.moment(applicationContext)   // texts, read only, at most every 5 minutes (rt-28475dbb799d)
                     Outbox.get(applicationContext).kick()   // 1.8.4: held sends go once the laptop answers, app closed or not
                     // rt-3394c3667ffb: on battery saver a quiet held poll is followed by a minute's pause.
                     val gap = NetPolicy.afterOk(net.saver(), quiet = !result.news)
