@@ -69,6 +69,12 @@ class NetPolicyTest {
         assertTrue(NetPolicy.online(listOf(unvalidated), known = true, vouched = true))
     }
 
+    @Test fun aLaptopAnswerNeverMakesADeadZoneOrAirplaneModeOnline() {
+        val suspended = NetPolicy.Link(internet = true, validated = true, suspended = true)
+        assertFalse(NetPolicy.online(listOf(suspended), known = true, vouched = true))
+        assertFalse(NetPolicy.online(emptyList(), known = true, vouched = true))
+    }
+
     @Test fun aCutKeepsPartOfTheRun() {
         val b = NetPolicy.Backoff()
         repeat(7) { b.failed(saver = false) }

@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,10 +28,17 @@ class NetState private constructor(private val app: Context) {
         fun get(context: Context): NetState = one ?: synchronized(this) {
             one ?: NetState(context.applicationContext).also { one = it; it.start() }
         }
+
+        /** Seeded networks the callback has not confirmed by then are dropped (code review: one lost in between). */
+        private const val SEED_CONFIRM_MS = 10_000L
     }
 
     private val links = ConcurrentHashMap<Network, NetPolicy.Link>()
+    /** Networks known only from the start-up list, not yet reported by the callback. */
+    private val seedOnly = ConcurrentHashMap.newKeySet<Network>()
     @Volatile private var known = false
+    /** The laptop answered on the networks up now (see reached). */
+    @Volatile private var vouched = false
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val monitor = Object()
 
@@ -39,15 +48,29 @@ class NetState private constructor(private val app: Context) {
         suspended = Build.VERSION.SDK_INT >= 28 && !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
     )
 
+    /** The networks the callback's request matches: not restricted and trusted (code review). The VCN capability is
+     *  not in the public SDK; a seeded network the callback never confirms is dropped after SEED_CONFIRM_MS anyway. */
+    private fun tracked(c: NetworkCapabilities): Boolean =
+        !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&
+            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+
     @Suppress("DEPRECATION")   // allNetworks: the one call that lists every network on API 26 to 36
     private fun start() {
         val cm = try { app.getSystemService(ConnectivityManager::class.java) } catch (e: Exception) { null } ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                links[network] = link(caps)
+                seedOnly.remove(network)
+                val now = link(caps)
+                val before = links.put(network, now)
+                // A network that lost Android's check or was suspended (a lift, a tunnel) takes back the laptop's word:
+                // the answer it gave came before that. One that was never validated keeps it (code review).
+                if (before != null && ((before.validated && !now.validated) || (!before.suspended && now.suspended))) vouched = false
                 changed()
             }
             override fun onLost(network: Network) {
+                seedOnly.remove(network)
                 links.remove(network)
                 vouched = false   // the network the laptop answered on may be the one that went
                 changed()
@@ -59,17 +82,23 @@ class NetState private constructor(private val app: Context) {
             .build()
         try {
             cm.registerNetworkCallback(request, cb)
-            // What is up now, so "no network at all" is known at once. Only networks the callback also tracks (not
-            // restricted), and never over what the callback already reported (code review).
+            // What is up now, so "no network at all" is known at once. Only networks the callback also tracks, never
+            // over what it already reported, and dropped unless it confirms them within SEED_CONFIRM_MS (code review).
             cm.allNetworks.forEach { n ->
                 val c = cm.getNetworkCapabilities(n)
-                if (c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) links.putIfAbsent(n, link(c))
+                if (c != null && tracked(c) && links.putIfAbsent(n, link(c)) == null) seedOnly.add(n)
             }
             known = true
+            if (seedOnly.isNotEmpty()) Handler(Looper.getMainLooper()).postDelayed({
+                val stale = seedOnly.toList()
+                if (stale.isNotEmpty()) {
+                    stale.forEach { links.remove(it); seedOnly.remove(it) }
+                    changed()
+                }
+            }, SEED_CONFIRM_MS)
         } catch (e: Exception) {
             links.clear()
+            seedOnly.clear()
             known = false   // nothing known: NetPolicy.online says online, so Switchboard works as before
         }
     }
@@ -80,9 +109,10 @@ class NetState private constructor(private val app: Context) {
     }
 
     /**
-     * The laptop answered (code review): the phone is online whatever Android's own check says, until a network goes.
-     * A Wi-Fi Android never validates (a hotel login it half-finished, a network that blocks Google's check) can still
-     * reach the laptop over Tailscale, and must not leave Switchboard waiting for a network it already has.
+     * The laptop answered (code review): a Wi-Fi Android never validates (a hotel login it half-finished, a network
+     * that blocks Google's check) can still reach the laptop over Tailscale, and must not leave Switchboard waiting for
+     * a network it already has. It counts until a network goes, loses Android's check or is suspended, and only while a
+     * network is up at all (NetPolicy.online).
      */
     fun reached() {
         if (vouched) return
@@ -90,11 +120,12 @@ class NetState private constructor(private val app: Context) {
         changed()
     }
 
-    @Volatile private var vouched = false
-
-    /** True when the phone has a validated, unsuspended network of its own, the laptop answered since the last network
-     *  went, or nothing could be read. */
+    /** True when the phone has a validated, unsuspended network of its own, the laptop answered on the networks up
+     *  now, or nothing could be read. */
     fun online(): Boolean = NetPolicy.online(links.values, known, vouched)
+
+    /** A network is up that Android has not validated: worth one try now and then, since it may still reach the laptop. */
+    fun maybe(): Boolean = known && links.values.any(NetPolicy::present)
 
     /** The networks usable now, to tell a network that came back from a signal or bandwidth update on the same one. */
     fun usable(): Set<Network> = links.filterValues(NetPolicy::usable).keys.toSet()
@@ -107,7 +138,7 @@ class NetState private constructor(private val app: Context) {
     }
 
     /** Runs on Android's network thread at every change (a network came, went, or was validated). Keep it short. */
-    fun listen(l: () -> Unit) { listeners.add(l) }
+    fun listen(l: () -> Unit) { listeners.addIfAbsent(l) }
     fun unlisten(l: () -> Unit) { listeners.remove(l) }
 
     /** Blocks until the phone is online or `ms` has passed. Returns whether it is online. */

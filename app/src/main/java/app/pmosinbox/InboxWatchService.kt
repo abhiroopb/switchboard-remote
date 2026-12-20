@@ -314,7 +314,11 @@ class InboxWatchService : Service() {
             while (running) {
                 if (woke) { woke = false; backoff.cut(); return true }   // the app reached the laptop: so can we
                 if (netChanged) { netChanged = false; if (net.online()) break }
-                val left = end - android.os.SystemClock.elapsedRealtime()
+                // A network Android has not validated may still reach the laptop (a hotel Wi-Fi): one try once two
+                // minutes have passed since the last, with the failure backoff in between (code review).
+                val at = android.os.SystemClock.elapsedRealtime()
+                val stop = if (net.maybe()) minOf(end, at + NetPolicy.gapLeft(at, lastTryAt)) else end
+                val left = stop - at
                 if (left <= 0) return true
                 try { lock.wait(left) } catch (e: InterruptedException) { running = false }
             }

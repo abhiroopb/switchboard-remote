@@ -327,8 +327,6 @@ class MainActivity : LockedActivity() {
 
     private fun startNetworkWatch() {
         if (netCallback != null || Api.preview != null) return
-        wasOnline = NetState.get(this).online()
-        NetState.get(this).listen(onNet)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = networkChanged()
             override fun onLost(network: Network) = networkChanged()
@@ -341,6 +339,9 @@ class MainActivity : LockedActivity() {
             netWatchSince = System.currentTimeMillis()
             getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, cb)
             netCallback = cb
+            // Only once registered, so onStop always takes it off again (code review: never keep a closed screen).
+            wasOnline = NetState.get(this).online()
+            NetState.get(this).listen(onNet)
         } catch (e: Exception) {
             netCallback = null
         }
