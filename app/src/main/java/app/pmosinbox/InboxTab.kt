@@ -772,7 +772,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         val text = if (item.has("brief") && compact) ""
             else if (item.has("brief") && o.has("outcome")) o.optString("outcome")
             else o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
-        val reason = o.optString("reason")
+        // "Why: it matches the ask", lower case after the colon unless the word is a name or acronym (design review).
+        val reason = o.optString("reason").let { r ->
+            if (r.length > 1 && r[0].isUpperCase() && r[1].isLowerCase()) r.replaceFirstChar { it.lowercaseChar() } else r
+        }
         // What TalkBack reads for the row: the whole option once More has opened it (1.8.3 code review).
         fun describe(open: Boolean) {
             row.contentDescription = listOf("Option: $label", tags.joinToString(", "), if (open) text else text.take(200),
@@ -1084,14 +1087,22 @@ class InboxTab(private val host: MainActivity) : Tab {
             // The headline reads like the CoS message he named as the target: the page's own header line already says
             // "<emoji> <Workstream>" right above it, so the title is the plain question (design review: no repeat).
             val shown = brief.copy(title = brief.title.ifBlank { situation(item) ?: item.optString("ask") }, details = "")
+            // A dismissed card says so first (code review: the brief branch had dropped the dismissed line).
+            situation(item)?.takeIf { section == "dismissed" || it.startsWith("You dismissed this") }?.let {
+                box.addView(md(it, 14f).apply { setTextColor(pal.muted); setPadding(0, 0, 0, Ui.dp(host, 8)) })
+            }
             box.addView(BriefCard.build(host, pal, shown, scale, { host.openLink(it) }, opts,
                 { o: JSONObject -> optionRow(item, o, opts, compact = false).apply { layoutParams = rowLp() } },
-                optionsTitle = "Your options", foldKey = key, openFolds = detailsOpen))
+                optionsTitle = "Options", foldKey = key, openFolds = detailsOpen))
             if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
-            if (isDone(item)) box.addView(links(item))
+            // The card's links sit above the fold as chips (code review: link first), so the fold drops the laptop's
+            // leading "**Open:** ..." line, which is there for older apps.
+            if ((item.optJSONArray("links")?.length() ?: 0) > 0) box.addView(links(item))
             box.addView(actionRow(item))
-            if (brief.details.isNotBlank()) box.addView(BriefCard.detailsFold(host, pal, "Details", brief.details, scale,
-                { host.openLink(it) }, key, detailsOpen))
+            val rest = if ((item.optJSONArray("links")?.length() ?: 0) > 0 && brief.details.startsWith("**Open:** "))
+                brief.details.substringAfter("\n\n", "").trim() else brief.details
+            if (rest.isNotBlank()) box.addView(BriefCard.detailsFold(host, pal, "Details", rest, scale,
+                { host.openLink(it) }, key, detailsOpen, hint = "checks, notes and the full text"))
         } else {
             val sit = situation(item) ?: item.optString("summary").ifBlank { item.optString("ask") }
             box.addView(Ui.text(host, mdText(sit), (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {

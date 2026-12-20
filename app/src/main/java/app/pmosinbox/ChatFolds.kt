@@ -30,6 +30,7 @@ object ChatFolds {
     private val FENCE = Regex("(?ms)^[ \\t]*```.*?(?:^[ \\t]*```[^\\n]*$|\\z)")
     private val SPAN = Regex("`[^`\\n]+`")
     private const val MARK = '\u0000'
+    private val HTML_HINT = Regex("<details[\\s>]|</[A-Za-z][A-Za-z0-9]*\\s*>|<br\\s*/?>", RegexOption.IGNORE_CASE)
 
     /** The turn's parts in order: plain Markdown and folds. A turn with no `<details>` is one Text part. */
     fun split(input: String): List<Part> {
@@ -44,9 +45,12 @@ object ChatFolds {
             m.groupValues[1].toIntOrNull()?.let { kept.getOrNull(it) } ?: ""
         }
 
+        // Tags come out only when the turn really holds HTML: a fold, a closing tag or a line break. A turn with only
+        // placeholders like `--option <option>` or "Reply <a> or <b>" stays exactly as typed (code review).
+        if (!HTML_HINT.containsMatchIn(masked)) return listOf(Part.Text(text))
+
         val out = mutableListOf<Part>()
         var i = 0
-        val lower = masked.lowercase()
         while (i < masked.length) {
             val open = Regex("<details(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE).find(masked, i)
             if (open == null) { addText(out, restore(clean(masked.substring(i)))); break }
@@ -58,7 +62,7 @@ object ChatFolds {
             var after = masked.length
             while (j < masked.length) {
                 val next = Regex("</?details(?:\\s[^<>]*)?>", RegexOption.IGNORE_CASE).find(masked, j) ?: break
-                depth += if (lower.startsWith("</", next.range.first)) -1 else 1
+                depth += if (masked.startsWith("</", next.range.first)) -1 else 1
                 j = next.range.last + 1
                 if (depth == 0) { end = next.range.first; after = j; break }
             }

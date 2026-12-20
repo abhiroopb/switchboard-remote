@@ -38,6 +38,11 @@ class ChatFoldsTest {
         assertFalse(all.contains("<"))
     }
 
+    @Test fun placeholdersThatLookLikeTagsStayInATurnWithNoHtml() {
+        val text = "Run it with --option <option> and --label <label>. Reply <a> or <b>."
+        assertEquals(listOf(Part.Text(text)), ChatFolds.split(text))
+    }
+
     @Test fun aPlaceholderCharacterInTheTurnNeverCrashes() {
         val text = "Odd \u00001\u0000 text <b>bold</b> and \u000099\u0000."
         val parts = ChatFolds.split(text)
