@@ -76,8 +76,10 @@ if has "$manifest" "networkSecurityConfig"; then
     refuse "network security config named in the manifest but not found"
   else
     config="$(aapt2 dump xmltree --file "$nsc" "$apk")"
-    if has "$config" "cleartextTrafficPermitted=true"; then refuse "network security config allows cleartext"; fi
-    if has "$config" "src=\"user\""; then refuse "network security config trusts user-added certificates"; fi
+    # aapt2 prints a compiled boolean bare (=true) and a string quoted (="user"); either form is caught, with or
+    # without an attribute id in brackets.
+    if has "$config" "cleartextTrafficPermitted[^=]*=\"?true"; then refuse "network security config allows cleartext"; fi
+    if has "$config" "src[^=]*=\"?user"; then refuse "network security config trusts user-added certificates"; fi
   fi
 fi
 
