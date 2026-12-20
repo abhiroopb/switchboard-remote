@@ -35,4 +35,10 @@ class BriefCardTest {
         assertEquals("Archive these? Nine newsletters. What happened: Labelled them. Next step: Say yes.",
             BriefCard.spoken(b))
     }
+
+    @Test fun foldIsNamedOnceForTalkBack() {
+        assertEquals("Details", BriefCard.foldSpoken("Details", false))
+        assertEquals("Hide details", BriefCard.foldSpoken("Details", true))
+        assertTrue(BriefCard.HEADING_SP >= 18f)
+    }
 }
