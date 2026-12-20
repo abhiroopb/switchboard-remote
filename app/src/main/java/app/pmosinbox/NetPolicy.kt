@@ -65,8 +65,11 @@ object NetPolicy {
     /**
      * Whether the phone is online. `known` is false when the network callback could not be registered: then nothing
      * is known, and Switchboard behaves as before (online), so a failed registration never silences its pushes.
+     * `vouched`: the laptop answered since a network last went, so a network Android has not validated (a half-done
+     * hotel login, a network that blocks Google's check) still counts when it plainly reaches the laptop.
      */
-    fun online(links: Collection<Link>, known: Boolean): Boolean = !known || links.any(::usable)
+    fun online(links: Collection<Link>, known: Boolean, vouched: Boolean = false): Boolean =
+        !known || vouched || links.any(::usable)
 
     /** The failure run of one loop: grows on failures, clears on an answer, and drops back when a network returns. */
     class Backoff(private val capOf: (Boolean) -> Long = ::cap) {

@@ -315,8 +315,20 @@ class MainActivity : LockedActivity() {
         }
     }
 
+    // rt-3394c3667ffb, code review: onAvailable often comes before Android validates the network, when reconnectSoon
+    // still sees no network and skips. A held read left on a dead connection then waited for StreamWatch (70 s). Now the
+    // moment the phone counts as online again, the open feed asks again too.
+    @Volatile private var wasOnline = true
+    private val onNet: () -> Unit = {
+        val on = NetState.get(this).online()
+        if (on && !wasOnline) networkChanged()
+        wasOnline = on
+    }
+
     private fun startNetworkWatch() {
         if (netCallback != null || Api.preview != null) return
+        wasOnline = NetState.get(this).online()
+        NetState.get(this).listen(onNet)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = networkChanged()
             override fun onLost(network: Network) = networkChanged()
@@ -335,6 +347,7 @@ class MainActivity : LockedActivity() {
     }
 
     private fun stopNetworkWatch() {
+        NetState.get(this).unlisten(onNet)
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) { } }
         netCallback = null
         window.decorView.removeCallbacks(reconnectSoon)

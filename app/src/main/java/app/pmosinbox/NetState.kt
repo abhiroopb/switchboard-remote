@@ -49,6 +49,7 @@ class NetState private constructor(private val app: Context) {
             }
             override fun onLost(network: Network) {
                 links.remove(network)
+                vouched = false   // the network the laptop answered on may be the one that went
                 changed()
             }
         }
@@ -57,13 +58,15 @@ class NetState private constructor(private val app: Context) {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         try {
-            // What is up now, so "no network at all" is known at once: the callback reports only networks that exist.
+            cm.registerNetworkCallback(request, cb)
+            // What is up now, so "no network at all" is known at once. Only networks the callback also tracks (not
+            // restricted), and never over what the callback already reported (code review).
             cm.allNetworks.forEach { n ->
                 val c = cm.getNetworkCapabilities(n)
                 if (c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) links[n] = link(c)
+                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) links.putIfAbsent(n, link(c))
             }
-            cm.registerNetworkCallback(request, cb)
             known = true
         } catch (e: Exception) {
             links.clear()
@@ -76,8 +79,22 @@ class NetState private constructor(private val app: Context) {
         listeners.forEach { try { it() } catch (e: Exception) { } }
     }
 
-    /** True when the phone has a validated, unsuspended network of its own (or nothing could be read). */
-    fun online(): Boolean = NetPolicy.online(links.values, known)
+    /**
+     * The laptop answered (code review): the phone is online whatever Android's own check says, until a network goes.
+     * A Wi-Fi Android never validates (a hotel login it half-finished, a network that blocks Google's check) can still
+     * reach the laptop over Tailscale, and must not leave Switchboard waiting for a network it already has.
+     */
+    fun reached() {
+        if (vouched) return
+        vouched = true
+        changed()
+    }
+
+    @Volatile private var vouched = false
+
+    /** True when the phone has a validated, unsuspended network of its own, the laptop answered since the last network
+     *  went, or nothing could be read. */
+    fun online(): Boolean = NetPolicy.online(links.values, known, vouched)
 
     /** The networks usable now, to tell a network that came back from a signal or bandwidth update on the same one. */
     fun usable(): Set<Network> = links.filterValues(NetPolicy::usable).keys.toSet()

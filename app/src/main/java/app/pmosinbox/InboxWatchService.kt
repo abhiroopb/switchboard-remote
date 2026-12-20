@@ -49,10 +49,11 @@ class InboxWatchService : Service() {
          * a watch that was backing off polls now instead of in up to 5 minutes.
          */
         fun appReached(context: Context) {
+            NetState.get(context).reached()   // an answer proves a network, validated by Android or not (rt-3394c3667ffb)
             val svc = live
             if (svc != null) {
                 svc.reach(reached = true)   // also moves lastOkAt and posts "reachable again" after a warning
-                if (svc.failing) svc.wake()
+                if (svc.failing || svc.offline) svc.wake()
                 return
             }
             synchronized(REACH_LOCK) {
@@ -106,6 +107,8 @@ class InboxWatchService : Service() {
     @Volatile private var woke = false
     /** A network came, went or was validated since the loop last looked (rt-3394c3667ffb). */
     @Volatile private var netChanged = false
+    /** The loop is waiting for a network, so an answer the app got ends that wait too (code review). */
+    @Volatile private var offline = false
     private var worker: Thread? = null
     private val lock = Object()
     private val main = Handler(Looper.getMainLooper())
@@ -216,6 +219,7 @@ class InboxWatchService : Service() {
             if (!running) break   // the service stopped while this poll was in flight: no state, no notification
             when (result) {
                 is Result.Ok -> {
+                    net.reached()   // first, so the feed and outbox below see a network even if Android never validated it
                     backoff.ok()
                     failing = false
                     refusals = Refusals.answered()
@@ -257,11 +261,13 @@ class InboxWatchService : Service() {
     /**
      * Waits out one pause (rt-3394c3667ffb, replacing waitOut). It ends early when the app itself reached the laptop
      * (1.5.2), when the phone lost its network (the loop then waits offline without trying), or when a new network
-     * became usable and the last try began at least two minutes ago. A flapping signal cannot end it more often, and
-     * the failure run keeps growing across such cuts (NetPolicy.Backoff.cut).
+     * became usable and the last try began at least two minutes ago (a new network inside those two minutes ends the
+     * pause when they are up, code review). A flapping signal cannot end it more often, and the failure run keeps
+     * growing across such cuts (NetPolicy.Backoff.cut).
      */
     private fun pause(ms: Long) {
-        val end = android.os.SystemClock.elapsedRealtime() + ms
+        var end = android.os.SystemClock.elapsedRealtime() + ms
+        var cutAtEnd = false
         var seen = net.usable()
         synchronized(lock) {
             while (running) {
@@ -274,10 +280,15 @@ class InboxWatchService : Service() {
                     val now = net.usable()
                     val fresh = (now - seen).isNotEmpty()
                     seen = now
-                    if (fresh && NetPolicy.gapLeft(android.os.SystemClock.elapsedRealtime(), lastTryAt) == 0L) { backoff.cut(); return }
+                    if (fresh) {
+                        val at = android.os.SystemClock.elapsedRealtime()
+                        val gap = NetPolicy.gapLeft(at, lastTryAt)
+                        if (gap == 0L) { backoff.cut(); return }
+                        if (at + gap < end) { end = at + gap; cutAtEnd = true }
+                    }
                 }
                 val left = end - android.os.SystemClock.elapsedRealtime()
-                if (left <= 0) return
+                if (left <= 0) { if (cutAtEnd) backoff.cut(); return }
                 try { lock.wait(left) } catch (e: InterruptedException) { running = false }
             }
         }
@@ -289,6 +300,15 @@ class InboxWatchService : Service() {
      * ran out (one look, in case Android's callback went missing). False to look at the network again.
      */
     private fun offlineWait(): Boolean {
+        offline = true
+        try {
+            return offlineWaitInner()
+        } finally {
+            offline = false
+        }
+    }
+
+    private fun offlineWaitInner(): Boolean {
         val end = android.os.SystemClock.elapsedRealtime() + NetPolicy.OFFLINE_CHECK_MS
         synchronized(lock) {
             while (running) {
@@ -300,6 +320,8 @@ class InboxWatchService : Service() {
             }
         }
         if (!running) return false
+        // The network is back: the line says so at once, even while the two-minute gap is waited out (emulator pass).
+        setOngoing(Reach.watchText(System.currentTimeMillis(), prefs.lastOkAt, 0L, "", ::clock))
         backoff.cut()
         val gap = NetPolicy.gapLeft(android.os.SystemClock.elapsedRealtime(), lastTryAt)
         if (gap > 0) {

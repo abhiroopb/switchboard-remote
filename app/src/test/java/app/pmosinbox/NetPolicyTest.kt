@@ -63,6 +63,12 @@ class NetPolicyTest {
         assertTrue(NetPolicy.online(emptyList(), known = false))
     }
 
+    @Test fun aLaptopAnswerCountsAsOnlineOnANetworkAndroidNeverValidated() {
+        val unvalidated = NetPolicy.Link(internet = true, validated = false, suspended = false)
+        assertFalse(NetPolicy.online(listOf(unvalidated), known = true, vouched = false))
+        assertTrue(NetPolicy.online(listOf(unvalidated), known = true, vouched = true))
+    }
+
     @Test fun aCutKeepsPartOfTheRun() {
         val b = NetPolicy.Backoff()
         repeat(7) { b.failed(saver = false) }
