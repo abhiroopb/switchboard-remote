@@ -29,6 +29,11 @@ import org.json.JSONObject
  *              its own), each saying in one line what happens if he taps it
  *   details    a collapsed "Details" fold (Markdown), plus anything the caller adds inside it (Nudges: the whole email)
  *
+ * The look follows the CoS message Abhi called "perfectly formatted" (Sun Dec 20 2026 ~9:17 AM MYT: "Inbox and nudges
+ * and everything else should look similar to this"): a bold headline, one or two plain sentences under it, bold section
+ * headings in plain words, and bullets that open with a bold one-to-three-word lead and a colon (the laptop writes
+ * "**Lead:** text", drawn as Markdown here), with details last and folded.
+ *
  * The laptop enforces the caps (system/scripts/card_brief.py: title 160, summary 300, bullet 160, four bullets, next
  * 200, outcome 140), and every field arrives phone-masked. This file has no Nudges or Inbox code, so both tabs share
  * the same bytes. The pure part (`parse`, `has`) is unit tested in BriefCardTest.
@@ -134,8 +139,8 @@ object BriefCard {
     }
 
     /**
-     * The collapsed Details fold, the same look as the Inbox's 1.8.3 fold: an accent label with a chevron, a touch-high
-     * row, Expanded or Collapsed for TalkBack. The body is Markdown, plus `extra` under it. Also used for a CoS chat
+     * The collapsed Details fold: a bold heading like the other sections, with a chevron, a touch-high row, and Expanded
+     * or Collapsed for TalkBack. The body is Markdown, plus `extra` under it. Also used for a CoS chat
      * `<details>` block.
      */
     fun detailsFold(
@@ -152,7 +157,7 @@ object BriefCard {
     ): View {
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        if (markdown.isNotBlank()) body.addView(Ui.text(ctx, md(ctx, pal, markdown, onLink), 14f * scale, pal.muted).apply {
+        if (markdown.isNotBlank()) body.addView(Ui.text(ctx, md(ctx, pal, markdown, onLink), 15f * scale, pal.muted).apply {
             setLineSpacing(0f, 1.2f)
             setPadding(0, Ui.dp(ctx, 8), 0, 0)
             linksOn()
@@ -165,17 +170,17 @@ object BriefCard {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = Ui.touch(ctx)
-            setPadding(0, Ui.dp(ctx, 12), 0, 0)
+            setPadding(0, Ui.dp(ctx, 16), 0, 0)
             isClickable = true
             isFocusable = true
             val ta = ctx.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             foreground = ta.getDrawable(0)
             ta.recycle()
         }
-        val label = Ui.text(ctx, "", 15f * scale, pal.accent, bold = true)
+        val label = Ui.text(ctx, "", 17f * scale, pal.ink, bold = true)
         val chevron = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_arrow_down)
-            imageTintList = Ui.tint(pal.accent)
+            imageTintList = Ui.tint(pal.ink)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         head.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -207,19 +212,20 @@ object BriefCard {
         movementMethod = LinkMovementMethod.getInstance()
     }
 
+    /** A section heading as in the CoS message: bold, in the text colour, a step above the body. */
     private fun section(ctx: Context, pal: Palette, text: String, scale: Float) =
-        Ui.text(ctx, text, 13f * scale, pal.accent, bold = true).apply {
-            setPadding(0, Ui.dp(ctx, 18), 0, Ui.dp(ctx, 2))
+        Ui.text(ctx, text, 17f * scale, pal.ink, bold = true).apply {
+            setPadding(0, Ui.dp(ctx, 20), 0, Ui.dp(ctx, 4))
             isAccessibilityHeading = true
         }
 
     private fun bullet(ctx: Context, pal: Palette, text: String, scale: Float, onLink: (String) -> Unit): View {
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(ctx, 4), 0, 0) }
-        row.addView(Ui.text(ctx, "•", 15f * scale, pal.muted).apply {
+        row.addView(Ui.text(ctx, "•", 16f * scale, pal.ink).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(Ui.dp(ctx, 16), ViewGroup.LayoutParams.WRAP_CONTENT))
-        row.addView(Ui.text(ctx, md(ctx, pal, text, onLink), 15f * scale, pal.ink).apply {
-            setLineSpacing(0f, 1.15f)
+        row.addView(Ui.text(ctx, md(ctx, pal, text, onLink), 16f * scale, pal.ink).apply {
+            setLineSpacing(0f, 1.2f)
             linksOn()
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
