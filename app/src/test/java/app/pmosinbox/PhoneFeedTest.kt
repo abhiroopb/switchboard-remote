@@ -29,13 +29,16 @@ class PhoneFeedTest {
         assertFalse(FeedRules.allowed(null, on, dec12, false))
     }
 
-    @Test fun whatsAppOpensNowAndMessagesWaitsForDec27() {
-        // 1.7.1: WhatsApp no longer waits (Abhi, Sun Dec 13 2026 SGT, "2. Build it now"); Messages keeps Dec 27.
+    @Test fun whatsAppOpensNowAndMessagesFromDec20() {
+        // 1.7.1: WhatsApp no longer waits (Abhi, Sun Dec 13 2026 SGT, "2. Build it now"). 1.9.1: Messages is offered
+        // from Dec 20 (rt-56f1e0e8b09b), still read only once he switches it on.
         val on = setOf(FeedRules.WHATSAPP, FeedRules.MESSAGES)
         assertTrue(FeedRules.canEnable(FeedRules.WHATSAPP, dec12))
         assertTrue(FeedRules.allowed(FeedRules.WHATSAPP, on, dec12, false))
         assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, dec12, false))
-        assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, LocalDate.of(2026, 12, 26), false))
+        assertFalse(FeedRules.allowed(FeedRules.MESSAGES, on, LocalDate.of(2026, 12, 19), false))
+        assertTrue(FeedRules.allowed(FeedRules.MESSAGES, on, LocalDate.of(2026, 12, 20), false))
+        assertFalse(FeedRules.allowed(FeedRules.MESSAGES, setOf(FeedRules.WHATSAPP), dec27, false))   // not switched on
         assertFalse(FeedRules.canEnable(FeedRules.MESSAGES, dec12))
         assertTrue(FeedRules.canEnable(FeedRules.MESSAGES, dec27))
         assertTrue(FeedRules.canEnable(home, dec12))
