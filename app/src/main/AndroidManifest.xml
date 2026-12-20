@@ -19,7 +19,8 @@
         </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
-        <!-- 1.9.1: "Open in Gmail" picks the phone's browser, so the Gmail app (which shows its inbox) is skipped. -->
+        <!-- 1.9.1: "Open in Gmail" tries the Gmail app first, then the phone's browser. -->
+        <package android:name="com.google.android.gm" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

@@ -73,6 +73,15 @@ class NudgesCardTest {
         assertEquals("C:\\Users\\me", Markdown.inline("C:\\Users\\me").text.substringBefore(" "))   // paths keep backslashes
     }
 
+    @Test fun gmailAppGetsTheDesktopAddressFirst() {
+        val phone = "https://mail.google.com/mail/mu/mp/?authuser=someone%40example.com#cv/All%20Mail/18c0ffee12345678"
+        val web = "https://mail.google.com/mail/u/0/#all/18c0ffee12345678"
+        assertEquals(web, NudgesLogic.gmailAppLink(phone, web))
+        assertEquals(phone, NudgesLogic.gmailAppLink(phone, ""))
+        assertEquals(phone, NudgesLogic.gmailAppLink(phone, "https://evil.example/#all/1"))
+        assertEquals("", NudgesLogic.gmailAppLink("http://mail.google.com/x", "intent://x"))
+    }
+
     @Test fun gmailOpensInABrowserNeverTheGmailApp() {
         assertTrue(NudgesLogic.gmailInBrowser("com.brave.browser"))
         assertFalse(NudgesLogic.gmailInBrowser("com.google.android.gm"))

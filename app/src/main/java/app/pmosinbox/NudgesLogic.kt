@@ -48,7 +48,9 @@ object NudgesLogic {
                     val link: String, val pending: Boolean, val from: String, val sensitive: Boolean, val wrong: Wrong?,
                     /** 1.9.1: the card shape, its options, whether the whole email can be read here, his last words. */
                     val brief: BriefCard.Brief? = null, val options: List<Option> = emptyList(),
-                    val readable: Boolean = false, val answered: String = "", val chat: Boolean = false)
+                    val readable: Boolean = false, val answered: String = "", val chat: Boolean = false,
+                    /** The desktop Gmail address for the email (nudge_tab.gmail_links), handed to the Gmail app. */
+                    val webLink: String = "")
     /** One option on a nudge's card: what he can tap, and in one line what it does. */
     data class Option(val key: String, val label: String, val outcome: String)
     /** One source Nudges reads (Gmail, WhatsApp, Messages): whether it is read now, why not, and the phone screen that
@@ -264,10 +266,18 @@ object NudgesLogic {
         else -> n.dropLast(1).joinToString(", ") + " and " + n.last()
     }
 
-    /** "Open in Gmail" goes to a browser, never the Gmail app: the app opens its inbox for any web link, and Gmail
-     *  gives apps no way in to one thread. The phone's Gmail site opens the conversation (nudge_tab.gmail_links). */
+    /** The browser half of "Open in Gmail": any browser but the Gmail app itself or the chooser. The phone's Gmail
+     *  site opens the conversation (nudge_tab.gmail_links). */
     fun gmailInBrowser(pkg: String?): Boolean = pkg != null && pkg != GMAIL_APP && pkg != "android"
     const val GMAIL_APP = "com.google.android.gm"
+
+    /** What "Open in Gmail" hands the Gmail app first (Abhi asked for the app, rt-c287ac448c12): the desktop address
+     *  for the email, the form Gmail's own links take, else the phone address. Gmail documents no way in to one
+     *  thread, so the app may show its inbox. "Open in browser" on the card is the sure path. Empty: no Gmail link. */
+    fun gmailAppLink(link: String, webLink: String): String = listOf(webLink, link).firstOrNull {
+        val u = runCatching { java.net.URI(it) }.getOrNull()
+        u != null && gmailLink(u.scheme, u.host)
+    }.orEmpty()
 
     /** The chats heading: "WhatsApp and Messages · 2". */
     fun chatsTitle(n: Int): String = "WhatsApp and Messages · $n"
