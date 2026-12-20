@@ -17,7 +17,14 @@ object DeviceZone {
      *  default zone in running apps when the phone's zone changes. */
     fun current(): String? = TimeZone.getDefault().id.takeIf { ZONE.matches(it) }
 
+    /** This build's versionName and versionCode ("1.9.1 (30)"), sent with every request from 1.9.1 so CoS reads
+     *  which Switchboard each device runs before it asks the owner to update (rt-a32bc52d3de3). */
+    const val VERSION_HEADER = "X-Switchboard-Version"
+
+    fun version(name: String = BuildConfig.VERSION_NAME, code: Int = BuildConfig.VERSION_CODE): String = "$name ($code)"
+
     fun addTo(conn: HttpURLConnection) {
         current()?.let { conn.setRequestProperty(HEADER, it) }
+        conn.setRequestProperty(VERSION_HEADER, version())
     }
 }
