@@ -31,12 +31,12 @@ class InboxCacheTest {
     }
 
     @Test fun feedAsksForTheLiteList() {
-        assertEquals("/api/inbox?lite=1&details=1", InboxCache.FEED)
+        assertEquals("/api/inbox?lite=1&details=1&brief=1", InboxCache.FEED)
     }
 
     @Test fun cardPathEncodesTheKey() {
-        assertEquals("/api/inbox/card?details=1&key=q%3Art-0123456789ab%3Aq2", InboxCache.cardPath("q:rt-0123456789ab:q2"))
-        assertEquals("/api/inbox/card?details=1&key=a+b%26c%3Dd", InboxCache.cardPath("a b&c=d"))
+        assertEquals("/api/inbox/card?details=1&brief=1&key=q%3Art-0123456789ab%3Aq2", InboxCache.cardPath("q:rt-0123456789ab:q2"))
+        assertEquals("/api/inbox/card?details=1&brief=1&key=a+b%26c%3Dd", InboxCache.cardPath("a b&c=d"))
     }
 
     @Test fun onlyACutCardWithoutAWholeCopyIsFetched() {

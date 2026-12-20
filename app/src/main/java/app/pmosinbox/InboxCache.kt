@@ -17,7 +17,7 @@ package app.pmosinbox
  */
 object InboxCache {
     const val FILE = "inbox-cache.json"
-    const val FEED = "/api/inbox?lite=1&details=1"
+    const val FEED = "/api/inbox?lite=1&details=1&brief=1"
     /** A saved list older than this is not shown: a week-old Inbox misleads more than "Loading…" helps. */
     const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
 
@@ -49,7 +49,7 @@ object InboxCache {
     const val WAIT_FOR_LIVE = "Refreshing the list first. Try again in a moment."
 
     /** The card route for one key. */
-    fun cardPath(key: String): String = "/api/inbox/card?details=1&key=" + java.net.URLEncoder.encode(key, "UTF-8")
+    fun cardPath(key: String): String = "/api/inbox/card?details=1&brief=1&key=" + java.net.URLEncoder.encode(key, "UTF-8")
 
     /** Whether an opened card must be fetched whole: the list cut it, and no whole copy of this version is here yet. */
     fun needsWhole(cut: Boolean, wholeVersion: String?, version: String): Boolean = cut && wholeVersion != version

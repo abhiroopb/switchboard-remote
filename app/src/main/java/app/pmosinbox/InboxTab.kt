@@ -637,6 +637,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun card(item: JSONObject): View {
         val key = item.optString("key")
+        val brief = brief(item)
         val c = Ui.card(host, pal)
         val body = Ui.vbox(host, 16, 14)
         val top = Ui.hbox(host)
@@ -655,10 +656,21 @@ class InboxTab(private val host: MainActivity) : Tab {
             })
             situation(item)?.let { body.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }) }
             body.addView(links(item))
+        } else if (brief != null) {
+            // 1.9.1 card brief (rt-420b8c5554fa): the plain question, then its two- or three-sentence summary.
+            body.addView(Ui.text(host, mdText(brief.title.ifBlank { situation(item) ?: item.optString("ask") }), 16f * scale,
+                pal.ink, bold = true, maxLines = 3).apply {
+                setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4)); setLineSpacing(0f, 1.15f)
+            })
+            if (brief.summary.isNotBlank()) body.addView(Ui.text(host, mdText(brief.summary), 14f * scale, pal.muted, maxLines = 3).apply {
+                setPadding(0, 0, 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
+            })
         } else {
             body.addView(Ui.text(host, mdText(situation(item) ?: item.optString("ask")), 16f * scale, pal.ink, maxLines = 4).apply {
                 setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); setLineSpacing(0f, 1.15f)
             })
+        }
+        if (!isDone(item)) {
             if (item.optString("group") in NOTE_GROUPS) item.optString("note").takeIf { it.isNotBlank() }?.let {
                 body.addView(Ui.text(host, mdText(it), 13f * scale, pal.muted, maxLines = 3).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) })
             }
@@ -671,6 +683,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         body.addView(actionRow(item))
         c.addView(body)
         val desc = if (isDone(item)) "Done for you, ${item.optString("workstream_name")}. ${item.optString("title")}"
+            else if (brief != null) "${item.optString("workstream_name")}. ${mdText(BriefCard.spoken(brief.copy(happened = emptyList(), next = "")))}"
             else "${item.optString("workstream_name")}. ${mdText(situation(item) ?: item.optString("ask"))}"
         c.contentDescription = desc
         c.setOnClickListener { open(item) }
@@ -701,6 +714,10 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private fun situation(item: JSONObject): String? = item.optString("situation").takeIf { it.isNotBlank() }
+
+    /** The card brief (1.9.1, rt-420b8c5554fa), or null on a card without one (an older laptop, a reminder, a
+     *  purchase or a sign-in code): those draw as before. */
+    private fun brief(item: JSONObject): BriefCard.Brief? = BriefCard.parse(item.optJSONObject("brief"))
 
     private fun stamp(iso: String): String = try {
         java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.parse(iso))
@@ -749,7 +766,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         for (t in tags) head.addView(Ui.pill(host, t, if (t == "Your step") pal.goldContainer else pal.accent,
             if (t == "Your step") pal.onGoldContainer else pal.onAccent), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(host, 6) })
         row.addView(head)
-        val text = o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
+        // 1.9.1: on a card with a brief, each option says in one line what happens if he taps it (`outcome`); the
+        // whole option text is under Details ("Options in full") when that line had to cut it.
+        val text = if (item.has("brief") && o.has("outcome")) o.optString("outcome")
+            else o.optString("body").ifBlank { o.optString("sentence").takeIf { it != label } ?: "" }
         val reason = o.optString("reason")
         // What TalkBack reads for the row: the whole option once More has opened it (1.8.3 code review).
         fun describe(open: Boolean) {
@@ -1049,24 +1069,41 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (item.optString("group") in NOTE_GROUPS) item.optString("note").takeIf { it.isNotBlank() }?.let {
             box.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 8)); linksOn() })
         }
-        if (isDone(item)) box.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
+        if (isDone(item) && brief(item) == null) box.addView(Ui.text(host, item.optString("title").ifBlank { item.optString("ask") }, 20f * scale, pal.ink, bold = true).apply {
             setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
         })
-        val sit = situation(item) ?: item.optString("summary").ifBlank { item.optString("ask") }
-        box.addView(Ui.text(host, mdText(sit), (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {
-            setLineSpacing(0f, 1.15f); linksOn()
-        })
-        val body = item.optString("body").ifBlank { item.optString("context") }
-        if (body.isNotBlank()) box.addView(md(body, 15f))
-        if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
-        val note = item.optString("note")
-        if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
-        if (isDone(item)) box.addView(links(item))
         val opts = options(item)
-        if (opts.isNotEmpty()) box.addView(section("Your options"))
-        for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
-        box.addView(actionRow(item))
-        item.optString("details").takeIf { it.isNotBlank() }?.let { box.addView(detailsFold(key, it)) }
+        val brief = brief(item)
+        if (brief != null) {
+            // 1.9.1 card brief (rt-420b8c5554fa; Abhi, Sun Dec 20 2026 ~8:45 AM MYT: "I need to be able to quickly
+            // understand what you did and what the options will do"): the question, a two- or three-sentence summary,
+            // What happened, Next step, any word-for-word text, the options each with its one-line outcome, then the
+            // actions, then everything else folded under Details. Drawn by BriefCard, shared with Nudges.
+            val shown = brief.copy(title = brief.title.ifBlank { situation(item) ?: item.optString("ask") }, details = "")
+            box.addView(BriefCard.build(host, pal, shown, scale, { host.openLink(it) }, opts,
+                { o: JSONObject -> optionRow(item, o, opts, compact = false).apply { layoutParams = rowLp() } },
+                optionsTitle = "Your options", foldKey = key, openFolds = detailsOpen))
+            if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
+            if (isDone(item)) box.addView(links(item))
+            box.addView(actionRow(item))
+            if (brief.details.isNotBlank()) box.addView(BriefCard.detailsFold(host, pal, "Details", brief.details, scale,
+                { host.openLink(it) }, key, detailsOpen))
+        } else {
+            val sit = situation(item) ?: item.optString("summary").ifBlank { item.optString("ask") }
+            box.addView(Ui.text(host, mdText(sit), (if (isDone(item)) 15f else 18f) * scale, pal.ink, bold = !isDone(item)).apply {
+                setLineSpacing(0f, 1.15f); linksOn()
+            })
+            val body = item.optString("body").ifBlank { item.optString("context") }
+            if (body.isNotBlank()) box.addView(md(body, 15f))
+            if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
+            val note = item.optString("note")
+            if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
+            if (isDone(item)) box.addView(links(item))
+            if (opts.isNotEmpty()) box.addView(section("Your options"))
+            for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
+            box.addView(actionRow(item))
+            item.optString("details").takeIf { it.isNotBlank() }?.let { box.addView(detailsFold(key, it)) }
+        }
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 16)))
         root.addView(ScrollView(host).apply { addView(box) }.also { pageScroll = it },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))

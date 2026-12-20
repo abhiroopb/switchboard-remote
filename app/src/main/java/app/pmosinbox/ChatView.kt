@@ -762,7 +762,22 @@ class ChatView(
             setPadding(Ui.dp(host, 8), 0, Ui.dp(host, 8), Ui.dp(host, 3))
             if (note.isNotEmpty()) accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val body = md(text, 16f, if (mine) pal.mineInk else pal.ink).apply {
+        // 1.9.1 (rt-420b8c5554fa): a <details> block in a CoS or worker turn is a collapsed fold, other HTML tags out.
+        val parts = if (mine) listOf(ChatFolds.Part.Text(text)) else ChatFolds.split(text)
+        val body: View = if (parts.size == 1 && parts[0] is ChatFolds.Part.Text) {
+            md((parts[0] as ChatFolds.Part.Text).markdown, 16f, if (mine) pal.mineInk else pal.ink)
+        } else Ui.vbox(host).apply {
+            parts.forEachIndexed { n, p ->
+                when (p) {
+                    is ChatFolds.Part.Text -> addView(md(p.markdown, 16f, pal.ink).apply {
+                        if (n > 0) setPadding(0, Ui.dp(host, 8), 0, 0)
+                    })
+                    is ChatFolds.Part.Fold -> addView(BriefCard.detailsFold(host, pal, p.title, p.markdown, scale,
+                        { host.openLink(it) }, "$role|$at|$n|${p.title}", openFolds))
+                }
+            }
+        }
+        body.apply {
             setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
             background = pal.rounded(if (mine) pal.mine else pal.card, Ui.dpf(host, 18f))
             if (sending) alpha = 0.75f
@@ -780,6 +795,9 @@ class ChatView(
         else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))
         return wrap
     }
+
+    /** Chat folds (<details> blocks) open on this screen, kept across a redraw. */
+    private val openFolds = HashSet<String>()
 
     private fun md(text: String, sp: Float, color: Int) = TextView(host).apply {
         this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
