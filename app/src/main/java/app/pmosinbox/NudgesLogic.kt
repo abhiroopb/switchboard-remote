@@ -234,14 +234,20 @@ object NudgesLogic {
         else -> null
     }
 
-    fun answerSaid(code: Int, error: String, held: Boolean): Said = when {
+    /** `line` (1.9.3, rt-12bfd55570dd): what the laptop did with his typed words when it could apply them at once,
+     *  such as "Every new email from example.org is labelled and archived." Blank when a worker takes them. */
+    fun answerSaid(code: Int, error: String, held: Boolean, line: String = ""): Said = when {
         held -> Said(true, "Held on the phone. Your words go to the Nudges worker when the laptop is back.", false)
+        code in 200..299 && line.isNotBlank() -> Said(true, "Done. " + line.trim().take(LINE_MAX), true)
         code in 200..299 -> Said(true, "Sent. A Nudges worker acts on it or learns from it.", true)
         code == 404 -> Said(false, "That nudge is no longer here. Pull down to see the latest.", true)
         code == 400 -> Said(false, sentence(error.ifBlank { "The laptop didn't take that" }), false)
         code == -1 -> Said(false, "Not paired. Open Settings and pick Pair again.", false)
         else -> Said(false, sentence(error.ifBlank { "The laptop did not take it (HTTP $code)" }), false)
     }
+
+    /** The longest laptop line the snack shows after his typed words. */
+    const val LINE_MAX = 300
 
     /** His last words on a nudge, as the card shows them. */
     fun answeredLine(text: String): String? = text.trim().takeIf { it.isNotEmpty() }?.let { "You said: $it" }

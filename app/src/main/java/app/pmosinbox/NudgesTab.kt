@@ -985,7 +985,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             }
             host.runOnUiThread {
                 if (offline) { hold(); return@runOnUiThread }
-                val said = NudgesLogic.answerSaid(code, json.optString("error"), held = false)
+                val said = NudgesLogic.answerSaid(code, json.optString("error"), held = false, line = json.optString("line"))
                 host.snack(frame, said.text)
                 if (said.ok) {
                     if (detail === d) d.update(d.item.copy(answered = text.trim()))
