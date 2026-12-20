@@ -230,7 +230,8 @@ object PhoneFeed {
             .put("rx_bytes", TrafficStats.getUidRxBytes(uid).coerceAtLeast(0))
             .put("queue", queued(ctx))
             .put("paused", !collecting(prefs))
-            // 1.9.1: which apps are switched on, so the Nudges tab can say which source is off (package names only).
+            // 1.9.0.1 and 1.9.1: which apps are switched on, so the Nudges tab can say which source is off (package
+            // names only). Without it the laptop takes WhatsApp as the only app on and says Messages is not read.
             .put("apps", org.json.JSONArray(prefs.feedApps.sorted()))
             .put("connected", connected)
             .put("version", BuildConfig.VERSION_NAME)
