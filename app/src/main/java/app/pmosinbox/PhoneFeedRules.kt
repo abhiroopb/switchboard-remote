@@ -19,8 +19,10 @@ object FeedRules {
     /** The emulator test pass posts with `cmd notification post` as the shell: a sandbox debug build only. */
     const val SHELL = "com.android.shell"
 
-    /** Messages stays off while the owner travels (the phase plan). WhatsApp no longer waits (1.7.1). */
-    val LATER: LocalDate = LocalDate.of(2026, 12, 27)
+    /** Messages was off while the owner travels (the phase plan, Dec 27). Offered from Sun Dec 20 2026 (1.9.1,
+     *  rt-56f1e0e8b09b; Abhi on the Nudges tab: "I don't see Whatsapp or messages"). It is still read only once he
+     *  switches it on here, so that tap stays the consent. WhatsApp no longer waits (1.7.1). */
+    val LATER: LocalDate = LocalDate.of(2026, 12, 20)
 
     data class Offer(val pkg: String, val label: String, val opens: LocalDate? = null)
 
