@@ -1,0 +1,330 @@
+{
+ "items": [
+  {
+   "kind": "ruling",
+   "emoji": "🌱",
+   "workstream_name": "Garden Planner",
+   "situation": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "ask": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "summary": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "age": "6 min ago",
+   "section": "needs_you",
+   "version": "v1",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "links": [],
+   "actions": [],
+   "title": "",
+   "dismissable": false,
+   "swipe": {
+    "dismiss": true,
+    "later": true
+   },
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "key": "before-menu",
+   "body": "Planner 2.0 is built and reviewed, and nothing is published. The menu is down to Refresh and Settings, and Settings is one screen. Review note: Open. Screens: Compare 6 images.\n\n- **Menu.** Only Refresh and Settings remain in the three-dot menu; Theme, Text size, Sounds and Sign out moved into Settings.\n\n- **Settings.** One screen in four sections: Look, Sounds, Account and About, with a search box at the top.\n\n- **Doubled message.** The saved-plan message showed twice after a refresh; fixed on both the app and the sync service.\n\n- **Checks.** 204 unit tests pass, every screen checked on the emulator at three text sizes. A code review found two issues, both fixed. Options: (a) Ship as built: CoS publishes 2.0 with the two-item menu; (b) Also keep Page up: Page up stays in the menu next to Refresh, one more item; (c) Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more. Lean: a because it matches the ask. Neon: agrees. Workstreams searched: garden-planner. Worked around: guard rule 24 blocked one test run, so it ran from main. Follow-up: CoS publishes 2.0 on Abhi's word. claude --resume 0f0e0d0c-1111",
+   "details": "",
+   "options": [
+    {
+     "letter": "a",
+     "label": "Ship as built",
+     "reply": "Go with (a): Ship as built",
+     "lean": true,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Ship as built: CoS publishes 2.0 with the two-item menu.",
+     "body": "Ship as built: CoS publishes 2.0 with the two-item menu."
+    },
+    {
+     "letter": "b",
+     "label": "Also keep Page up",
+     "reply": "Go with (b): Also keep Page up",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Also keep Page up: Page up stays in the menu next to Refresh, one more item.",
+     "body": "Also keep Page up: Page up stays in the menu next to Refresh, one more item."
+    },
+    {
+     "letter": "c",
+     "label": "Drop the three-dot menu",
+     "reply": "Go with (c): Drop the three-dot menu",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more.",
+     "body": "Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more."
+    }
+   ]
+  },
+  {
+   "kind": "ruling",
+   "emoji": "🌱",
+   "workstream_name": "Garden Planner",
+   "situation": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "ask": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "summary": "Ship as built, also keep Page up, or drop the three-dot menu?",
+   "age": "6 min ago",
+   "section": "needs_you",
+   "version": "v1",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "links": [],
+   "actions": [],
+   "title": "",
+   "dismissable": false,
+   "swipe": {
+    "dismiss": true,
+    "later": true
+   },
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "key": "after-menu",
+   "body": "Planner 2.0 is built and reviewed, and nothing is published. The menu is down to Refresh and Settings, and Settings is one screen. Review note: Open. Screens: Compare 6 images.\n\n- **Menu.** Only Refresh and Settings remain in the three-dot menu; Theme, Text size, Sounds and Sign out moved into Settings.\n\n- **Settings.** One screen in four sections: Look, Sounds, Account and About, with a search box at the top.\n\n- **Doubled message.** The saved-plan message showed twice after a refresh; fixed on both the app and the sync service.\n\n- **Checks.** 204 unit tests pass, every screen checked on the emulator at three text sizes. A code review found two issues, both fixed. Options: (a) Ship as built: CoS publishes 2.0 with the two-item menu; (b) Also keep Page up: Page up stays in the menu next to Refresh, one more item; (c) Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more. Lean: a because it matches the ask. Neon: agrees. Workstreams searched: garden-planner. Worked around: guard rule 24 blocked one test run, so it ran from main. Follow-up: CoS publishes 2.0 on Abhi's word. claude --resume 0f0e0d0c-1111",
+   "details": "",
+   "options": [
+    {
+     "letter": "a",
+     "label": "Ship as built",
+     "reply": "Go with (a): Ship as built",
+     "lean": true,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Ship as built: CoS publishes 2.0 with the two-item menu.",
+     "body": "Ship as built: CoS publishes 2.0 with the two-item menu.",
+     "outcome": "CoS publishes 2.0 with the two-item menu."
+    },
+    {
+     "letter": "b",
+     "label": "Also keep Page up",
+     "reply": "Go with (b): Also keep Page up",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Also keep Page up: Page up stays in the menu next to Refresh, one more item.",
+     "body": "Also keep Page up: Page up stays in the menu next to Refresh, one more item.",
+     "outcome": "Page up stays in the menu next to Refresh, one more item."
+    },
+    {
+     "letter": "c",
+     "label": "Drop the three-dot menu",
+     "reply": "Go with (c): Drop the three-dot menu",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It matches the ask.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more.",
+     "body": "Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more.",
+     "outcome": "A gear button opens Settings and Refresh moves to a pull-down, about a day more."
+    }
+   ],
+   "brief": {
+    "title": "Ship as built, also keep Page up, or drop the three-dot menu?",
+    "summary": "Planner 2.0 is built and reviewed, and nothing is published. The menu is down to Refresh and Settings, and Settings is one screen.",
+    "happened": [
+     "**Menu:** Only Refresh and Settings remain in the three-dot menu; Theme, Text size, Sounds and Sign out moved into Settings.",
+     "**Settings:** One screen in four sections: Look, Sounds, Account and About, with a search box at the top.",
+     "**Doubled message:** The saved-plan message showed twice after a refresh; fixed on both the app and the sync service."
+    ],
+    "next": "CoS publishes 2.0 on your word.",
+    "verbatim": "",
+    "details": "Planner 2.0 is built and reviewed, and nothing is published. The menu is down to Refresh and Settings, and Settings is one screen. Review note: Open. Screens: Compare 6 images.\n\n- **Menu.** Only Refresh and Settings remain in the three-dot menu; Theme, Text size, Sounds and Sign out moved into Settings.\n\n- **Settings.** One screen in four sections: Look, Sounds, Account and About, with a search box at the top.\n\n- **Doubled message.** The saved-plan message showed twice after a refresh; fixed on both the app and the sync service.\n\n- **Checks.** 204 unit tests pass, every screen checked on the emulator at three text sizes. A code review found two issues, both fixed. Options: (a) Ship as built: CoS publishes 2.0 with the two-item menu; (b) Also keep Page up: Page up stays in the menu next to Refresh, one more item; (c) Drop the three-dot menu: a gear button opens Settings and Refresh moves to a pull-down, about a day more. Lean: a because it matches the ask. Neon: agrees. Workstreams searched: garden-planner. Worked around: guard rule 24 blocked one test run, so it ran from main. Follow-up: CoS publishes 2.0 on Abhi's word. claude --resume 0f0e0d0c-1111",
+    "shaped": false
+   }
+  },
+  {
+   "kind": "ruling",
+   "emoji": "🌱",
+   "workstream_name": "Garden Planner 2",
+   "situation": "Go now, hold or stop batch 2?",
+   "ask": "Go now, hold or stop batch 2?",
+   "summary": "Go now, hold or stop batch 2?",
+   "age": "6 min ago",
+   "section": "needs_you",
+   "version": "v1",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "links": [],
+   "actions": [],
+   "title": "",
+   "dismissable": false,
+   "swipe": {
+    "dismiss": true,
+    "later": true
+   },
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "key": "before-batch",
+   "body": "Garden planner compared with three other apps: evaluation done, batch 1 built and reviewed, weekly check live. Review note: Open. Screens: Compare 9 images.\n\n- **Top 5.** 1) Share into the planner (built), 2) Notes on a bed, 3) Watering plan, 4) Widget, 5) Search. Cloud sync stays in its own task.\n\n- **Batch 1.** Share text and photos from any app into the planner, launcher shortcuts, and Read aloud. On branch extras-2.1 (c4bd26e), not merged. 222 unit tests pass, every flow checked on the emulator.\n\n- **Weekly check.** A background task reads four release-note pages once a day and posts one card on Mondays only when something is worth adding.\n\n- **Batch plan.** Batch 2 (notes, watering plan), batch 3 (widget, changes view), about two days each. Options: (a) Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together; (b) Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31; (c) Stop: stop after batch 1 and keep the rest as a backlog. Lean: b because it avoids rebasing twice. Neon: agrees. Workstreams searched: garden-planner, home. Worked around: the phone shell cannot grant photo access, so sharing was checked by hand. Follow-up: batch 1 merges with the 2.1 release, and publishing waits on Abhi. claude --resume 0f0e0d0c-2222",
+   "details": "",
+   "options": [
+    {
+     "letter": "a",
+     "label": "Go now",
+     "reply": "Go with (a): Go now",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together.",
+     "body": "Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together."
+    },
+    {
+     "letter": "b",
+     "label": "Hold",
+     "reply": "Go with (b): Hold",
+     "lean": true,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31.",
+     "body": "Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31."
+    },
+    {
+     "letter": "c",
+     "label": "Stop",
+     "reply": "Go with (c): Stop",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Stop: stop after batch 1 and keep the rest as a backlog.",
+     "body": "Stop: stop after batch 1 and keep the rest as a backlog."
+    }
+   ]
+  },
+  {
+   "kind": "ruling",
+   "emoji": "🌱",
+   "workstream_name": "Garden Planner 2",
+   "situation": "Go now, hold or stop batch 2?",
+   "ask": "Go now, hold or stop batch 2?",
+   "summary": "Go now, hold or stop batch 2?",
+   "age": "6 min ago",
+   "section": "needs_you",
+   "version": "v1",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "links": [],
+   "actions": [],
+   "title": "",
+   "dismissable": false,
+   "swipe": {
+    "dismiss": true,
+    "later": true
+   },
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "key": "after-batch",
+   "body": "Garden planner compared with three other apps: evaluation done, batch 1 built and reviewed, weekly check live. Review note: Open. Screens: Compare 9 images.\n\n- **Top 5.** 1) Share into the planner (built), 2) Notes on a bed, 3) Watering plan, 4) Widget, 5) Search. Cloud sync stays in its own task.\n\n- **Batch 1.** Share text and photos from any app into the planner, launcher shortcuts, and Read aloud. On branch extras-2.1 (c4bd26e), not merged. 222 unit tests pass, every flow checked on the emulator.\n\n- **Weekly check.** A background task reads four release-note pages once a day and posts one card on Mondays only when something is worth adding.\n\n- **Batch plan.** Batch 2 (notes, watering plan), batch 3 (widget, changes view), about two days each. Options: (a) Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together; (b) Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31; (c) Stop: stop after batch 1 and keep the rest as a backlog. Lean: b because it avoids rebasing twice. Neon: agrees. Workstreams searched: garden-planner, home. Worked around: the phone shell cannot grant photo access, so sharing was checked by hand. Follow-up: batch 1 merges with the 2.1 release, and publishing waits on Abhi. claude --resume 0f0e0d0c-2222",
+   "details": "",
+   "options": [
+    {
+     "letter": "a",
+     "label": "Go now",
+     "reply": "Go with (a): Go now",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together.",
+     "body": "Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together.",
+     "outcome": "Batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together."
+    },
+    {
+     "letter": "b",
+     "label": "Hold",
+     "reply": "Go with (b): Hold",
+     "lean": true,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31.",
+     "body": "Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31.",
+     "outcome": "Batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31."
+    },
+    {
+     "letter": "c",
+     "label": "Stop",
+     "reply": "Go with (c): Stop",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "reason": "It avoids rebasing twice.",
+     "owner_only": false,
+     "needs_work": true,
+     "sentence": "Stop: stop after batch 1 and keep the rest as a backlog.",
+     "body": "Stop: stop after batch 1 and keep the rest as a backlog.",
+     "outcome": "Stop after batch 1 and keep the rest as a backlog."
+    }
+   ],
+   "brief": {
+    "title": "Go now, hold or stop batch 2?",
+    "summary": "Garden planner compared with three other apps: evaluation done, batch 1 built and reviewed, weekly check live.",
+    "happened": [
+     "**Top 5:** 1) Share into the planner (built), 2) Notes on a bed, 3) Watering plan, 4) Widget, 5) Search.",
+     "**Batch 1:** Share text and photos from any app into the planner, launcher shortcuts, and Read aloud.",
+     "**Weekly check:** A background task reads four release-note pages once a day and posts one card on Mondays only when something is worth adding.",
+     "**Batch plan:** Batch 2 (notes, watering plan), batch 3 (widget, changes view), about two days each."
+    ],
+    "next": "Batch 1 merges with the 2.1 release, and publishing waits on you.",
+    "verbatim": "",
+    "details": "Garden planner compared with three other apps: evaluation done, batch 1 built and reviewed, weekly check live. Review note: Open. Screens: Compare 9 images.\n\n- **Top 5.** 1) Share into the planner (built), 2) Notes on a bed, 3) Watering plan, 4) Widget, 5) Search. Cloud sync stays in its own task.\n\n- **Batch 1.** Share text and photos from any app into the planner, launcher shortcuts, and Read aloud. On branch extras-2.1 (c4bd26e), not merged. 222 unit tests pass, every flow checked on the emulator.\n\n- **Weekly check.** A background task reads four release-note pages once a day and posts one card on Mondays only when something is worth adding.\n\n- **Batch plan.** Batch 2 (notes, watering plan), batch 3 (widget, changes view), about two days each. Options: (a) Go now: batch 2 starts Monday on its own branch, so 2.1 and 2.2 ship close together; (b) Hold: batch 2 starts once 2.1 is published, then 3 and 4, about Dec 28 and Dec 31; (c) Stop: stop after batch 1 and keep the rest as a backlog. Lean: b because it avoids rebasing twice. Neon: agrees. Workstreams searched: garden-planner, home. Worked around: the phone shell cannot grant photo access, so sharing was checked by hand. Follow-up: batch 1 merges with the 2.1 release, and publishing waits on Abhi. claude --resume 0f0e0d0c-2222",
+    "shaped": false
+   }
+  }
+ ],
+ "cos_turn": "🌱 **Garden Planner: watering plan ready**\n\nThe plan is set for the back beds, and nothing changes until Monday.\n\n**What happened**\n\n- **Plan:** the timer runs at 6 AM, 15 minutes a bed.\n- **Rain:** a wet day skips itself.\n\n<details><summary>Details</summary>\n\n- 31 unit tests pass.\n- Checked against last week's gauge log.\n- Workstreams searched: garden-planner.\n\n</details>"
+}

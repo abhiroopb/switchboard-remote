@@ -1079,7 +1079,9 @@ class InboxTab(private val host: MainActivity) : Tab {
             // understand what you did and what the options will do"): the question, a two- or three-sentence summary,
             // What happened, Next step, any word-for-word text, the options each with its one-line outcome, then the
             // actions, then everything else folded under Details. Drawn by BriefCard, shared with Nudges.
-            val shown = brief.copy(title = brief.title.ifBlank { situation(item) ?: item.optString("ask") }, details = "")
+            // The headline reads like the CoS message he named as the target: "<emoji> <Workstream>: <title>".
+            val head = brief.title.ifBlank { situation(item) ?: item.optString("ask") }
+            val shown = brief.copy(title = if (who(item).isBlank()) head else "${who(item)}: $head", details = "")
             box.addView(BriefCard.build(host, pal, shown, scale, { host.openLink(it) }, opts,
                 { o: JSONObject -> optionRow(item, o, opts, compact = false).apply { layoutParams = rowLp() } },
                 optionsTitle = "Your options", foldKey = key, openFolds = detailsOpen))

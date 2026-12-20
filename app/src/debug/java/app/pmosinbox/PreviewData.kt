@@ -22,6 +22,7 @@ object PreviewData {
         prefs.lockEnabled = false
         prefs.lastOkAt = System.currentTimeMillis()
         val app = context.applicationContext
+        appContext = app
         Api.preview = object : Api.Preview {
             override fun get(path: String): JSONObject = when {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
@@ -141,6 +142,14 @@ object PreviewData {
 
     private fun ws(slug: String, emoji: String, name: String) = JSONObject().put("slug", slug).put("emoji", emoji).put("name", name)
 
+    /** 1.9.1 (rt-420b8c5554fa): two invented report cards, each before (no brief) and after (the laptop's brief),
+     *  and a CoS turn with a <details> fold, from assets/card-brief-preview.json (built by the laptop's card_brief). */
+    private var appContext: Context? = null
+    private val briefPreview: JSONObject by lazy {
+        try { JSONObject(appContext!!.assets.open("card-brief-preview.json").bufferedReader().readText()) }
+        catch (e: Exception) { JSONObject() }
+    }
+
     private fun opt(letter: String, label: String, body: String, lean: Boolean = false, reason: String = "",
                     ownerOnly: Boolean = false, work: Boolean = true) =
         JSONObject().put("letter", letter).put("label", label).put("sentence", body).put("body", body)
@@ -200,6 +209,13 @@ object PreviewData {
                 JSONArray().put(opt("a", "Done", "Marks the to-do done.", work = false))
                     .put(opt("b", "Snooze 1 hour", "Reminds you again in an hour.", work = false)),
                 composer = false))
+        briefPreview.optJSONArray("items")?.let { extra ->
+            val all = JSONArray()
+            for (i in 0 until extra.length()) all.put(extra.getJSONObject(i))
+            for (i in 0 until asks.length()) all.put(asks.get(i))
+            asks.let { while (it.length() > 0) it.remove(0) }
+            for (i in 0 until all.length()) asks.put(all.get(i))
+        }
         // 1.5 (rt-13c48172fe6d): Needs you holds only live asks. Worker callbacks and questions that went with their
         // default are in Done for you; follow-up steps, due to-dos and CoS chat asks are counted in the folded line.
         val steps = JSONArray()
@@ -284,7 +300,8 @@ object PreviewData {
             .put(turn("user", "This is the view from the trail head. Which bag fits the day pack rules?", 2)
                 .put("images", JSONArray().put("20261210-091000-00000001")))
             .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2))
-            .put(turn("report", "🧳 Trip Planning: luggage compared, Daypack 35 recommended.\nNote: workstreams/trip-planning/2026-12-10-luggage-options.md\nPhotos: `2026-12-10-bag-photos.html`", 1)))
+            .put(turn("report", "🧳 Trip Planning: luggage compared, Daypack 35 recommended.\nNote: workstreams/trip-planning/2026-12-10-luggage-options.md\nPhotos: `2026-12-10-bag-photos.html`", 1))
+            .put(turn("assistant", briefPreview.optString("cos_turn").ifBlank { "No preview turn." }, 0)))
         .put("has_older", true)
         .put("outbox", JSONArray())
 
