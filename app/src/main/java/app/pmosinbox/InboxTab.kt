@@ -251,6 +251,8 @@ class InboxTab(private val host: MainActivity) : Tab {
     override fun textSizeChanged() { detailFor = null; last?.let { render(it) } }
 
     fun reload() = poller.now()
+    /** 1.9.x: a tap on the open Inbox tab, like a pull down on the list. */
+    override fun refresh() { swipe.isRefreshing = true; reload() }
     fun destroy() = poller.stop()
 
     /** Back closes the open question page first. */

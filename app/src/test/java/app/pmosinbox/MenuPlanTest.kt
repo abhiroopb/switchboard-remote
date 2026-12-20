@@ -30,6 +30,14 @@ class MenuPlanTest {
         }
     }
 
+    @Test fun headerHasFilesAndAGearOnly() {
+        // 1.9.x (Abhi picked "Drop the three-dot menu on Inbox, CoS and Workers for a gear button"): no menu and no
+        // Refresh in the header; refresh is a pull down or a tap on the open tab.
+        assertEquals(listOf("Files", "Settings"), MenuPlan.HEADER_BUTTONS)
+        assertFalse("Refresh" in MenuPlan.HEADER_BUTTONS)
+        assertFalse("Menu" in MenuPlan.HEADER_BUTTONS)
+    }
+
     @Test fun oneScanTakesEitherCode() {
         assertEquals(MenuPlan.Scanned.SWITCHBOARD, MenuPlan.scanned(isPairLink = true, wmuxCode = false, paired = true))
         assertEquals(MenuPlan.Scanned.SWITCHBOARD, MenuPlan.scanned(isPairLink = true, wmuxCode = false, paired = false))

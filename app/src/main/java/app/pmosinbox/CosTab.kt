@@ -64,6 +64,8 @@ class CosTab(private val host: MainActivity) : Tab {
     override fun hidden() = chat.stop()
     /** 1.6.0: a network change or Refresh asks again without ending the visit (the dashed line stays). */
     override fun reconnect() = chat.restart()
+    /** 1.9.x: a tap on the open CoS tab, like a pull down on the chat. */
+    override fun refresh() = chat.refresh()
     override fun textSizeChanged() = chat.textSizeChanged()
 
     /** This device's messages the laptop's feed does not carry yet. Everything else, waiting or missing, is a turn
@@ -394,4 +396,7 @@ interface Tab {
     val fullBleed: Boolean get() = false
     /** A fresh request for the open tab (a network change, Refresh). 1.6.0: chats keep the visit (and its dashed line). */
     fun reconnect() { hidden(); shown() }
+    /** A tap on the open tab (1.9.x, the header has no Refresh): ask again, with the pull spinner showing while it
+     *  does. A tab without a spinner just reconnects. */
+    fun refresh() = reconnect()
 }
