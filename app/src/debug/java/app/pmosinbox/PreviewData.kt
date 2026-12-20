@@ -264,9 +264,16 @@ object PreviewData {
         val variant = doneVariant()
         val shownDone = variant?.optJSONArray("done") ?: done
         val shownDismissed = if (variant != null) JSONArray() else dismissed
-        return JSONObject().put("version", "p1").put("protocol", 10)
-            .put("asks", asks).put("steps", steps).put("done", shownDone).put("dismissed", shownDismissed).put("todos", todos)
+        // "home" (the Inbox in four sections) brings its own to-dos and the laptop's overview; "home_old" puts the
+        // laptop's glance card first in Needs you, as an app up to 1.9.0 gets it.
+        val shownTodos = variant?.optJSONArray("todos") ?: todos
+        val shownAsks = variant?.optJSONArray("asks_first")?.let { first ->
+            JSONArray().apply { for (i in 0 until first.length()) put(first.get(i)); for (i in 0 until asks.length()) put(asks.get(i)) }
+        } ?: asks
+        return JSONObject().put("version", "p1-${variant?.toString()?.hashCode() ?: 0}").put("protocol", 10)   // a new variant re-renders
+            .put("asks", shownAsks).put("steps", steps).put("done", shownDone).put("dismissed", shownDismissed).put("todos", shownTodos)
             .apply { variant?.optJSONArray("read")?.let { put("read", it) } }
+            .apply { variant?.optJSONObject("overview")?.let { put("overview", it) } }
             .put("counts", JSONObject().put("needs_you", 4).put("done_for_you", shownDone.length())
                 .put("dismissed", shownDismissed.length()).put("todo", 7))
             .put("later", JSONArray()).put("later_line", "")
