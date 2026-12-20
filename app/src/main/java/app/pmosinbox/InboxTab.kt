@@ -106,6 +106,10 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var pageBannerKey: String? = null
     /** Went with default: collapsed to one row until tapped. */
     private var defaultedOpen = false
+    /** Done, nothing to read (1.9.1, rt-f60e87695a0f): folded under its header until tapped. */
+    private var fyiOpen = false
+    /** Read cards moved back from here, hidden from Read until the laptop's list moves them. */
+    private val movedBack = HashSet<String>()
 
     /** Only the list saved on this device is up (1.8.2, InboxCache): dimmed, with a Refreshing line, and no sends. */
     private var fromCache = false
@@ -275,7 +279,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private fun needs(json: JSONObject) = arr(json, "asks", "steps")
-    private fun allItems(json: JSONObject) = arr(json, "asks", "steps", "done", "dismissed", "todos")
+    private fun allItems(json: JSONObject) = arr(json, "asks", "steps", "done", "read", "dismissed", "todos")
     /** A laptop with the To-do section (protocol 10). Its `later` row is for older apps only. */
     private fun hasTodos(json: JSONObject) = json.has("todos")
     private fun current(key: String): JSONObject? = last?.let { j -> allItems(j).firstOrNull { it.optString("key") == key } }
@@ -418,8 +422,17 @@ class InboxTab(private val host: MainActivity) : Tab {
             k !in pending && k !in hiddenHere && k !in heldHere && placed.add(it.optString("card_id").ifBlank { k }) } }
         val needs = visible(needs(json))
         val done = visible(arr(json, "done"))
+        // Done in two groups (1.9.1, rt-f60e87695a0f, Abhi: "split between workers that have completed and I don't
+        // need to read or review vs workers where I asked a specific question"): a card the laptop marks "fyi" is
+        // Done, nothing to read; every other card, and every card from an older laptop, is For you to read.
+        val toRead = done.filter { it.optString("read_group") != "fyi" }
+        val fyi = done.filter { it.optString("read_group") == "fyi" }
         val dismissed = visible(arr(json, "dismissed"))
         val todos = visible(arr(json, "todos"))
+        // Read: what he marked read, still findable (the laptop keeps two days). Reached from the foot of Done.
+        val readKeys = arr(json, "read").map { it.optString("key") }.toSet()
+        movedBack.retainAll(readKeys)
+        val read = visible(arr(json, "read").filter { it.optString("key") !in movedBack })
         val withTodos = hasTodos(json)
         // The badge is what waits on you: the laptop's counts.waiting (1.5.6; needs_you on older laptops), less what
         // this device has just sent or swiped. The section label counts the cards it shows, so the two always match
@@ -435,14 +448,15 @@ class InboxTab(private val host: MainActivity) : Tab {
         header.visibility = if (v8) View.VISIBLE else View.GONE
         if (!v8) section = "needs"
         segNeeds.text = segText("Needs you", needsN)
-        segDone.text = segText("Done", done.size)
+        segDone.text = segText("Done", toRead.size)
         segTodo.text = segText("To-do", todos.size)
         segTodo.visibility = if (withTodos) View.VISIBLE else View.GONE
         if (section == "todo" && !withTodos) section = "needs"
         segDismissed.text = segText("Dismissed", dismissed.size)
         segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
         if (section == "dismissed" && dismissed.isEmpty() && !segDismissed.isChecked) section = "needs"
-        toggle.check(when (section) { "done" -> segDone.id; "todo" -> segTodo.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
+        if (section == "read" && read.isEmpty()) section = "done"
+        toggle.check(when (section) { "done", "read" -> segDone.id; "todo" -> segTodo.id; "dismissed" -> segDismissed.id; else -> segNeeds.id })
         todoComposer.setVisible(section == "todo")
 
         list.removeAllViews()
@@ -467,10 +481,13 @@ class InboxTab(private val host: MainActivity) : Tab {
             else -> "Held on the phone: ${it.title}. It sends when the laptop is back."
         }, if (it.state == OutboxLogic.SENT) "sent" else "sending").apply { setOnClickListener { OutboxSheet(host).show() } }) }
 
-        val shown = when (section) { "done" -> done; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
-        if (shown.isEmpty()) list.addView(empty())
+        val shown = when (section) { "done" -> done; "read" -> read; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
+        if (section == "done" && fyi.isNotEmpty()) doneGroups(toRead, fyi)
+        else if (section == "read") readList(read)
+        else if (shown.isEmpty()) list.addView(empty())
         else if ((section == "needs" && v8) || section == "todo") groups(shown, single = section == "needs")
         else shown.forEach { list.addView(card(it).apply { alpha = if (stale || fromCache) 0.55f else 1f }) }
+        if (section == "done" && read.isNotEmpty()) list.addView(readRow(read.size))
         if (section == "needs") {
             if (later.isNotEmpty() && !withTodos) list.addView(laterRow(json.optString("later_line"), later))
             val folded = json.optString("folded")
@@ -595,6 +612,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val (title, line) = when (section) {
             "done" -> "Nothing new done for you" to "Finished reports to read show up here."
             "dismissed" -> "Nothing dismissed" to "Questions you swipe away wait here, still answerable."
+            "read" -> "Nothing marked read" to "Reports you mark read stay here for two days."
             "todo" -> if (last?.optBoolean("todos_error") == true)
                 "Could not read your to-do list" to "The laptop could not read it just now. Pull down to try again."
                 else "Nothing on your to-do list" to "Your own steps show here: book, buy, sign, restart. Add one below."
@@ -633,7 +651,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         val s = item.optJSONObject("swipe") ?: return false to false
         return s.optBoolean("dismiss", true) to s.optBoolean("later", true)
     }
-    private fun canSwipe(item: JSONObject) = v8 && section != "dismissed" && swipes(item).let { it.first || it.second }
+    private fun canSwipe(item: JSONObject) = v8 && section != "dismissed" && section != "read" &&
+        swipes(item).let { it.first || it.second }
 
     private fun card(item: JSONObject): View {
         val key = item.optString("key")
@@ -655,6 +674,10 @@ class InboxTab(private val host: MainActivity) : Tab {
                 setPadding(0, Ui.dp(host, 6), 0, 0)
             })
             situation(item)?.let { body.addView(Ui.text(host, mdText(it), 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }) }
+            if (section == "read") item.optString("read_at").takeIf { it.isNotBlank() }?.let { at ->
+                stamp(at).takeIf { it.isNotBlank() }?.let { body.addView(Ui.text(host, "Marked read $it", 12f * scale, pal.muted).apply {
+                    setPadding(0, Ui.dp(host, 4), 0, 0) }) }
+            }
             body.addView(links(item))
         } else if (brief != null) {
             // 1.9.1 card brief (rt-420b8c5554fa): the plain question, then its two- or three-sentence summary.
@@ -691,10 +714,11 @@ class InboxTab(private val host: MainActivity) : Tab {
         cards[key] = c
         if (!canSwipe(item)) return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); addView(c) }
         val (canDismiss, canLater) = swipes(item)
-        if (canDismiss) ViewCompat.addAccessibilityAction(c, "Dismiss") { _, _ -> swipeAct(item, "dismiss"); true }
+        if (canDismiss) ViewCompat.addAccessibilityAction(c, if (isDone(item)) "Got it, mark read" else "Dismiss") { _, _ -> swipeAct(item, "dismiss"); true }
         if (canLater) ViewCompat.addAccessibilityAction(c, "Later, 3 hours") { _, _ -> swipeAct(item, "later"); true }
         val row = SwipeRow(host, c,
-            if (isDone(item)) "Read" else "Dismiss", R.drawable.ic_close, pal.cardHigh to pal.ink,
+            if (isDone(item)) "Got it" else "Dismiss", if (isDone(item)) R.drawable.ic_check else R.drawable.ic_close,
+            pal.cardHigh to pal.ink,
             "Later · 3 h", R.drawable.ic_schedule, pal.goldContainer to pal.onGoldContainer,
             onLeft = { swipeAct(item, "dismiss") }, onRight = { swipeAct(item, "later") }, allowLeft = canDismiss, allowRight = canLater)
         return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)); addView(row, SwipeRow.lp()) }
@@ -707,7 +731,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     private fun overflow(anchor: View, item: JSONObject) {
         val p = android.widget.PopupMenu(host, anchor)
         val (canDismiss, canLater) = swipes(item)
-        if (canDismiss) p.menu.add(0, 1, 0, if (isDone(item)) "Dismiss (mark read)" else "Dismiss")
+        if (canDismiss) p.menu.add(0, 1, 0, if (isDone(item)) "Got it (mark read)" else "Dismiss")
         if (canLater) p.menu.add(0, 2, 1, "Later, 3 hours")
         p.setOnMenuItemClickListener { mi -> swipeAct(item, if (mi.itemId == 1) "dismiss" else "later"); true }
         host.track(p).show()
@@ -879,6 +903,10 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Buttons that are not choices. A laptop on protocol 7 sends none: Done and Later come from `dismissable`. */
     private fun actions(item: JSONObject): List<JSONObject> {
+        if (section == "read") {   // 1.9.1: a card in Read moves back to Done (or Needs you), and does nothing else here
+            return listOf(JSONObject().put("id", "unread").put("label", "Move back").put("style", "text")
+                .put("body", "Puts it back where it was."))
+        }
         item.optJSONArray("actions")?.let { a -> return (0 until a.length()).map { a.getJSONObject(it) } }
         if (!item.optBoolean("dismissable")) return emptyList()
         val noOpts = options(item).isEmpty()
@@ -1252,6 +1280,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             "do_it" -> send(item, JSONObject().put("action", id), "Sending to $who: do it for me", "/api/inbox/act")
             "not_needed" -> send(item, JSONObject().put("action", id), "Closing for $who: not needed", "/api/inbox/act")
             "mark_read" -> send(item, JSONObject().put("action", id), "Marking read: $who", "/api/inbox/act")
+            "unread" -> moveBack(item)
             else -> send(item, JSONObject().put("action", id), "Sending to $who: ${a.optString("label")}", "/api/inbox/act")
         }
     }
@@ -1518,8 +1547,8 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** The open question left the list: the page stays, with a line saying so. */
     private fun sectionOf(json: JSONObject, key: String): String? {
-        val names = listOf("asks" to "Needs you", "steps" to "Needs you", "done" to "Done", "dismissed" to "Dismissed",
-            "todos" to "To-do")
+        val names = listOf("asks" to "Needs you", "steps" to "Needs you", "done" to "Done", "read" to "Read",
+            "dismissed" to "Dismissed", "todos" to "To-do")
         val id = cardId(key)
         return names.firstOrNull { (name, _) -> arr(json, name).any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id } }?.second
     }
@@ -1537,6 +1566,166 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (pageNotes[key] == null) pageNotes[key] = SETTLED
         pageBanner?.takeIf { pageBannerKey == key }?.apply { text = pageNotes[key]; visibility = View.VISIBLE }
     }
+
+    // --- Done in two groups, and Read (1.9.1, rt-f60e87695a0f) -----------------------------------------------------
+    // Abhi, Sun Dec 20 2026: "I need done in switchboard to be split between workers that have completed and I don't
+    // need to read or review vs workers where I asked a specific question and I want to actually see the answer or
+    // outcome ... provide a dismiss or similar to these so I can remove them from my review list".
+
+    /** Done when the laptop sends groups: For you to read first, then Done, nothing to read folded under one header
+     *  with Dismiss all. A card's Got it (button or swipe) moves it to Read. */
+    private fun doneGroups(toRead: List<JSONObject>, fyi: List<JSONObject>) {
+        val dim = if (stale || fromCache) 0.55f else 1f
+        val readTitle = toRead.firstOrNull()?.optString("read_group_title")?.ifBlank { null } ?: READ_TITLE
+        if (toRead.isEmpty()) list.addView(Ui.text(host, "Nothing new to read.", 14f * scale, pal.muted).apply {
+            setPadding(Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 4))
+        }) else {
+            list.addView(groupHeader("$readTitle · ${toRead.size}", collapsible = false, open = true))
+            toRead.forEach { list.addView(card(it).apply { alpha = dim }) }
+        }
+        list.addView(fyiHeader(fyi))
+        if (fyiOpen) fyi.forEach { list.addView(card(it).apply { alpha = dim }) }
+    }
+
+    /** The folded group's header: its name and count open or fold it; Dismiss all marks every card in it read. */
+    private fun fyiHeader(fyi: List<JSONObject>): View = Ui.hbox(host).apply {
+        val title = fyi.first().optString("read_group_title").ifBlank { FYI_TITLE }
+        val label = "$title · ${fyi.size}"
+        setPadding(0, Ui.dp(host, 20), 0, Ui.dp(host, 4))
+        val toggleRow = Ui.hbox(host).apply {
+            minimumHeight = Ui.dp(host, 48)
+            gravity = Gravity.CENTER_VERTICAL
+            addView(android.widget.ImageView(host).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                imageTintList = Ui.tint(pal.muted)
+                rotation = if (fyiOpen) 90f else 0f
+            }, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+            addView(Ui.text(host, label, 13f * scale, pal.muted, bold = true).apply {
+                setPadding(Ui.dp(host, 6), 0, 0, 0)
+                isAccessibilityHeading = true
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$label. " + if (fyiOpen) "Fold" else "Show them"
+            setOnClickListener { fyiOpen = !fyiOpen; last?.let { render(it) } }
+        }
+        addView(toggleRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val clearable = fyi.filter { swipes(it).first }
+        if (clearable.isNotEmpty() && v8) addView(Ui.button(host, "Dismiss all", "text", R.drawable.ic_done_all, compact = true) {
+            dismissAll(clearable)
+        }.apply {
+            textSize = 14f * scale
+            contentDescription = "Dismiss all ${clearable.size}: marks them read"
+        })
+    }
+
+    /** Marks every card read at once (POST /api/inbox/swipe with `keys`), with one Undo for all of them. */
+    private fun dismissAll(items: List<JSONObject>) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // never act on a saved list
+        val keys = items.map { it.optString("key") }
+        hiddenHere.addAll(keys)
+        if (pageKey?.let { it in keys } == true) closePage()
+        if (selected?.let { it in keys } == true) selected = null
+        last?.let { render(it) }
+        val body = JSONObject().put("keys", JSONArray(keys)).put("action", "dismiss")
+        Thread {
+            val (code, json) = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                if (code !in 200..299) {
+                    hiddenHere.removeAll(keys.toSet())
+                    last?.let { render(it) }
+                    host.snack(frame, json.optString("text").ifBlank {
+                        if (code == 0) "Could not reach the laptop. The cards are still here." else "Those cards changed. Look again."
+                    })
+                } else {
+                    val done = json.optJSONArray("keys")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: keys
+                    hiddenHere.removeAll((keys - done.toSet()).toSet())   // any the laptop skipped come back
+                    last?.let { render(it) }
+                    host.snackAction(frame, json.optString("text").ifBlank { "Marked ${done.size} read." }, "Undo", 6000) {
+                        undoAll(done)
+                    }
+                }
+                poller.now()
+            }
+        }.start()
+    }
+
+    private fun undoAll(keys: List<String>) {
+        val body = JSONObject().put("keys", JSONArray(keys)).put("action", "undo")
+        Thread {
+            val code = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 30).first } catch (e: Exception) { 0 }
+            host.runOnUiThread {
+                if (code in 200..299) { hiddenHere.removeAll(keys.toSet()); last?.let { render(it) } }
+                else host.snack(frame, if (code == 0) "Could not reach the laptop to undo." else "Could not undo: those cards changed.")
+                poller.now()
+            }
+        }.start()
+    }
+
+    /** The row at the foot of Done that opens Read. */
+    private fun readRow(n: Int): View = Ui.hbox(host).apply {
+        minimumHeight = Ui.dp(host, 48)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 24))
+        val label = "Read · $n"
+        addView(Ui.text(host, label, 14f * scale, pal.accent, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(android.widget.ImageView(host).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            imageTintList = Ui.tint(pal.accent)
+        }, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+        isClickable = true
+        isFocusable = true
+        contentDescription = "$label. What you marked read in the last two days"
+        setOnClickListener { section = "read"; selected = null; last?.let { render(it) } }
+    }
+
+    /** Read: what he marked read, newest first, each with Move back. A row at the top goes back to Done. */
+    private fun readList(read: List<JSONObject>) {
+        list.addView(Ui.hbox(host).apply {
+            minimumHeight = Ui.dp(host, 48)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 4))
+            addView(android.widget.ImageView(host).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                imageTintList = Ui.tint(pal.accent)
+                rotation = 180f
+            }, LinearLayout.LayoutParams(Ui.dp(host, 18), Ui.dp(host, 18)))
+            addView(Ui.text(host, "Back to Done", 14f * scale, pal.accent, bold = true).apply { setPadding(Ui.dp(host, 6), 0, 0, 0) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Back to Done"
+            setOnClickListener { section = "done"; selected = null; last?.let { render(it) } }
+        })
+        if (read.isEmpty()) { list.addView(empty()); return }
+        list.addView(groupHeader("Read · ${read.size}", collapsible = false, open = true))
+        val dim = if (stale || fromCache) 0.55f else 1f
+        read.forEach { list.addView(card(it).apply { alpha = dim }) }
+    }
+
+    /** Move back: a card in Read goes back to Done (a dismissed question to Needs you), as an Undo of its Got it. */
+    private fun moveBack(item: JSONObject) {
+        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
+        val key = item.optString("key")
+        movedBack.add(key)
+        if (pageKey == key) closePage()
+        if (selected == key) selected = null
+        last?.let { render(it) }
+        val body = JSONObject().put("key", key).put("version", item.optString("version")).put("action", "undo")
+        Thread {
+            val (code, json) = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 20) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                if (code !in 200..299) {
+                    movedBack.remove(key)
+                    last?.let { render(it) }
+                    host.snack(frame, json.optString("text").ifBlank { if (code == 0) "Could not reach the laptop." else "That card changed. Look again." })
+                } else host.snack(frame, "Moved back.")
+                poller.now()
+            }
+        }.start()
+    }
+
 
     /** Needs you in groups (1.4): worker questions and steps, then CoS asked in chat, Due today, and Went with
      *  default, each under a sub-header with its count. Went with default is one row until tapped. */
@@ -1602,6 +1791,9 @@ class InboxTab(private val host: MainActivity) : Tab {
         private val SAVER = java.util.concurrent.Executors.newSingleThreadExecutor()
         /** Groups whose note says where the card stands: going with its default, what you chose, or why it was kept. */
         val NOTE_GROUPS = setOf("defaulted", "answered", "kept")
+        /** Done's two groups when a card names none (1.9.1, rt-f60e87695a0f). */
+        const val READ_TITLE = "For you to read"
+        const val FYI_TITLE = "Done, nothing to read"
         const val SETTLED = "This settled while you were typing: the worker went on with its default. Your answer will still reach it."
         const val ANSWERED = "This was answered elsewhere. Nothing was sent."
         /** How long a send waits with Undo before it goes. */

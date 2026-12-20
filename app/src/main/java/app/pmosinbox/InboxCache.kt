@@ -17,7 +17,8 @@ package app.pmosinbox
  */
 object InboxCache {
     const val FILE = "inbox-cache.json"
-    const val FEED = "/api/inbox?lite=1&details=1&brief=1"
+    /** 1.9.1 (rt-f60e87695a0f) adds `groups=1`: Done comes with each card's `read_group` and the `read` list. */
+    const val FEED = "/api/inbox?lite=1&details=1&brief=1&groups=1"
     /** A saved list older than this is not shown: a week-old Inbox misleads more than "Loading…" helps. */
     const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
 
