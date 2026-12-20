@@ -911,7 +911,11 @@ class NudgesTab(private val host: MainActivity) : Tab {
             if (app.isNotEmpty()) {
                 val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app))
                     .setPackage(NudgesLogic.GMAIL_APP)
-                val takes = try { host.packageManager.resolveActivity(intent, 0) != null } catch (e: Exception) { false }
+                // Only the preinstalled Gmail, and only an activity startActivity will really reach (code review).
+                val takes = try {
+                    val info = host.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                    info != null && (info.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                } catch (e: Exception) { false }
                 if (takes && runCatching { host.startActivity(intent) }.isSuccess) return
             }
         }
@@ -1029,7 +1033,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             if (!i.chat && android.net.Uri.parse(i.link).let { NudgesLogic.gmailLink(it.scheme, it.host) }) {
                 actions.addView(Ui.button(host, "Open in Gmail", "outlined", R.drawable.ic_link, compact = true) { openGmail(i) })
                 actions.addView(Ui.button(host, "Open in browser", "text", compact = true) { openGmail(i, browserOnly = true) }.apply {
-                    contentDescription = "Open this email on the Gmail website in your browser"
+                    contentDescription = "Open in browser: this email on the Gmail website"
                 })
             }
             if (!i.chat && page != null) actions.addView(Ui.button(host, "More choices", "text", compact = true) { correct(i) }.apply {
