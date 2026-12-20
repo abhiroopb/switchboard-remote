@@ -304,7 +304,8 @@ class MainActivity : LockedActivity() {
     // across the change) comes or goes, so the chat keeps streaming (the owner, Dec 10 2026).
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var netWatchSince = 0L
-    private val reconnectSoon = Runnable { if (started && !isLocked) reconnectFeed() }
+    // rt-3394c3667ffb: a network that went leaves nothing to reconnect over; the feed waits for one on its own.
+    private val reconnectSoon = Runnable { if (started && !isLocked && NetState.get(this).online()) reconnectFeed() }
 
     private fun networkChanged() {
         if (System.currentTimeMillis() - netWatchSince < 2_000) return   // the first callbacks list what is already up

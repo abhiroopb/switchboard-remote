@@ -35,10 +35,12 @@ class Poller(
         onProblem(text)
     }
     private val main = Handler(Looper.getMainLooper())
+    private val net = NetState.get(host)
     private val tick = object : Runnable {
         override fun run() {
             if (!active) return
-            if (watch.stalled(System.currentTimeMillis()) || thread?.isAlive != true) {
+            // rt-3394c3667ffb: with no network a request is waiting for one on purpose, never stalled.
+            if (net.online() && (watch.stalled(System.currentTimeMillis()) || thread?.isAlive != true)) {
                 problem(RECONNECTING)
                 now()
             }
@@ -80,6 +82,14 @@ class Poller(
         val quiet = Reach.QuietRetry()   // 1.5.2: a slow or dropped answer retries once before the tab says so
         while (active && g == gen) {
             try {
+                // rt-3394c3667ffb: no network of the phone's own, no request. The tab says so once and the thread
+                // waits for Android to report a network (looking again every 30 s while the app is open).
+                if (!net.online()) {
+                    host.runOnUiThread { if (active && g == gen) problem(NetPolicy.OFFLINE_PROBLEM) }
+                    while (active && g == gen && !net.awaitOnline(30_000)) { }
+                    if (!active || g != gen) return
+                    backoff = 3_000L
+                }
                 val wait = if (version.isEmpty()) 0 else 25
                 val sep = if (path.contains('?')) '&' else '?'
                 if (g == gen) watch.begin(System.currentTimeMillis())
@@ -108,7 +118,7 @@ class Poller(
                 if (quiet.failed()) {
                     host.runOnUiThread { if (g == gen) problem(why) }
                     pause(backoff)
-                    backoff = (backoff * 2).coerceAtMost(60_000L)
+                    backoff = (backoff * 2).coerceAtMost(NetPolicy.screenCap(net.saver()))
                 } else {
                     host.runOnUiThread { if (g == gen) problem(RECONNECTING) }
                     pause(Reach.QuietRetry.RETRY_MS)
@@ -120,7 +130,7 @@ class Poller(
                 if (quiet.failed()) {
                     host.runOnUiThread { if (g == gen) problem("Cannot reach the laptop. Is Tailscale on?") }
                     pause(backoff)
-                    backoff = (backoff * 2).coerceAtMost(60_000L)
+                    backoff = (backoff * 2).coerceAtMost(NetPolicy.screenCap(net.saver()))
                 } else {
                     host.runOnUiThread { if (g == gen) problem(RECONNECTING) }
                     pause(Reach.QuietRetry.RETRY_MS)

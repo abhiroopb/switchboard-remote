@@ -8,10 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.Network
-import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -108,17 +104,26 @@ class InboxWatchService : Service() {
     /** The last poll failed, so the loop is waiting out a backoff (1.5.2). */
     @Volatile private var failing = false
     @Volatile private var woke = false
+    /** A network came, went or was validated since the loop last looked (rt-3394c3667ffb). */
+    @Volatile private var netChanged = false
     private var worker: Thread? = null
     private val lock = Object()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
-    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private lateinit var net: NetState
+    private val onNet: () -> Unit = {
+        synchronized(lock) {
+            netChanged = true
+            lock.notifyAll()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        net = NetState.get(this)
         ensureChannels(this)
         live = this
     }
@@ -169,7 +174,7 @@ class InboxWatchService : Service() {
         running = false
         synchronized(lock) { lock.notifyAll() }
         worker?.interrupt()
-        netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) { } }
+        net.unlisten(onNet)
         // rt-001308af7ada: interrupt() does not break a blocking HTTPS read, so the old poll can finish up to 75 s later.
         // It posts nothing once `running` is false (post() checks), and the ongoing notification goes with the service.
         try { getSystemService(NotificationManager::class.java).cancel(ONGOING_ID) } catch (e: Exception) { }
@@ -177,35 +182,30 @@ class InboxWatchService : Service() {
     }
 
     /**
-     * Cut a backoff short when a real network comes or goes (rt-001308af7ada). The default-network callback followed
-     * the Tailscale VPN, which stays the default network through airplane mode and Wi-Fi to mobile switches, so it
-     * rarely fired; and it only notified, so the backoff still doubled up to 5 minutes. Now a NOT_VPN request (as
-     * MainActivity's feed uses) sets `woke`, which resets the backoff to 5 s.
+     * Follow the phone's own networks (rt-3394c3667ffb, replacing rt-001308af7ada's callback). NetState keeps one
+     * NOT_VPN callback for the process; the loop is told of every change and decides from NetPolicy whether to try.
      */
     private fun watchNetwork() {
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = wake()
-            override fun onLost(network: Network) = wake()
-        }
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        try {
-            getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, cb)
-            netCallback = cb
-        } catch (e: Exception) {
-            netCallback = null
-        }
+        net.listen(onNet)
     }
 
     /** A run of 401s from the laptop (rt-001308af7ada): one is never enough to unpair, see Refusals. */
     private var refusals = Refusals.State()
 
+    /** When the last request to the laptop began (elapsedRealtime), for NetPolicy.gapLeft. */
+    private var lastTryAt = 0L
+    private val backoff = NetPolicy.Backoff()
+
     private fun loop() {
-        var backoff = 5_000L
         while (running) {
             val base = prefs.base ?: break
+            // rt-3394c3667ffb: no network of the phone's own, no request. Wait for Android to report one, looking on
+            // our own only every 15 minutes in case a callback went missing.
+            if (!net.online()) {
+                setOngoing(NetPolicy.OFFLINE_LINE)
+                if (!offlineWait()) continue   // still offline, or woken for nothing: look again
+            }
+            lastTryAt = android.os.SystemClock.elapsedRealtime()
             val result = try {
                 poll(base)
             } catch (e: InterruptedException) {
@@ -216,13 +216,16 @@ class InboxWatchService : Service() {
             if (!running) break   // the service stopped while this poll was in flight: no state, no notification
             when (result) {
                 is Result.Ok -> {
-                    backoff = 5_000L
+                    backoff.ok()
                     failing = false
                     refusals = Refusals.answered()
                     reach(reached = true)   // moves lastOkAt, at most once a minute
                     updateOngoing(result.asks, result.waiting)
                     PhoneFeed.moment(applicationContext, FeedRules.Moment.WATCH)   // 1.7: rides this cycle, no timer
                     Outbox.get(applicationContext).kick()   // 1.8.4: held sends go once the laptop answers, app closed or not
+                    // rt-3394c3667ffb: on battery saver a quiet held poll is followed by a minute's pause.
+                    val gap = NetPolicy.afterOk(net.saver(), quiet = !result.news)
+                    if (gap > 0) pause(gap)
                 }
                 Result.Refused -> {
                     val (next, drop) = Refusals.refused(android.os.SystemClock.elapsedRealtime(), refusals)
@@ -230,7 +233,7 @@ class InboxWatchService : Service() {
                     if (drop) { unpaired(); break }
                     setOngoing(Refusals.STATUS)
                     failing = true
-                    backoff = waitOut(backoff)
+                    pause(backoff.failed(net.saver()))
                 }
                 Result.Unpaired -> {
                     unpaired()
@@ -243,24 +246,75 @@ class InboxWatchService : Service() {
                     if (!result.why.startsWith("HTTP ") || serverDown) reach(reached = false, serverDown = serverDown)
                     val since = prefs.reachFailSince
                     val now = System.currentTimeMillis()
-                    setOngoing(Reach.watchText(now, prefs.lastOkAt, since, result.why, ::clock))
+                    setOngoing(if (net.online()) Reach.watchText(now, prefs.lastOkAt, since, result.why, ::clock) else NetPolicy.OFFLINE_LINE)
                     failing = true
-                    backoff = waitOut(backoff)
+                    pause(backoff.failed(net.saver()))
                 }
             }
         }
     }
 
-    /** Waits out one backoff and returns the next. A wake (a real network came or went, or the app reached the
-     *  laptop) resets it to 5 s. While the phone has a network of its own the backoff stops at 2 minutes, so a laptop
-     *  that comes back is noticed within 2 minutes; with no network (a flight) it stretches to 5 (rt-001308af7ada). */
-    private fun waitOut(backoff: Long): Long {
+    /**
+     * Waits out one pause (rt-3394c3667ffb, replacing waitOut). It ends early when the app itself reached the laptop
+     * (1.5.2), when the phone lost its network (the loop then waits offline without trying), or when a new network
+     * became usable and the last try began at least two minutes ago. A flapping signal cannot end it more often, and
+     * the failure run keeps growing across such cuts (NetPolicy.Backoff.cut).
+     */
+    private fun pause(ms: Long) {
+        val end = android.os.SystemClock.elapsedRealtime() + ms
+        var seen = net.usable()
         synchronized(lock) {
-            if (!woke && running) try { lock.wait(backoff) } catch (e: InterruptedException) { running = false }
+            while (running) {
+                if (woke) { woke = false; backoff.cut(); return }
+                if (netChanged) {
+                    netChanged = false
+                    if (!net.online()) return
+                    // Only a network that was not usable before counts (Wi-Fi joined, mobile data back). Android also
+                    // reports signal and bandwidth changes on the same network, which must never end a wait.
+                    val now = net.usable()
+                    val fresh = (now - seen).isNotEmpty()
+                    seen = now
+                    if (fresh && NetPolicy.gapLeft(android.os.SystemClock.elapsedRealtime(), lastTryAt) == 0L) { backoff.cut(); return }
+                }
+                val left = end - android.os.SystemClock.elapsedRealtime()
+                if (left <= 0) return
+                try { lock.wait(left) } catch (e: InterruptedException) { running = false }
+            }
         }
-        val next = if (woke) 5_000L else (backoff * 2).coerceAtMost(if (phoneOnline()) 120_000L else 300_000L)
-        woke = false
-        return next
+    }
+
+    /**
+     * With no network: waits for one, up to NetPolicy.OFFLINE_CHECK_MS. Returns true when the loop should try now:
+     * a network is back and two minutes since the last try have passed (else it waits that out first), or the long wait
+     * ran out (one look, in case Android's callback went missing). False to look at the network again.
+     */
+    private fun offlineWait(): Boolean {
+        val end = android.os.SystemClock.elapsedRealtime() + NetPolicy.OFFLINE_CHECK_MS
+        synchronized(lock) {
+            while (running) {
+                if (woke) { woke = false; backoff.cut(); return true }   // the app reached the laptop: so can we
+                if (netChanged) { netChanged = false; if (net.online()) break }
+                val left = end - android.os.SystemClock.elapsedRealtime()
+                if (left <= 0) return true
+                try { lock.wait(left) } catch (e: InterruptedException) { running = false }
+            }
+        }
+        if (!running) return false
+        backoff.cut()
+        val gap = NetPolicy.gapLeft(android.os.SystemClock.elapsedRealtime(), lastTryAt)
+        if (gap > 0) {
+            synchronized(lock) {
+                val until = android.os.SystemClock.elapsedRealtime() + gap
+                while (running && !woke) {
+                    val left = until - android.os.SystemClock.elapsedRealtime()
+                    if (left <= 0) break
+                    try { lock.wait(left) } catch (e: InterruptedException) { running = false }
+                }
+                woke = false
+                netChanged = false
+            }
+        }
+        return running && net.online()
     }
 
     private fun unpaired() {
@@ -280,7 +334,7 @@ class InboxWatchService : Service() {
         // At most once a minute from the watch (rt-001308af7ada): the header says "connected" for 2 minutes after.
         if (reached && now - prefs.lastOkAt >= 60_000L) prefs.lastOkAt = now
         val before = Reach.State(prefs.reachFailSince, prefs.reachWarnedAt)
-        val (after, a) = Reach.decide(now, before, reached, reached || phoneOnline())
+        val (after, a) = Reach.decide(now, before, reached, reached || net.online())
         if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince
         if (after.warnedAt != before.warnedAt) prefs.reachWarnedAt = after.warnedAt
         when (a) {
@@ -291,25 +345,9 @@ class InboxWatchService : Service() {
         }
     }
 
-    /**
-     * True when the phone has a validated internet connection of its own. The Tailscale VPN is skipped: with Tailscale
-     * on, the active network is the VPN, which can look validated with no signal underneath (a flight).
-     */
-    @Suppress("DEPRECATION")   // allNetworks: the one call that lists every network on API 26 to 36
-    private fun phoneOnline(): Boolean = try {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        cm.allNetworks.any { n ->
-            val c = cm.getNetworkCapabilities(n)
-            c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        }
-    } catch (e: Exception) {
-        true
-    }
-
     private sealed class Result {
-        class Ok(val asks: Int, val waiting: Ongoing.Waiting?) : Result()
+        /** `news`: the laptop sent at least one event, so it may have more (battery saver asks again at once). */
+        class Ok(val asks: Int, val waiting: Ongoing.Waiting?, val news: Boolean = false) : Result()
         object Unpaired : Result()
         /** A 401 from the laptop: counted, never an unpairing on its own (rt-001308af7ada). */
         object Refused : Result()
@@ -371,7 +409,7 @@ class InboxWatchService : Service() {
             if (latest != after) prefs.lastEventId = latest
             val asks = json.optInt("asks", -1)
             if (asks != prefs.asks) prefs.asks = asks
-            return Result.Ok(asks, waiting(json.optJSONObject("waiting")))
+            return Result.Ok(asks, waiting(json.optJSONObject("waiting")), news = (events?.length() ?: 0) > 0 || latest != after)
         } finally {
             conn.disconnect()
         }
