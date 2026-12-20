@@ -482,7 +482,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         }, if (it.state == OutboxLogic.SENT) "sent" else "sending").apply { setOnClickListener { OutboxSheet(host).show() } }) }
 
         val shown = when (section) { "done" -> done; "read" -> read; "todo" -> todos; "dismissed" -> dismissed; else -> needs }
-        if (section == "done" && fyi.isNotEmpty()) doneGroups(toRead, fyi)
+        // A laptop that sends groups (groups=1) always sends "read", so the two headers stay even when one group is empty.
+        if (section == "done" && json.has("read") && done.isNotEmpty()) doneGroups(toRead, fyi)
         else if (section == "read") readList(read)
         else if (shown.isEmpty()) list.addView(empty())
         else if ((section == "needs" && v8) || section == "todo") groups(shown, single = section == "needs")
@@ -1583,6 +1584,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             list.addView(groupHeader("$readTitle · ${toRead.size}", collapsible = false, open = true))
             toRead.forEach { list.addView(card(it).apply { alpha = dim }) }
         }
+        if (fyi.isEmpty()) return
         list.addView(fyiHeader(fyi))
         if (fyiOpen) fyi.forEach { list.addView(card(it).apply { alpha = dim }) }
     }
