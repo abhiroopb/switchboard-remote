@@ -56,6 +56,12 @@ object BriefCard {
     /** At most this many "What happened" bullets are drawn, whatever arrives (the laptop sends at most four). */
     const val HAPPENED_SHOWN = 4
 
+    /** Section headings (and the Details fold) sit a clear step above the 16sp body (designer review, 1.9.1). */
+    const val HEADING_SP = 18f
+
+    /** What TalkBack names the fold: the label alone. "Expanded" or "Collapsed" comes from the state description. */
+    fun foldSpoken(title: String, open: Boolean): String = if (open) "Hide ${title.lowercase()}" else title
+
     /** A brief from the laptop's JSON, or null when the object is missing or has nothing in it. */
     fun parse(o: JSONObject?): Brief? {
         if (o == null) return null
@@ -100,6 +106,7 @@ object BriefCard {
         openFolds: MutableSet<String> = HashSet(),
         detailsExtra: View? = null,
         onDetails: ((Boolean) -> Unit)? = null,
+        detailsHint: String = "",
     ): LinearLayout {
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         if (showTitle && brief.title.isNotBlank()) box.addView(Ui.text(ctx, brief.title, 20f * scale, pal.ink, bold = true).apply {
@@ -133,7 +140,7 @@ object BriefCard {
             for (o in options) box.addView(optionRow(o))
         }
         if (brief.details.isNotBlank() || detailsExtra != null) {
-            box.addView(detailsFold(ctx, pal, "Details", brief.details, scale, onLink, foldKey, openFolds, detailsExtra, onDetails))
+            box.addView(detailsFold(ctx, pal, "Details", brief.details, scale, onLink, foldKey, openFolds, detailsExtra, onDetails, detailsHint))
         }
         return box
     }
@@ -154,6 +161,7 @@ object BriefCard {
         openFolds: MutableSet<String>,
         extra: View? = null,
         onToggle: ((Boolean) -> Unit)? = null,
+        hint: String = "",
     ): View {
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -166,31 +174,48 @@ object BriefCard {
             (extra.parent as? ViewGroup)?.removeView(extra)
             body.addView(extra)
         }
+        // A thin rule above the fold, so it reads as a control and not an empty heading (designer review, 1.9.1).
+        col.addView(View(ctx).apply { setBackgroundColor(pal.line) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(ctx, 1))).apply { topMargin = Ui.dp(ctx, 16) })
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = Ui.touch(ctx)
-            setPadding(0, Ui.dp(ctx, 16), 0, 0)
+            setPadding(0, Ui.dp(ctx, 4), 0, 0)
             isClickable = true
             isFocusable = true
             val ta = ctx.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             foreground = ta.getDrawable(0)
             ta.recycle()
         }
-        val label = Ui.text(ctx, "", 17f * scale, pal.ink, bold = true)
+        val label = Ui.text(ctx, "", HEADING_SP * scale, pal.ink, bold = true).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val note = Ui.text(ctx, hint.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "", 15f * scale, pal.muted, maxLines = 1).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val chevron = ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_arrow_down)
+            setImageResource(R.drawable.ic_expand_more)
             imageTintList = Ui.tint(pal.ink)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        head.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(chevron, LinearLayout.LayoutParams(Ui.dp(ctx, 20), Ui.dp(ctx, 20)))
+        head.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        head.addView(note, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(chevron, LinearLayout.LayoutParams(Ui.dp(ctx, 24), Ui.dp(ctx, 24)))
+        // TalkBack says the name once, "button", then Expanded or Collapsed from the state description.
+        ViewCompat.setAccessibilityDelegate(head, object : androidx.core.view.AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        })
         fun draw() {
             val open = key in openFolds
             label.text = if (open) "Hide ${title.lowercase()}" else title
+            note.visibility = if (open) View.GONE else View.VISIBLE
             chevron.rotation = if (open) 180f else 0f
             body.visibility = if (open) View.VISIBLE else View.GONE
-            head.contentDescription = if (open) "Hide ${title.lowercase()}" else "$title. Show"
+            head.contentDescription = foldSpoken(title, open)
             ViewCompat.setStateDescription(head, if (open) "Expanded" else "Collapsed")
         }
         head.setOnClickListener {
@@ -214,7 +239,7 @@ object BriefCard {
 
     /** A section heading as in the CoS message: bold, in the text colour, a step above the body. */
     private fun section(ctx: Context, pal: Palette, text: String, scale: Float) =
-        Ui.text(ctx, text, 17f * scale, pal.ink, bold = true).apply {
+        Ui.text(ctx, text, HEADING_SP * scale, pal.ink, bold = true).apply {
             setPadding(0, Ui.dp(ctx, 20), 0, Ui.dp(ctx, 4))
             isAccessibilityHeading = true
         }
