@@ -309,7 +309,8 @@ class MainActivity : LockedActivity() {
     // across the change) comes or goes, so the chat keeps streaming (the owner, Dec 10 2026).
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var netWatchSince = 0L
-    private val reconnectSoon = Runnable { if (started && !isLocked) reconnectFeed() }
+    // rt-3394c3667ffb: a network that went leaves nothing to reconnect over; the feed waits for one on its own.
+    private val reconnectSoon = Runnable { if (started && !isLocked && NetState.get(this).online()) reconnectFeed() }
 
     private fun networkChanged() {
         if (System.currentTimeMillis() - netWatchSince < 2_000) return   // the first callbacks list what is already up
@@ -317,6 +318,16 @@ class MainActivity : LockedActivity() {
             window.decorView.removeCallbacks(reconnectSoon)
             window.decorView.postDelayed(reconnectSoon, 1_500)   // one reconnect for a burst of changes
         }
+    }
+
+    // rt-3394c3667ffb, code review: onAvailable often comes before Android validates the network, when reconnectSoon
+    // still sees no network and skips. A held read left on a dead connection then waited for StreamWatch (70 s). Now the
+    // moment the phone counts as online again, the open feed asks again too.
+    @Volatile private var wasOnline = true
+    private val onNet: () -> Unit = {
+        val on = NetState.get(this).online()
+        if (on && !wasOnline) networkChanged()
+        wasOnline = on
     }
 
     private fun startNetworkWatch() {
@@ -333,12 +344,16 @@ class MainActivity : LockedActivity() {
             netWatchSince = System.currentTimeMillis()
             getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, cb)
             netCallback = cb
+            // Only once registered, so onStop always takes it off again (code review: never keep a closed screen).
+            wasOnline = NetState.get(this).online()
+            NetState.get(this).listen(onNet)
         } catch (e: Exception) {
             netCallback = null
         }
     }
 
     private fun stopNetworkWatch() {
+        NetState.get(this).unlisten(onNet)
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (e: Exception) { } }
         netCallback = null
         window.decorView.removeCallbacks(reconnectSoon)

@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - Nothing has a timer, alarm, wake lock or job of its own. Items go to the laptop on the app's existing network
  *   moments: the app opening, the inbox watch's own cycle (at most every 5 minutes), or when 20 items wait.
  * - A failed post waits for the next of those moments. There is no retry loop.
+ * - With no network of the phone's own, nothing is sent at all, not even a full queue: items stay in the file (oldest
+ *   dropped past 200) and go at the watch's first answer once a network is back (rt-3394c3667ffb).
  * - Each batch carries the app's own health numbers, since the Pixel is not reachable over adb.
  *
  * Everything runs on one background thread, one send at a time.
@@ -148,6 +150,7 @@ object PhoneFeed {
             // After a force stop Android does not bind the reader again on its own: the app open asks once.
             if (moment == FeedRules.Moment.OPEN && !connected && collecting(prefs)) apply(app)
             if (!prefs.paired || prefs.base == null) return@execute
+            if (!NetState.get(app).online()) return@execute   // rt-3394c3667ffb: kept for the next moment with a network
             val now = SystemClock.elapsedRealtime()
             if (now < holdUntil) return@execute
             prune(app, prefs)
@@ -168,6 +171,8 @@ object PhoneFeed {
         if (!prefs.paired || prefs.base == null) return
         // Paused or no app on: nothing leaves the phone, queued items included (security review, 1.7.0).
         if (!collecting(prefs) || SystemClock.elapsedRealtime() < holdUntil) return
+        // No network of the phone's own: the queue waits in its file for the next moment (rt-3394c3667ffb).
+        if (!NetState.get(app).online()) return
         prune(app, prefs)
         lastTry = SystemClock.elapsedRealtime()
         repeat(FeedRules.BATCHES_PER_SEND) {

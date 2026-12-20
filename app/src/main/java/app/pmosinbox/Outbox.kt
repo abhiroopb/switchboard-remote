@@ -129,6 +129,9 @@ class Outbox private constructor(private val app: Context) {
     fun kick(force: Boolean = false) {
         if (force) againForced = true
         if (waitingCount() == 0) return
+        // rt-3394c3667ffb: no network of the phone's own, no try. Everything stays held, and the watch's first answer
+        // once a network is back sends it. Send now (force) still tries, since he asked.
+        if (!force && !NetState.get(app).online()) return
         if (!running.compareAndSet(false, true)) { again = true; return }
         RUNNER.execute {
             try {
