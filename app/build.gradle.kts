@@ -51,6 +51,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // Reproducible release: AGP otherwise adds a dependency report to the signing block, encrypted fresh on every
+    // build, so two builds of one commit never matched. Without it, a rebuild of a tag matches the published APK
+    // byte for byte. The report is read only by the Play Console, and Switchboard is not on Play.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 dependencies {

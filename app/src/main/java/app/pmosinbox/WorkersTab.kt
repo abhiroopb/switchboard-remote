@@ -802,6 +802,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     // --- new worker ----------------------------------------------------------------------------------------------
 
+    /** 1.9.x (rt-2b6ac204e34d): the New worker sheet, opened from a share or the launcher shortcut. Shared text goes
+     *  after any brief already drafted, shared images into its strip. Nothing starts until Start. */
+    fun newWorkerWith(text: String, images: List<android.net.Uri>) {
+        if (text.isNotBlank()) draft = if (draft.isBlank()) text else draft.trimEnd() + "\n\n" + text
+        if (images.isNotEmpty()) draftImages.addAll(images)
+        newWorker()
+    }
+
     private fun newWorker() {
         val d = BottomSheetDialog(host)
         var started = false
@@ -831,6 +839,22 @@ class WorkersTab(private val host: MainActivity) : Tab {
         val pick = MaterialAutoCompleteTextView(pickLayout.context).apply { inputType = InputType.TYPE_NULL; setText("Auto (the router picks)", false) }
         pickLayout.addView(pick)
         box.addView(pickLayout)
+        // 1.9.x (rt-9f6ebaaf85f8, laptop protocol 16): the named mode this worker runs on. The first row is what it
+        // runs on when nothing is picked (the workstream's default, else the PM OS default). Hidden on an older laptop.
+        val modeLayout = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle).apply {
+            hint = "Mode"
+            setPadding(0, Ui.dp(host, 12), 0, 0)
+            visibility = View.GONE
+        }
+        val modePick = MaterialAutoCompleteTextView(modeLayout.context).apply { inputType = InputType.TYPE_NULL }
+        modeLayout.addView(modePick)
+        box.addView(modeLayout)
+        val saveDefault = com.google.android.material.checkbox.MaterialCheckBox(host).apply {
+            text = "Save as this workstream's default"
+            visibility = View.GONE
+            setTextColor(pal.ink)
+        }
+        box.addView(saveDefault)
         // Images go with the brief (rt-b7265fdc4a3d): the worker gets one line per image naming its path on the laptop.
         val holder = android.widget.FrameLayout(host)
         draftStrip = { holder.removeAllViews(); holder.addView(draftImages.strip()) }
@@ -838,19 +862,43 @@ class WorkersTab(private val host: MainActivity) : Tab {
         box.addView(holder)
         val slugs = mutableListOf("")
         val labels = mutableListOf("Auto (the router picks)")
+        val wsModes = mutableListOf("")
         pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
         var chosen = 0
-        pick.setOnItemClickListener { _, _, pos, _ -> chosen = pos }
+        var modes: List<ModesLogic.Mode> = emptyList()
+        var defaultMode = "smart"
+        var modeChosen = 0   // 0: inherit; n: ModesLogic.pickable(modes)[n - 1]
+        fun pickedMode(): ModesLogic.Mode? = if (modeChosen == 0) null else ModesLogic.pickable(modes).getOrNull(modeChosen - 1)
+        fun refreshMode() {
+            if (modes.isEmpty()) return
+            val rows = listOf(ModesLogic.inherit(modes, wsModes.getOrElse(chosen) { "" }, defaultMode, chosen == 0)) +
+                ModesLogic.pickable(modes).map { "${it.label}: ${ModesLogic.runs(it)}" }
+            modePick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, rows))
+            modePick.setText(rows.getOrElse(modeChosen) { rows[0] }, false)
+            modeLayout.visibility = View.VISIBLE
+            val canSave = ModesLogic.canSaveDefault(slugs.getOrElse(chosen) { "" }, pickedMode()?.name ?: "", wsModes.getOrElse(chosen) { "" })
+            saveDefault.visibility = if (canSave) View.VISIBLE else View.GONE
+            if (!canSave) saveDefault.isChecked = false
+        }
+        pick.setOnItemClickListener { _, _, pos, _ -> chosen = pos; refreshMode() }
+        modePick.setOnItemClickListener { _, _, pos, _ -> modeChosen = pos; refreshMode() }
         Thread {
             val got = try { host.api.getJson("/api/workstreams", 20) } catch (e: Exception) { null }
+            val gotModes = try { host.api.getJson("/api/modes", 20) } catch (e: Exception) { null }
             host.runOnUiThread {
-                val arr = got?.optJSONArray("workstreams") ?: return@runOnUiThread
-                for (i in 0 until arr.length()) {
-                    val w = arr.getJSONObject(i)
-                    slugs.add(w.optString("slug"))
-                    labels.add("${w.optString("emoji")} ${w.optString("name")}".trim())
+                val arr = got?.optJSONArray("workstreams")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val w = arr.getJSONObject(i)
+                        slugs.add(w.optString("slug"))
+                        labels.add("${w.optString("emoji")} ${w.optString("name")}".trim())
+                        wsModes.add(w.optString("mode"))
+                    }
+                    pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
                 }
-                pick.setAdapter(ArrayAdapter(host, android.R.layout.simple_list_item_1, labels))
+                modes = ModesUi.parse(gotModes)
+                defaultMode = gotModes?.optString("default")?.ifBlank { null } ?: defaultMode
+                refreshMode()
             }
         }.start()
         val actions = Ui.hbox(host).apply { gravity = Gravity.END; setPadding(0, Ui.dp(host, 16), 0, 0) }
@@ -867,10 +915,13 @@ class WorkersTab(private val host: MainActivity) : Tab {
             val where = if (slug.isEmpty()) "the workstream the router picks" else labels[chosen]
             val n = draftImages.items.size
             val pics = if (n == 0) "" else "\n\n+ $n image${if (n > 1) "s" else ""}"
+            val mode = pickedMode()
+            val save = mode != null && saveDefault.isChecked && saveDefault.visibility == View.VISIBLE
+            val onMode = ModesLogic.confirmLine(mode, save).let { if (it.isEmpty()) "" else "\n$it" }
             host.track(MaterialAlertDialogBuilder(host)
                 .setTitle("Start this worker?")
-                .setMessage("In $where:\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
-                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug, where) }
+                .setMessage("In $where:$onMode\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
+                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug, where, mode?.name ?: "", save) }
                 .setNegativeButton("Edit", null)
                 .show())
         }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = Ui.dp(host, 8) })
@@ -883,14 +934,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
         brief.requestFocus()
     }
 
-    private fun launch(brief: String, slug: String, where: String) {
+    private fun launch(brief: String, slug: String, where: String, mode: String = "", saveDefault: Boolean = false) {
         frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
         val images = draftImages.items.toList()
         // 1.8.4 (rt-24fa529a1991): a client id, so a start the laptop took just as the link dropped never starts twice,
         // and a start held on the phone while the laptop is out of reach.
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         val hold = {
-            val body = JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId)
+            val body = withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault)
             val why = host.outbox.hold("launch", "/api/workers/new", body, "New worker in $where", "brief", images.map { it.jpeg })
             if (why == null) { draftImages.clear(); draft = ""; host.snack(frame, HELD) }
             else { draft = brief; host.snack(frame, why) }
@@ -900,7 +951,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
             var offline = false
             val (code, json) = try {
                 val ids = draftImages.upload(images)   // each image once, even when the start is retried
-                val body = JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId)
+                val body = withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault)
                 if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
                 host.api.postJson("/api/workers/new", body, 20)
             } catch (e: Api.Failed) {
@@ -924,6 +975,16 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 poller.now()
             }
         }.start()
+    }
+
+    /** 1.9.x (rt-9f6ebaaf85f8): a picked mode rides with the start; nothing is sent when it is inherited, so an
+     *  older laptop sees the request it always saw. */
+    private fun withMode(body: JSONObject, mode: String, saveDefault: Boolean): JSONObject {
+        if (mode.isNotBlank()) {
+            body.put("mode", mode)
+            if (saveDefault) body.put("save_default", true)
+        }
+        return body
     }
 
     /** Logs on the first draw pass after a change, the paint the timing runs read over adb (1.8.2, rt-8bb0f835075c).

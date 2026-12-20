@@ -27,13 +27,14 @@ object PreviewData {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
-                path.startsWith("/api/cos") -> cos()
+                path.startsWith("/api/cos") -> cos().put("mode", previewCosMode())
+                path.startsWith("/api/modes") -> previewModes()
                 path.startsWith("/api/session/older") -> older("s")
                 path.startsWith("/api/session") -> session()
                 path.startsWith("/api/workers/report") -> workerReport()
                 path.startsWith("/api/workers") -> workers()
                 path.startsWith("/api/workstreams") -> JSONObject().put("workstreams", JSONArray()
-                    .put(ws("trip-planning", "🧳", "Trip Planning")).put(ws("garden", "🌱", "Garden Watering"))
+                    .put(ws("trip-planning", "🧳", "Trip Planning")).put(ws("garden", "🌱", "Garden Watering").put("mode", "fast"))
                     .put(ws("reading-list", "📚", "Reading List")).put(ws("bike-repair", "🛠️", "Bike Repair")))
                 path.startsWith("/api/files/share") -> JSONObject().put("kind", "note").put("title", "Luggage options")
                     .put("text", "# Luggage options\n\nDaypack 35 fits under the seat.")
@@ -55,6 +56,15 @@ object PreviewData {
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")
                     path == "/api/session/send" -> 202 to JSONObject().put("state", "accepted").put("id", "s1")
                     path == "/api/workers/new" -> 202 to JSONObject().put("state", "accepted").put("id", "l1")
+                    path == "/api/modes" -> {
+                        if (body.optString("scope") == "cos") {
+                            if (body.optBoolean("now", true)) { previewCos = body.optString("mode"); previewSwitching = true; previewNext = "" }
+                            else previewNext = body.optString("mode")
+                        }
+                        200 to JSONObject().put("state", "ok").put("modes", previewModes())
+                            .put("text", if (body.optBoolean("now", true)) "CoS switches to ${body.optString("mode").replaceFirstChar { it.uppercase() }} once it is idle."
+                                         else "CoS starts on ${body.optString("mode").replaceFirstChar { it.uppercase() }} next time.")
+                    }
                     path == "/api/workers/dismiss" -> 200 to JSONObject().put("ok", true).also { dismissPreview(body) }
                     path == "/api/wmux/scroll" -> 200 to JSONObject().put("ok", true).put("state", "sent").put("text", "Page Up")
                     path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
@@ -237,6 +247,28 @@ object PreviewData {
 
     private fun turn(role: String, text: String, min: Int) = JSONObject().put("role", role).put("text", text)
         .put("id", "t$min$role").put("at", java.time.Instant.now().minusSeconds(min * 60L).toString())
+
+    // Named modes (1.9.x, rt-9f6ebaaf85f8): the laptop's six modes, two greyed, invented picks.
+    private var previewCos = "smart"
+    private var previewSwitching = false
+    private var previewNext = ""
+
+    private fun previewCosMode() = JSONObject().put("mode", previewCos).put("label", previewCos.replaceFirstChar { it.uppercase() })
+        .put("switching", previewSwitching).put("next", previewNext).put("next_label", previewNext.replaceFirstChar { it.uppercase() })
+
+    private fun previewMode(name: String, label: String, blurb: String, harness: String, model: String, effort: String,
+                            offered: Boolean, reason: String = "") = JSONObject().put("name", name).put("label", label)
+        .put("blurb", blurb).put("harness", harness).put("model", model).put("effort", effort).put("offered", offered).put("reason", reason)
+
+    private fun previewModes() = JSONObject().put("default", "smart")
+        .put("cos", previewCosMode())
+        .put("modes", JSONArray()
+            .put(previewMode("smart", "Smart", "Opus at high effort. What every PM OS session ran on before modes.", "claude", "opus", "high", true))
+            .put(previewMode("deep", "Deep", "Fable at extra-high effort for the hardest problems.", "claude", "fable", "xhigh", true))
+            .put(previewMode("fast", "Fast", "Sonnet at medium effort for routine work.", "claude", "sonnet", "medium", true))
+            .put(previewMode("rush", "Rush", "Haiku at low effort for lookups and small edits.", "claude", "haiku", "low", true))
+            .put(previewMode("gpt", "GPT", "GPT through Codex.", "codex", "gpt", "high", false, "Guards not proven under Codex yet."))
+            .put(previewMode("gemini", "Gemini", "Gemini through Antigravity.", "agy", "gemini", "high", false, "Guards not proven under Antigravity yet.")))
 
     private fun cos() = JSONObject().put("version", "c1")
         .put("status", JSONObject().put("state", "working").put("label", "working").put("activity", "thinking").put("typing", "1"))

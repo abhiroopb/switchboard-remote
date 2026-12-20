@@ -1,0 +1,137 @@
+package app.pmosinbox
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONObject
+
+/**
+ * Named model modes on the phone (1.9.x, rt-9f6ebaaf85f8, laptop protocol 16): the CoS chip and its sheet, and the
+ * mode list the New worker sheet reads. The words come from [ModesLogic]; the laptop (model_modes.py) owns which modes
+ * exist and which are offered, so a mode that is not offered there can never be picked here.
+ */
+object ModesUi {
+
+    fun parse(json: JSONObject?): List<ModesLogic.Mode> {
+        val arr = json?.optJSONArray("modes") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val m = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = m.optString("name")
+            if (name.isBlank()) null else ModesLogic.Mode(name, m.optString("label", name), m.optString("blurb"),
+                m.optString("harness"), m.optString("model"), m.optString("effort"), m.optBoolean("offered"),
+                m.optString("reason"))
+        }
+    }
+
+    /** The chip above the CoS composer. Hidden until the laptop says which mode CoS runs (an older laptop never does). */
+    class CosChip(private val host: MainActivity, private val anchor: () -> View) {
+        private val pal = Palette(host)
+        private var current = ""
+        val view: Chip = Chip(host).apply {
+            isCheckable = false
+            visibility = View.GONE
+            chipBackgroundColor = Ui.tint(pal.cardHigh)
+            setTextColor(pal.ink)
+            chipStrokeWidth = 0f
+            setOnClickListener { open() }
+        }
+        val row: LinearLayout = Ui.hbox(host).apply {
+            setPadding(Ui.dp(host, 12), Ui.dp(host, 2), Ui.dp(host, 12), 0)
+            addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            visibility = View.GONE
+        }
+
+        /** From /api/cos's `mode` ({mode, label, switching, next, next_label}): `mode` is what CoS runs now, or the
+         *  target while it switches. Null (an older laptop) hides the chip. */
+        fun update(mode: JSONObject?) {
+            if (mode == null || mode.optString("mode").isBlank()) { row.visibility = View.GONE; view.visibility = View.GONE; return }
+            current = mode.optString("mode")
+            val words = ModesLogic.chip(mode.optString("label"), mode.optBoolean("switching"), mode.optString("next_label"))
+            if (view.text?.toString() != words) {
+                view.text = words
+                view.contentDescription = "$words. Change the mode CoS runs on"
+            }
+            row.visibility = View.VISIBLE
+            view.visibility = View.VISIBLE
+        }
+
+        private fun open() {
+            Thread {
+                val got = try { host.api.getJson("/api/modes", 20) } catch (e: Exception) { null }
+                host.runOnUiThread {
+                    if (got == null) { host.snack(anchor(), "The laptop did not send its modes. Try again in a moment."); return@runOnUiThread }
+                    current = got.optJSONObject("cos")?.optString("mode")?.ifBlank { null } ?: current
+                    sheet(parse(got))
+                }
+            }.start()
+        }
+
+        private fun sheet(modes: List<ModesLogic.Mode>) {
+            val d = BottomSheetDialog(host)
+            val box = Ui.vbox(host, 24, 20)
+            box.addView(Ui.text(host, "CoS mode", 22f, pal.ink, bold = true))
+            box.addView(Ui.text(host, "Use now restarts CoS onto this same conversation once it is idle. Next start waits " +
+                "until CoS next starts. New workers keep their own mode.", 14f, pal.muted).apply {
+                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 12)) })
+            for (m in modes) box.addView(modeRow(m, m.name == current) { d.dismiss(); confirm(m) })
+            d.setContentView(ScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 40)); clipToPadding = false })
+            d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            d.behavior.skipCollapsed = true
+            host.track(d)
+            d.show()
+        }
+
+        private fun modeRow(m: ModesLogic.Mode, selected: Boolean, onPick: () -> Unit): View {
+            val row = Ui.vbox(host).apply {
+                setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
+                minimumHeight = Ui.touch(host)
+                background = pal.rounded(if (selected) pal.accentContainer else if (m.offered) pal.cardHigh else pal.card, Ui.dpf(host, 14f))
+                isEnabled = m.offered && !selected
+                alpha = if (m.offered) 1f else 0.55f
+                if (m.offered && !selected) setOnClickListener { onPick() }
+                contentDescription = "${m.label}. ${ModesLogic.detail(m)}" + if (selected) " Current." else ""
+            }
+            row.addView(Ui.text(host, m.label + if (selected) "  (now)" else "", 16f,
+                if (selected) pal.onAccentContainer else pal.ink, bold = true))
+            row.addView(Ui.text(host, ModesLogic.detail(m), 13f, if (selected) pal.onAccentContainer else pal.muted))
+            return android.widget.FrameLayout(host).apply {
+                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4))
+                addView(row)
+            }
+        }
+
+        private fun confirm(m: ModesLogic.Mode) {
+            host.track(MaterialAlertDialogBuilder(host)
+                .setTitle("Switch CoS to ${m.label}?")
+                .setMessage("${ModesLogic.runs(m)}. Use now restarts CoS onto this same conversation once it is idle, " +
+                    "so nothing in the chat is lost.")
+                .setPositiveButton("Use now") { _, _ -> send(m, true) }
+                .setNeutralButton("Next start") { _, _ -> send(m, false) }
+                .setNegativeButton("Cancel", null)
+                .show())
+        }
+
+        private fun send(m: ModesLogic.Mode, now: Boolean) {
+            Thread {
+                val text = try {
+                    val (code, json) = host.api.postJson("/api/modes",
+                        JSONObject().put("scope", "cos").put("mode", m.name).put("now", now), 20)
+                    if (code == 200) {
+                        json.optJSONObject("modes")?.optJSONObject("cos")?.let { host.runOnUiThread { update(it) } }
+                    }
+                    json.optString("text").ifBlank {
+                        if (code == 404) "The laptop is still on the older server. Try again once it updates." else "Not changed (HTTP $code)."
+                    }
+                } catch (e: Exception) {
+                    "Not changed: cannot reach the laptop. Is Tailscale on?"
+                }
+                host.runOnUiThread { host.snack(anchor(), text) }
+            }.start()
+        }
+    }
+}

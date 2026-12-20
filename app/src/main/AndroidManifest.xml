@@ -17,6 +17,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- 1.9.x Read aloud: lets TextToSpeech find the phone's speech engine on Android 11+. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
         <!-- 1.9.1: "Open in Gmail" tries the Gmail app first, then the phone's browser. -->
@@ -61,6 +65,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pmosinbox" android:host="pair" />
+            </intent-filter>
+            <!-- 1.9.x (rt-2b6ac204e34d): share text, a link or images from any app. It only fills the CoS box or the
+                 New worker sheet, after the app lock; nothing is sent until Send or Start. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 
