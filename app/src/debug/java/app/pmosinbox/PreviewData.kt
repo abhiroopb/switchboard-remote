@@ -145,6 +145,15 @@ object PreviewData {
     /** 1.9.1 (rt-420b8c5554fa): two invented report cards, each before (no brief) and after (the laptop's brief),
      *  and a CoS turn with a <details> fold, from assets/card-brief-preview.json (built by the laptop's card_brief). */
     private var appContext: Context? = null
+    /** 1.9.1 (rt-f60e87695a0f): invented Done cards in three shapes from assets/done-groups-preview.json (built by the
+     *  laptop's inbox_done_groups): "before" (one Done list), "old_app" (upkeep folded into one card, as 1.9.0 gets it
+     *  after the laptop change) and "after" (groups=1, with Read). files/done-variant picks one; without it, the
+     *  preview keeps its own sample Done cards. */
+    private fun doneVariant(): JSONObject? = try {
+        val name = java.io.File(appContext!!.filesDir, "done-variant").readText().trim()
+        JSONObject(appContext!!.assets.open("done-groups-preview.json").bufferedReader().readText()).optJSONObject(name)
+    } catch (e: Exception) { null }
+
     private val briefPreview: JSONObject by lazy {
         try { JSONObject(appContext!!.assets.open("card-brief-preview.json").bufferedReader().readText()) }
         catch (e: Exception) { JSONObject() }
@@ -252,9 +261,21 @@ object PreviewData {
             .put(todo("o5", "🧳", "Trip Planning", "Submit the arrival card for the Dec 19 stay", "P1 · Due Thu Dec 17", "week"))
             .put(todo("o6", "📚", "Reading List", "Return the two library books", "P2 · Due Thu Dec 31", "later"))
             .put(todo("o7", "☑️", "To-do", "Photograph the house for insurance", "P3 · No date", "undated"))
-        return JSONObject().put("version", "p1").put("protocol", 10)
-            .put("asks", asks).put("steps", steps).put("done", done).put("dismissed", dismissed).put("todos", todos)
-            .put("counts", JSONObject().put("needs_you", 4).put("done_for_you", 3).put("dismissed", 1).put("todo", 7))
+        val variant = doneVariant()
+        val shownDone = variant?.optJSONArray("done") ?: done
+        val shownDismissed = if (variant != null) JSONArray() else dismissed
+        // "home" (the Inbox in four sections) brings its own to-dos and the laptop's overview; "home_old" puts the
+        // laptop's glance card first in Needs you, as an app up to 1.9.0 gets it.
+        val shownTodos = variant?.optJSONArray("todos") ?: todos
+        val shownAsks = variant?.optJSONArray("asks_first")?.let { first ->
+            JSONArray().apply { for (i in 0 until first.length()) put(first.get(i)); for (i in 0 until asks.length()) put(asks.get(i)) }
+        } ?: asks
+        return JSONObject().put("version", "p1-${variant?.toString()?.hashCode() ?: 0}").put("protocol", 10)   // a new variant re-renders
+            .put("asks", shownAsks).put("steps", steps).put("done", shownDone).put("dismissed", shownDismissed).put("todos", shownTodos)
+            .apply { variant?.optJSONArray("read")?.let { put("read", it) } }
+            .apply { variant?.optJSONObject("overview")?.let { put("overview", it) } }
+            .put("counts", JSONObject().put("needs_you", 4).put("done_for_you", shownDone.length())
+                .put("dismissed", shownDismissed.length()).put("todo", 7))
             .put("later", JSONArray()).put("later_line", "")
             .put("answers", JSONArray().put(JSONObject().put("id", "j0").put("key", "x0").put("state", "sent").put("client_id", "")
                 .put("text", "Delivered to Trip Planning: a · 9:40 AM train.").put("workstream_name", "Trip Planning").put("label", "a")))

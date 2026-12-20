@@ -31,7 +31,7 @@ class InboxCacheTest {
     }
 
     @Test fun feedAsksForTheLiteList() {
-        assertEquals("/api/inbox?lite=1&details=1&brief=1", InboxCache.FEED)
+        assertEquals("/api/inbox?lite=1&details=1&brief=1&groups=1", InboxCache.FEED)
     }
 
     @Test fun cardPathEncodesTheKey() {
