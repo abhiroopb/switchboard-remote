@@ -123,6 +123,9 @@ class ViewerActivity : LockedActivity() {
     private lateinit var api: Api
     private lateinit var body: FrameLayout
     private var web: WebView? = null
+
+    /** True only while script is on to read a selection: every navigation and main-frame load is refused then. */
+    @Volatile private var scriptWindow = false
     private var loaded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -186,8 +189,10 @@ class ViewerActivity : LockedActivity() {
     /** A Markdown note's /view page: the laptop escapes every bit of HTML in it, so it holds no script of its own. */
     private fun isMarkdownView(url: String?): Boolean {
         val u = url?.let { android.net.Uri.parse(it) } ?: return false
-        return LinkRouter.sameOrigin(url, prefs.host, prefs.port) && u.path == "/view" &&
-            (u.getQueryParameter("ref") ?: "").lowercase().endsWith(".md")
+        // Exactly one ref (automated review): a second one could make the phone and the laptop read different files.
+        val refs = u.getQueryParameters("ref")
+        return LinkRouter.sameOrigin(url, prefs.host, prefs.port) && u.path == "/view" && refs.size == 1 &&
+            refs[0].lowercase().endsWith(".md")
     }
 
     /**
@@ -209,10 +214,12 @@ class ViewerActivity : LockedActivity() {
             if (!done) {
                 done = true
                 w.settings.javaScriptEnabled = false
+                scriptWindow = false
                 mode.finish()
                 comment(CommentLogic.quoteFromJs(result))
             }
         }
+        scriptWindow = true
         w.settings.javaScriptEnabled = true
         w.evaluateJavascript("(function(){var s=window.getSelection();return s?String(s):''})()") { finish(it) }
         w.postDelayed({ finish(null) }, 2000)
@@ -265,6 +272,7 @@ class ViewerActivity : LockedActivity() {
              */
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
+                if (scriptWindow && request.isForMainFrame) return refused()
                 if (u.scheme == "data") return null
                 if (request.method != "GET" || !LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port)) return refused()
                 val path = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
@@ -281,6 +289,7 @@ class ViewerActivity : LockedActivity() {
             private fun refused() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), "".byteInputStream())
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (scriptWindow) return true   // nothing leaves or loads while script is on
                 val u = request.url
                 if (LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port) && (u.path == "/view" || u.path == "/file")) {
                     val ref = u.getQueryParameter("ref") ?: ""
