@@ -1661,18 +1661,25 @@ class NudgesTab(private val host: MainActivity) : Tab {
             }, LinearLayout.LayoutParams(0, h, 1f).apply { marginStart = Ui.dp(host, 1); marginEnd = Ui.dp(host, 1) })
         }
         col.addView(bars, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxPx + Ui.dp(host, 8)))
-        // Hour labels: each starts at its hour, so the row is cut into stretches of hours.
-        val labels = Ui.hbox(host).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        // Hour labels, each centred under its hour's bar and kept inside the row (the last one never cut off).
+        val labels = FrameLayout(host).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         val marks = c.labels.sortedBy { it.first }.filter { it.first in 0..23 }
-        var at = 0
-        for ((i, m) in marks.withIndex()) {
-            if (m.first > at) labels.addView(View(host), LinearLayout.LayoutParams(0, 1, (m.first - at).toFloat()))
-            val end = marks.getOrNull(i + 1)?.first ?: 24
-            labels.addView(Ui.text(host, m.second, 12f * scale, pal.muted, maxLines = 1),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, (end - m.first).toFloat()))
-            at = end
+        val views = marks.map { m ->
+            Ui.text(host, m.second, 12f * scale, pal.muted, maxLines = 1).also {
+                labels.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
         }
-        col.addView(labels)
+        labels.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+            val w = r - l
+            if (w <= 0) return@addOnLayoutChangeListener
+            marks.forEachIndexed { i, m ->
+                val t = views[i]
+                val centre = w * (m.first + 0.5f) / 24f
+                t.translationX = (centre - t.width / 2f).coerceIn(0f, (w - t.width).toFloat().coerceAtLeast(0f))
+            }
+            v.invalidate()
+        }
+        col.addView(labels, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return col
     }
 

@@ -190,8 +190,92 @@ object NudgesPreview {
             .put("scopes", JSONArray().put(JSONObject().put("scope", "email").put("name", "Just this email"))
                 .put(JSONObject().put("scope", "sender").put("name", "Every email from this sender")))
         if (!old()) out.put("sources", sources()).put("chats", chats())
-        out.put("version", Integer.toHexString((backlog.toString() + ask.toString() + marks.toString() + answers.toString()).hashCode()))
+        // 1.9.3 Today and Done (rt-bce441e1aa84). `adb shell run-as app.pmosinbox.preview touch files/preview-old-feed`
+        // leaves it out, so the 1.9.2 tab still shows for the before screenshots.
+        if (!old()) out.put("protocol", 4).put("parts", parts())
+        out.put("version", Integer.toHexString((backlog.toString() + ask.toString() + marks.toString() + answers.toString() +
+            alertSaid.toString() + ruleSet.toString()).hashCode()))
         return out
+    }
+
+    // --- 1.9.3: Today and Done, invented data shaped like nudge_parts.py ---------------------------------------------
+
+    private val alertSaid = HashMap<String, String>()
+    private val ruleSet = HashMap<String, JSONObject>()
+    private const val SIGNIN = "mail|preview-signin"
+
+    private fun option(key: String, label: String, outcome: String) =
+        JSONObject().put("key", key).put("label", label).put("outcome", outcome)
+
+    private fun doneItem(id: String, title: String, group: String, line: String): JSONObject {
+        val brief = JSONObject().put("title", title).put("summary", "An invented email for the preview.")
+            .put("happened", JSONArray().put("**Group:** $group.")).put("next", "**Then:** Bring back puts it back as it was.")
+            .put("verbatim", "").put("details", "- **Group:** $group").put("shaped", true)
+            .put("options", JSONArray().put(option("needs", "Bring back", "Back in your Inbox with its labels from before. Saved copies stay."))
+                .put(option("own", "Type what to do", "Like \u201carchive it\u201d. Done to this email now.")))
+        return JSONObject().put("id", id).put("kind", group).put("kind_name", group).put("bucket", "done").put("label", "")
+            .put("why", "").put("received", "Mon Dec 21, 7:40 AM MYT").put("title", title).put("summary", "").put("meta", "")
+            .put("link", "").put("pending", false).put("from", "example.com").put("sensitive", false).put("readable", false)
+            .put("brief", brief).put("line", line)
+    }
+
+    private fun parts(): JSONObject {
+        val alerts = JSONArray()
+        val notMe = alertSaid[SIGNIN] == "not-me"
+        if (alertSaid[SIGNIN] != "me") alerts.put(JSONObject().put("key", SIGNIN).put("tag", "Not you?").put("source", "Google account")
+            .put("when", "2:14 AM MYT (10:14 AM PT Sun)").put("title", "New sign-in on Windows, Lisbon")
+            .put("line", if (notMe) "You said Not me. It stays in your Inbox, and CoS has it." else "Kept in your Inbox until you say.")
+            .put("suspicious", true).put("said", if (notMe) "not-me" else "")
+            .put("buttons", if (notMe) JSONArray() else JSONArray()
+                .put(option("me", "That was me", "Counts as read. It moves on as its rule says: security alerts go to Gmail Trash."))
+                .put(option("not-me", "Not me", "Stays in your Inbox. CoS gets a note to help you secure the account."))))
+        val needs = JSONArray()
+            .put(doneItem("done-p20", "Sam at Northwind wants an onsite time", "Needs you", "Needs you · Mon Dec 21, 7:40 AM MYT"))
+            .put(doneItem("done-p21", "Landscaping invoice, \$120", "Needs your call", "Needs your call · bill or receipt?"))
+        val today = JSONObject().put("count", needs.length() + if (alertSaid.containsKey(SIGNIN)) 0 else 1).put("alerts", alerts)
+            .put("needs", JSONObject().put("title", "Needs you · ${needs.length()}").put("items", needs).put("line", ""))
+            .put("calendar", JSONObject().put("title", "Today").put("line", "").put("lines", JSONArray()
+                .put(JSONObject().put("time", "10:00 AM MYT").put("what", "Interview loop, 25 min"))
+                .put(JSONObject().put("time", "4:30 PM MYT").put("what", "An appointment"))))
+            .put("overnight", JSONObject().put("title", "Done for you").put("count", 58).put("link", "See what was done")
+                .put("line", "41 to your digest, 6 receipts saved, 9 to Trash, 2 alerts read and moved on."))
+        val home = JSONArray().apply { listOf(1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 2, 2, 3, 3, 2, 2, 3, 6, 9, 7, 2, 1, 1, 0).forEach { put(it) } }
+        fun group(key: String, name: String, line: String, count: Int, sample: JSONObject?, chart: JSONObject? = null) =
+            JSONObject().put("key", key).put("name", name).put("line", line).put("count", count).put("back", 0)
+                .put("sample", sample ?: JSONObject.NULL).put("chart", chart ?: JSONObject.NULL).put("rule", key)
+        val groups = JSONArray()
+            .put(group("g-alerts", "Security and money alerts", "Alerted you, then to Trash after you read it.", 2,
+                doneItem("done-p30", "Card used at a grocery, \$23.40", "Security and money alerts", "In Trash until Jan 20")))
+            .put(group("g-home", "Home alerts", "Labelled Home.", 31, null, JSONObject().put("line", "31 alerts, busiest 6 PM to 7 PM MYT.")
+                .put("bars", home).put("labels", JSONArray().put(JSONArray().put(6).put("6 AM")).put(JSONArray().put(12).put("12 PM"))
+                    .put(JSONArray().put(18).put("6 PM")).put(JSONArray().put(22).put("10 PM")))))
+            .put(group("g-travel", "Travel", "Copy saved, then to Trash.", 1, null))
+            .put(group("g-receipts", "Receipts and bills", "Saved to Money/Receipts, then archived.", 6,
+                doneItem("done-p31", "Cafe Example: Your receipt", "Receipts and bills", "Archived, label PM OS/Money")))
+            .put(group("g-digest", "Digest", "Labelled and archived. In tonight's digest.", 41, null))
+        val done = JSONObject().put("since", "Since Sun Dec 20, 9:40 PM MYT (5:40 AM PT Sun) · 81 things").put("total", 81)
+            .put("groups", groups).put("week", JSONObject().put("title", "This week")
+                .put("line", "412 handled · 6 pushed to you · 2 you corrected · 7 of 7 urgent caught · 0 brought back from Trash · 93% matched what you'd do")
+                .put("note", "Urgent caught and matched come from the test set's last score, Mon Dec 21."))
+        val rules = JSONArray()
+        val choices = mapOf(
+            "g-alerts" to listOf(Triple("trash", "Tell me, then Trash after I've read it", "Your rule now"), Triple("archive", "Tell me, then archive after I've read it", "Keeps the email in All Mail"), Triple("show", "Show me each one", "Goes to Today and stays in your Inbox")),
+            "g-home" to listOf(Triple("label", "Label Home, one picture in the digest", "Your rule now"), Triple("archive", "Label Home and archive, no picture", "Out of the Inbox"), Triple("show", "Show me each one", "Goes to Today")),
+            "g-travel" to listOf(Triple("trash", "Tell me, save a copy, then Trash", "Your rule now"), Triple("archive", "Tell me, save a copy, then archive", "Keeps the email in All Mail"), Triple("show", "Show me each one", "Goes to Today")),
+            "g-receipts" to listOf(Triple("archive", "Save the receipt, then label and archive", "Your rule now"), Triple("keep", "Save the receipt, keep it in the Inbox", "Labelled, not archived"), Triple("show", "Show me each one", "Goes to Today")),
+            "g-digest" to listOf(Triple("archive", "Label and archive, a line in the digest", "Your rule now"), Triple("label", "Label only, keep it in the Inbox", "Still a line in the digest"), Triple("show", "Show me each one", "Goes to Today")))
+        val names = mapOf("g-alerts" to "Security and money alerts", "g-home" to "Home alerts", "g-travel" to "Travel",
+            "g-receipts" to "Receipts and bills", "g-digest" to "Digest")
+        for ((key, cs) in choices) {
+            val set = ruleSet[key]
+            rules.put(JSONObject().put("key", key).put("name", names[key]).put("title", "${names[key]} rule").put("line", "")
+                .put("from", "From your answers Mon Dec 21.").put("used", "Used 18 times in Done now.")
+                .put("on", set?.optBoolean("on", true) ?: true).put("choice", set?.optString("choice") ?: cs[0].first)
+                .put("except", set?.optString("except").orEmpty())
+                .put("saved", if (set != null) "Saved. A nudges worker sets it on the live rule and tells you." else "")
+                .put("choices", JSONArray().apply { cs.forEach { put(JSONObject().put("key", it.first).put("label", it.second).put("help", it.third)) } }))
+        }
+        return JSONObject().put("today", today).put("done", done).put("rules", rules)
     }
 
     private fun query(path: String): Map<String, String> = path.substringAfter('?', "").split('&').filter { '=' in it }
@@ -266,6 +350,17 @@ object NudgesPreview {
                     .put("error", "that nudge is no longer here, so pull down to see the latest")
                 answers[id] = body.optString("text")
                 200 to JSONObject().put("ok", true).put("state", "recorded").put("cos", "parked")
+            }
+            NudgesParts.ALERT -> {
+                if (body.optString("key") != SIGNIN || alertSaid.containsKey(SIGNIN) && body.optString("said") == "me")
+                    return 409 to JSONObject().put("ok", false).put("error", "That alert is already answered. Pull down to refresh.")
+                alertSaid[SIGNIN] = body.optString("said")
+                200 to JSONObject().put("ok", true).put("line", if (body.optString("said") == "me") "Thanks. It moves on as its rule says." else "It stays in your Inbox. CoS has it.")
+            }
+            NudgesParts.RULE -> {
+                ruleSet[body.optString("group")] = body
+                200 to JSONObject().put("ok", true).put("state", "saved")
+                    .put("line", "Saved. A nudges worker sets it on the live rule and tells you.")
             }
             else -> 404 to JSONObject()
         }
