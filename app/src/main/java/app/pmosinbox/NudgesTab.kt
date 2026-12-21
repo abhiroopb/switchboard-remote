@@ -169,9 +169,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
         draw(json)
         detail?.let { d -> if (d.item.chat) chats.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
         detail?.let { d -> if (NudgesLogic.isText(d.item.id)) texts.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
-        // A page whose run was redone shows the new run's emails.
+        // A page whose run was redone shows the new run's emails. A Done page's run_at is the Done run's, never the
+        // test set's, so comparing the two would reset it to its first page on every update (code review, 1.9.3).
         val run = json.optJSONObject("backlog")?.optString("run_at").orEmpty()
-        page?.let { if (it.runAt.isNotEmpty() && it.runAt != run) it.load(reset = true) }
+        page?.let { if (it.bucket != "done" && it.runAt.isNotEmpty() && it.runAt != run) it.load(reset = true) }
     }
 
     private fun clockOf(at: Long): String {
@@ -1326,11 +1327,15 @@ class NudgesTab(private val host: MainActivity) : Tab {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    /** A small muted line TalkBack reads, for text no parent description already carries. */
+    private fun readable(text: String) = small(text).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+
     private fun radio(label: String) = RadioButton(host).apply {
         id = View.generateViewId()
         text = label
         textSize = 15f * scale
         setTextColor(pal.ink)
+        buttonTintList = Ui.tint(pal.accent)
         minHeight = Ui.touch(host)
     }
 
@@ -1417,6 +1422,11 @@ class NudgesTab(private val host: MainActivity) : Tab {
         list.addView(section(needs.optString("title").ifBlank { "Needs you" }))
         if (items.isEmpty()) list.addView(plainCard(needs.optString("line").ifBlank { "Nothing needs you right now." }), margins(bottom = 10))
         else list.addView(needsCard(items, lines), margins(bottom = 10))
+        // Chat questions need him too, so they sit with Needs you, above the calendar and the overnight summary.
+        if (chats.isNotEmpty()) {
+            list.addView(section(NudgesLogic.chatsTitle(chats.size)))
+            list.addView(chatsCard(), margins(bottom = 10))
+        }
         val cal = today.optJSONObject("calendar")
         if (cal != null) {
             val ca = cal.optJSONArray("lines")
@@ -1428,10 +1438,6 @@ class NudgesTab(private val host: MainActivity) : Tab {
             else list.addView(calendarCard(calLines), margins(bottom = 10))
         }
         today.optJSONObject("overnight")?.let { list.addView(overnightCard(it), margins(top = 4, bottom = 10)) }
-        if (chats.isNotEmpty()) {
-            list.addView(section(NudgesLogic.chatsTitle(chats.size)))
-            list.addView(chatsCard(), margins(bottom = 10))
-        }
         drawTexts(json)
         if (sources.isNotEmpty()) list.addView(sourcesCard(), margins(top = 10, bottom = 4))
     }
@@ -1616,11 +1622,12 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val row = Ui.hbox(host).apply { setPadding(Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 8), Ui.dp(host, 2)) }
             val w = Ui.vbox(host)
             w.addView(Ui.text(host, sample.title.ifBlank { "An email" }, 15f * scale, pal.ink, maxLines = 2))
-            if (sampleLine.isNotBlank()) w.addView(small(sampleLine))
+            if (sampleLine.isNotBlank()) w.addView(readable(sampleLine))
             row.addView(w, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             sample.options.firstOrNull { it.key == "needs" }?.let { back ->
                 row.addView(Ui.button(host, back.label, "text", compact = true) { bringBack(sample) }.apply {
-                    contentDescription = "${back.label}: ${sample.title}. ${back.outcome}"
+                    contentDescription = listOf("${back.label}: ${sample.title}.", sampleLine.trimEnd('.') + ".", back.outcome)
+                        .filter { it.isNotBlank() && it != "." }.joinToString(" ")
                 })
             }
             col.addView(row)
@@ -1629,9 +1636,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
         if (rule != null) col.addView(Ui.button(host, "Change rule", "text", compact = true) { openRule(rule) }.apply {
             contentDescription = "Change the ${g.name} rule"
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = Ui.dp(host, 6)
+            marginStart = Ui.dp(host, 2)   // the text button's own padding brings its words to the 18 dp inset
         })
-        col.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 6)))
+        else col.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 10)))
         card.addView(col)
         return card
     }
@@ -1691,7 +1698,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         })
         col.addView(Ui.text(host, w.optString("line"), 14f * scale, pal.ink).apply { setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f) })
         val note = w.optString("note")
-        if (note.isNotBlank()) col.addView(small(note))
+        if (note.isNotBlank()) col.addView(readable(note))
         card.addView(col)
         return card
     }
@@ -1701,7 +1708,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         val sheet = BottomSheetDialog(host)
         val box = Ui.vbox(host, 20, 18)
         box.addView(Ui.text(host, "Your rules", 22f * scale, pal.ink, bold = true).apply { isAccessibilityHeading = true })
-        box.addView(small("Each one is something you said. Tap one to change it."))
+        box.addView(readable("Each one is something you said. Tap one to change it."))
         for (r in partRules) {
             val row = Ui.hbox(host).apply {
                 setPadding(0, Ui.dp(host, 10), 0, Ui.dp(host, 10))
@@ -1740,7 +1747,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         }
         head.addView(onSwitch)
         box.addView(head)
-        box.addView(small(listOf(r.from, r.used).filter { it.isNotBlank() }.joinToString(" ")))
+        box.addView(readable(listOf(r.from, r.used).filter { it.isNotBlank() }.joinToString(" ")))
         val group = RadioGroup(host).apply { orientation = RadioGroup.VERTICAL; setPadding(0, Ui.dp(host, 6), 0, 0) }
         val ids = HashMap<Int, String>()
         for (c in r.choices) {
@@ -1777,7 +1784,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             setPadding(0, Ui.dp(host, 8), 0, 0)
         }
         box.addView(error)
-        box.addView(small(r.saved.ifBlank { "Saving tells a nudges worker to set it. Nothing changes in Gmail from this tap." }).apply { maxLines = 4 })
+        box.addView(readable(r.saved.ifBlank { "Saving tells a nudges worker to set it. Nothing changes in Gmail from this tap." }).apply { maxLines = 4 })
         val actions = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 14), 0, 0) }
         actions.addView(Ui.button(host, "All rules ›", "text", compact = true) { sheet.dismiss(); openAllRules() })
         actions.addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))

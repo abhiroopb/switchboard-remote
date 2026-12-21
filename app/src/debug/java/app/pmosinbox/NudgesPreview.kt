@@ -207,12 +207,17 @@ object NudgesPreview {
     private fun option(key: String, label: String, outcome: String) =
         JSONObject().put("key", key).put("label", label).put("outcome", outcome)
 
-    private fun doneItem(id: String, title: String, group: String, line: String): JSONObject {
+    /** [stays]: a Needs you email, never moved, so its card has no Bring back (nudge_parts.needs_card). */
+    private fun doneItem(id: String, title: String, group: String, line: String, stays: Boolean = false): JSONObject {
+        val own = option("own", "Type what to do", "Like \u201carchive it\u201d. Done to this email now.")
+        val next = if (stays) "**Then:** Reply in Gmail, nothing is sent for you. When it no longer needs you, type " +
+            "\u201cleave it alone\u201d or \u201carchive it\u201d here and it leaves Today."
+            else "**Then:** Bring back puts it back as it was."
         val brief = JSONObject().put("title", title).put("summary", "An invented email for the preview.")
-            .put("happened", JSONArray().put("**Group:** $group.")).put("next", "**Then:** Bring back puts it back as it was.")
+            .put("happened", JSONArray().put("**Came:** Mon Dec 21, 7:40 AM MYT.").put("**Group:** $group.")).put("next", next)
             .put("verbatim", "").put("details", "- **Group:** $group").put("shaped", true)
-            .put("options", JSONArray().put(option("needs", "Bring back", "Back in your Inbox with its labels from before. Saved copies stay."))
-                .put(option("own", "Type what to do", "Like \u201carchive it\u201d. Done to this email now.")))
+            .put("options", if (stays) JSONArray().put(own) else JSONArray()
+                .put(option("needs", "Bring back", "Back in your Inbox with its labels from before. Saved copies stay.")).put(own))
         return JSONObject().put("id", id).put("kind", group).put("kind_name", group).put("bucket", "done").put("label", "")
             .put("why", "").put("received", "Mon Dec 21, 7:40 AM MYT").put("title", title).put("summary", "").put("meta", "")
             .put("link", "").put("pending", false).put("from", "example.com").put("sensitive", false).put("readable", false)
@@ -230,8 +235,8 @@ object NudgesPreview {
                 .put(option("me", "That was me", "Counts as read. It moves on as its rule says: security alerts go to Gmail Trash."))
                 .put(option("not-me", "Not me", "Stays in your Inbox. CoS gets a note to help you secure the account."))))
         val needs = JSONArray()
-            .put(doneItem("done-p20", "Sam at Northwind wants an onsite time", "Needs you", "Needs you · Mon Dec 21, 7:40 AM MYT"))
-            .put(doneItem("done-p21", "Landscaping invoice, \$120", "Needs your call", "Needs your call · bill or receipt?"))
+            .put(doneItem("done-p20", "Sam at Northwind wants an onsite time", "Needs you", "Mon Dec 21, 7:40 AM MYT · reply in Gmail", stays = true))
+            .put(doneItem("done-p21", "Landscaping invoice, \$120", "Needs your call", "Your call · Mon Dec 21, 6:55 AM MYT", stays = true))
         val today = JSONObject().put("count", needs.length() + if (alertSaid.containsKey(SIGNIN)) 0 else 1).put("alerts", alerts)
             .put("needs", JSONObject().put("title", "Needs you · ${needs.length()}").put("items", needs).put("line", ""))
             .put("calendar", JSONObject().put("title", "Today").put("line", "").put("lines", JSONArray()
@@ -355,7 +360,7 @@ object NudgesPreview {
                 if (body.optString("key") != SIGNIN || alertSaid.containsKey(SIGNIN) && body.optString("said") == "me")
                     return 409 to JSONObject().put("ok", false).put("error", "That alert is already answered. Pull down to refresh.")
                 alertSaid[SIGNIN] = body.optString("said")
-                200 to JSONObject().put("ok", true).put("line", if (body.optString("said") == "me") "Thanks. It moves on as its rule says." else "It stays in your Inbox. CoS has it.")
+                200 to JSONObject().put("ok", true).put("line", if (body.optString("said") == "me") "Marked as you. It leaves Today and moves on as its alerts rule says." else "It stays in your Inbox. CoS has it.")
             }
             NudgesParts.RULE -> {
                 ruleSet[body.optString("group")] = body
