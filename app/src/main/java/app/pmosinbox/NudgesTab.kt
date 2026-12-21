@@ -169,9 +169,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
         draw(json)
         detail?.let { d -> if (d.item.chat) chats.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
         detail?.let { d -> if (NudgesLogic.isText(d.item.id)) texts.firstOrNull { it.id == d.item.id }?.let { d.update(it) } }
-        // A page whose run was redone shows the new run's emails.
+        // A page whose run was redone shows the new run's emails. A Done page's run_at is the Done run's, never the
+        // test set's, so comparing the two would reset it to its first page on every update (code review, 1.9.3).
         val run = json.optJSONObject("backlog")?.optString("run_at").orEmpty()
-        page?.let { if (it.runAt.isNotEmpty() && it.runAt != run) it.load(reset = true) }
+        page?.let { if (it.bucket != "done" && it.runAt.isNotEmpty() && it.runAt != run) it.load(reset = true) }
     }
 
     private fun clockOf(at: Long): String {
