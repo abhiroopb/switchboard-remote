@@ -951,8 +951,19 @@ class InboxTab(private val host: MainActivity) : Tab {
         describe(false)
         ViewCompat.replaceAccessibilityAction(row, AccessibilityActionCompat.ACTION_CLICK, "Send this option", null)
         row.setOnClickListener { sendOption(item, o) }
-        return row
+        // 1.9.3 (rt-4b4b0b517dfa): the option's pictures as thumbnails right under it, outside the row, so a tap on a
+        // picture opens it full size and never sends the option.
+        val pics = if (compact) emptyList() else CardMedia.forOption(CardMedia.parse(item), o.optString("letter"))
+        if (pics.isEmpty()) return row
+        return Ui.vbox(host).apply {
+            addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(CardMedia.strip(host, pal, pics, scale))
+        }
     }
+
+    /** The card's own pictures (no option letter), as thumbnails (1.9.3, rt-4b4b0b517dfa); null when it has none. */
+    private fun cardPictures(item: JSONObject): View? =
+        CardMedia.cardLevel(CardMedia.parse(item)).takeIf { it.isNotEmpty() }?.let { CardMedia.strip(host, pal, it, scale) }
 
     /**
      * The More link under a cut option text (1.8.3, see [MoreLink]): flush with the text's left edge, one line high,
@@ -1256,6 +1267,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             box.addView(BriefCard.build(host, pal, shown, scale, { host.openLink(it) }, opts,
                 { o: JSONObject -> optionRow(item, o, opts, compact = false).apply { layoutParams = rowLp() } },
                 optionsTitle = "Options", foldKey = key, openFolds = detailsOpen))
+            cardPictures(item)?.let { box.addView(it) }
             if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
             // The card's links sit above the fold as chips (code review: link first), so the fold drops the laptop's
             // leading "**Open:** ..." line, which is there for older apps.
@@ -1276,6 +1288,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             val note = item.optString("note")
             if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
             if (isDone(item)) box.addView(links(item))
+            cardPictures(item)?.let { box.addView(it) }
             if (opts.isNotEmpty()) box.addView(section("Your options"))
             for (o in opts) box.addView(optionRow(item, o, opts, compact = false), rowLp())
             box.addView(actionRow(item))
