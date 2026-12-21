@@ -213,6 +213,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
         drawNote()
         val backlog = json.optJSONObject("backlog") ?: JSONObject()
         val total = backlog.optInt("total")
+        // 1.9.3: Done today first, the first thing on the tab (rt-653a6d27828a).
+        val (done, rest) = NudgesLogic.splitDone(buckets(backlog.optJSONArray("buckets")))
+        for (b in done) list.addView(bucketCard(b), margins(top = 4, bottom = 10))
         list.addView(Ui.text(host, "Backlog", 22f * scale, pal.ink, bold = true).apply {
             isAccessibilityHeading = true
             setPadding(Ui.dp(host, 6), Ui.dp(host, 6), Ui.dp(host, 6), 0)
@@ -244,7 +247,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             return
         }
         list.addView(section("What your rules would do · ${NudgesLogic.emails(total)}"))
-        for (b in NudgesLogic.shownBuckets(buckets(backlog.optJSONArray("buckets")))) list.addView(bucketCard(b), margins(bottom = 10))
+        for (b in rest) list.addView(bucketCard(b), margins(bottom = 10))
     }
 
     private fun askOf(json: JSONObject): NudgesLogic.Ask? {
@@ -1182,7 +1185,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 val k = ks!!.optJSONObject(j) ?: return@mapNotNull null
                 NudgesLogic.Kind(k.optString("kind"), k.optString("name").ifBlank { k.optString("kind") }, k.optInt("count"))
             }
-            NudgesLogic.Bucket(o.optString("bucket"), o.optString("name"), o.optString("help"), o.optInt("count"), o.optInt("wrong"), kinds)
+            NudgesLogic.Bucket(o.optString("bucket"), o.optString("name"), o.optString("help"), o.optInt("count"), o.optInt("wrong"), kinds,
+                done = o.optBoolean("done"))
         }
 
     private fun parseItems(arr: JSONArray?, chat: Boolean = false): List<NudgesLogic.Item> =

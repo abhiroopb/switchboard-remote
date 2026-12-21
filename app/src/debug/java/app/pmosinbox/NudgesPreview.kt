@@ -168,6 +168,12 @@ object NudgesPreview {
             buckets.put(JSONObject().put("bucket", b).put("name", name).put("help", help).put("count", mine.size)
                 .put("wrong", mine.count { covering(it) != null }).put("kinds", kinds))
         }
+        // 1.9.3: Done today, sent last like any later bucket; the app draws it first (rt-653a6d27828a).
+        val done = MAIL.filter { it.bucket == "archive" }
+        buckets.put(JSONObject().put("bucket", "done").put("name", "Done today").put("done", true)
+            .put("help", "Your ${done.size} Inbox emails, handled for real in Gmail: ${done.size} done, 0 left for you. Open any one to bring it back or type what to do.")
+            .put("count", done.size).put("wrong", 0)
+            .put("kinds", JSONArray().put(JSONObject().put("kind", "archive").put("name", "Digest").put("count", done.size))))
         val skipped = MAIL.filter { it.bucket in setOf("archive", "label") && covering(it) != null }
         val (archive, label) = counts()
         val ask = JSONObject().put("key", "labels").put("title", "Turn on labels and archive").put("button", "Turn on labels and archive")
@@ -202,7 +208,7 @@ object NudgesPreview {
         val bucket = q["bucket"].orEmpty()
         val kind = q["kind"].orEmpty()
         asks++
-        val rows = MAIL.filter { it.bucket == bucket && (kind.isEmpty() || it.kind == kind) }
+        val rows = MAIL.filter { it.bucket == (if (bucket == "done") "archive" else bucket) && (kind.isEmpty() || it.kind == kind || bucket == "done") }
         val arr = JSONArray()
         var pending = 0
         for (m in rows) {
@@ -222,7 +228,7 @@ object NudgesPreview {
                 .put("web_link", "https://mail.google.com/mail/u/0/#all/${m.id}")
                 .put("answered", answers[m.id]?.let { JSONObject().put("text", it).put("at", "x") } ?: JSONObject.NULL)
         }
-        return JSONObject().put("bucket", bucket).put("name", BUCKETS.first { it.first == bucket }.second).put("kind", kind)
+        return JSONObject().put("bucket", bucket).put("name", BUCKETS.firstOrNull { it.first == bucket }?.second ?: "Done today").put("kind", kind)
             .put("offset", 0).put("total", rows.size).put("next", JSONObject.NULL).put("pending", pending).put("run_at", RUN_AT)
             .put("items", arr).put("version", Integer.toHexString(arr.toString().hashCode()))
     }

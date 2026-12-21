@@ -38,7 +38,9 @@ object NudgesLogic {
 
     data class Kind(val kind: String, val name: String, val count: Int)
     data class Bucket(val bucket: String, val name: String, val help: String, val count: Int, val wrong: Int,
-                      val kinds: List<Kind>)
+                      val kinds: List<Kind>,
+                      /** 1.9.3: the laptop's Done today bucket (`"done": true`), drawn first in the tab. */
+                      val done: Boolean = false)
     data class Ask(val key: String, val title: String, val button: String, val body: String, val state: String,
                    val line: String, val runAt: String, val archive: Int = -1, val label: Int = -1, val skipped: Int = -1)
     data class Choice(val key: String, val name: String)
@@ -63,6 +65,13 @@ object NudgesLogic {
     fun shownBuckets(all: List<Bucket>): List<Bucket> =
         BUCKETS.mapNotNull { b -> all.firstOrNull { it.bucket == b } }.filter { it.count > 0 } +
             all.filter { it.bucket !in BUCKETS && it.count > 0 }
+
+    /**
+     * 1.9.3 (rt-653a6d27828a; Abhi, Mon Dec 21 2026 ~12:00 PM MYT: "Where is the list of nudges to review? The nudges
+     * tab has the full backlog"): the Done today bucket goes on top of the tab, above the chats and texts, and the
+     * rest stay where they were. First the Done ones, then the others, each in shownBuckets order.
+     */
+    fun splitDone(all: List<Bucket>): Pair<List<Bucket>, List<Bucket>> = shownBuckets(all).partition { it.done }
 
     /** "Label and archive · 9" for the bucket's heading. */
     fun bucketTitle(b: Bucket): String = "${b.name} · ${b.count}"

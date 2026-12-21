@@ -28,6 +28,16 @@ class NudgesLogicTest {
         assertEquals(listOf("flag", "new"), got.map { it.bucket })
     }
 
+    @Test fun doneTodayComesFirstAndTheRestKeepTheirOrder() {
+        val done = bucket("done", 36).copy(done = true)
+        val (first, rest) = NudgesLogic.splitDone(listOf(bucket("testset", 690), done, bucket("flag", 2), bucket("leave", 0)))
+        assertEquals(listOf("done"), first.map { it.bucket })
+        assertEquals(listOf("flag", "testset"), rest.map { it.bucket })
+        val (none, all) = NudgesLogic.splitDone(listOf(bucket("g-call", 3), bucket("done", 0).copy(done = true)))
+        assertEquals(emptyList<String>(), none.map { it.bucket })   // an empty Done today is left out, as any bucket
+        assertEquals(listOf("g-call"), all.map { it.bucket })
+    }
+
     @Test fun bucketLines() {
         assertEquals("ARCHIVE · 9", NudgesLogic.bucketTitle(bucket("archive", 9)))
         assertEquals("3 kinds · 1 marked Wrong", NudgesLogic.bucketLine(bucket("archive", 9, wrong = 1, kinds = 3)))
