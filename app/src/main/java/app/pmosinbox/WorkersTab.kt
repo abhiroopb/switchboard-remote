@@ -20,6 +20,7 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -340,6 +341,15 @@ class WorkersTab(private val host: MainActivity) : Tab {
                     "${queue.size} waiting · ${json.optInt("cap", 0).takeIf { it > 0 }?.let { "$it workers at a time" } ?: "in order"}"
                 for (q in shown) list.addView(swipeable(q, queueCard(q, now)))
                 hiddenFooter(queue)
+                // Batch 2 (rt-8d9e79bee53a, protocol 17): what PM OS will start later, under the queue, so the
+                // segment row keeps its three buttons. An older laptop sends no `scheduled` and nothing shows.
+                if (json.has("scheduled")) {
+                    val scheduled = arr(json, "scheduled")
+                    list.addView(section(ScheduleLogic.sectionNote(scheduled.size)).apply {
+                        setPadding(Ui.dp(host, 6), Ui.dp(host, 18), 0, Ui.dp(host, 2))
+                    })
+                    for (s in scheduled) list.addView(wrap(scheduledCard(s, now)))
+                }
             }
             else -> {
                 val launches = json.optJSONArray("launches") ?: JSONArray()
@@ -489,6 +499,78 @@ class WorkersTab(private val host: MainActivity) : Tab {
         c.contentDescription = "Number ${q.optInt("position")} in the queue: ${q.optString("name")}. ${q.optString("why")}"
         c.setOnClickListener { queueSheet(q) }
         return c
+    }
+
+    /** Batch 2 (rt-8d9e79bee53a): one entry PM OS will start later (worker_schedule.py on the laptop). */
+    private fun scheduledCard(s: JSONObject, now: java.time.Instant): MaterialCardView {
+        val c = Ui.card(host, pal)
+        val body = Ui.vbox(host, 16, 12)
+        body.addView(Ui.text(host, who(s), 13f * scale, pal.muted, bold = true, maxLines = 1))
+        body.addView(mainLine(s.optString("title").ifBlank { "Scheduled work" }))
+        val desc = s.optString("description")
+        if (desc.isNotBlank() && desc != s.optString("title")) body.addView(small(desc, pal.muted, 14f, 2))
+        val due = s.optString("due_at")
+        val tick = s.optInt("tick_minutes", ScheduleLogic.TICK_MIN)
+        val state = s.optString("state")
+        body.addView(clock(small("", pal.ink, 14f, 1)) {
+            ScheduleLogic.whenLine(state, due, tick, java.time.Instant.now(), java.time.ZoneId.systemDefault())
+        })
+        if (s.optBoolean("from_phone")) body.addView(Ui.pill(host, "Run later from Switchboard", pal.accentContainer, pal.onAccentContainer).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 6) }
+        })
+        body.addView(idLine(s))
+        c.addView(body)
+        c.contentDescription = "Scheduled: ${s.optString("title")}. " +
+            ScheduleLogic.whenLine(state, due, tick, now, java.time.ZoneId.systemDefault())
+        c.setOnClickListener { scheduledSheet(s) }
+        return c
+    }
+
+    private fun scheduledSheet(s: JSONObject) {
+        if (!host.canShowDialog()) return
+        val sheet = BottomSheetDialog(host)
+        val body = Ui.vbox(host, 20, 16)
+        body.addView(Ui.text(host, who(s), 18f, pal.ink, bold = true, maxLines = 2))
+        body.addView(section("What it will do"))
+        body.addView(Ui.text(host, s.optString("description").ifBlank { s.optString("title") }, 15f * scale, pal.ink))
+        body.addView(section("When"))
+        body.addView(Ui.text(host, ScheduleLogic.whenLine(s.optString("state"), s.optString("due_at"),
+            s.optInt("tick_minutes", ScheduleLogic.TICK_MIN), java.time.Instant.now(), java.time.ZoneId.systemDefault()) + ".",
+            15f * scale, pal.ink))
+        s.optString("mode").takeIf { it.isNotBlank() }?.let {
+            body.addView(section("Mode"))
+            body.addView(Ui.text(host, it.replaceFirstChar { ch -> ch.uppercase() }, 15f * scale, pal.ink))
+        }
+        if (s.optBoolean("can_cancel")) {
+            body.addView(Ui.button(host, "Cancel this start", "tonal", R.drawable.ic_close) {
+                host.track(MaterialAlertDialogBuilder(host)
+                    .setTitle("Cancel this scheduled start?")
+                    .setMessage("It won't start. The brief is not kept on the phone.")
+                    .setPositiveButton("Cancel it") { _, _ -> sheet.dismiss(); cancelScheduled(s.optString("id")) }
+                    .setNegativeButton("Keep", null)
+                    .show())
+            }.apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = Ui.dp(host, 16) })
+        } else if (!s.optBoolean("from_phone")) {
+            body.addView(Ui.text(host, "PM OS scheduled this one. Ask CoS to change it.", 13f, pal.muted).apply {
+                setPadding(0, Ui.dp(host, 12), 0, 0)
+            })
+        }
+        sheet.setContentView(ScrollView(host).apply { addView(body) })
+        host.track(sheet).show()
+    }
+
+    private fun cancelScheduled(id: String) {
+        Thread {
+            val (code, json) = try {
+                host.api.postJson("/api/workers/scheduled/cancel", JSONObject().put("id", id), 20)
+            } catch (e: Exception) {
+                0 to JSONObject().put("text", "Not cancelled: cannot reach the laptop.")
+            }
+            host.runOnUiThread {
+                host.snack(frame, json.optString("text").ifBlank { if (code == 200) "Cancelled." else "Not cancelled (HTTP $code)." })
+                poller.now()
+            }
+        }.start()
     }
 
     private fun hiddenNote(body: LinearLayout, o: JSONObject) {
@@ -863,6 +945,66 @@ class WorkersTab(private val host: MainActivity) : Tab {
             setTextColor(pal.ink)
         }
         box.addView(saveDefault)
+        // Batch 2 (rt-8d9e79bee53a, laptop protocol 17): Plan first and Run later. Shown only when the laptop's
+        // Workers lists carry `scheduled`: an older laptop would ignore both and start the worker at once.
+        val batch2 = last?.has("scheduled") == true
+        var startButton: MaterialButton? = null
+        val planFirst = MaterialSwitch(host).apply {
+            text = "Plan first"
+            textSize = 16f
+            setTextColor(pal.ink)
+            minHeight = Ui.touch(host)
+            visibility = if (batch2) View.VISIBLE else View.GONE
+        }
+        box.addView(planFirst)
+        val planNote = Ui.text(host, "It's asked to send its plan to your Inbox and wait for your Go before it changes anything.",
+            13f, pal.muted).apply { visibility = View.GONE }
+        box.addView(planNote)
+        planFirst.setOnCheckedChangeListener { _, on -> planNote.visibility = if (on) View.VISIBLE else View.GONE }
+        val runLater = MaterialSwitch(host).apply {
+            text = "Run later"
+            textSize = 16f
+            setTextColor(pal.ink)
+            minHeight = Ui.touch(host)
+            visibility = if (batch2) View.VISIBLE else View.GONE
+        }
+        box.addView(runLater)
+        var runAt = ScheduleLogic.suggested(java.time.ZonedDateTime.now())
+        val whenError = Ui.text(host, "", 13f, pal.error).apply { visibility = View.GONE }
+        lateinit var whenButton: MaterialButton
+        fun showWhen() {
+            whenButton.text = ScheduleLogic.label(runAt, java.time.Instant.now())
+            val why = ScheduleLogic.refusal(runAt, java.time.ZonedDateTime.now())
+            whenError.text = why ?: ""
+            whenError.visibility = if (why != null && runLater.isChecked) View.VISIBLE else View.GONE
+        }
+        whenButton = Ui.button(host, "", "tonal", R.drawable.ic_schedule, compact = true) {
+            val now = java.time.ZonedDateTime.now()
+            val date = android.app.DatePickerDialog(host, { _, y, m, d ->
+                host.track(android.app.TimePickerDialog(host, { _, h, min ->
+                    runAt = java.time.ZonedDateTime.of(y, m + 1, d, h, min, 0, 0, java.time.ZoneId.systemDefault())
+                    showWhen()
+                }, runAt.hour, runAt.minute, android.text.format.DateFormat.is24HourFormat(host)).apply {
+                    setTitle("Start at")
+                }).show()
+            }, runAt.year, runAt.monthValue - 1, runAt.dayOfMonth)
+            date.datePicker.minDate = now.toInstant().toEpochMilli() - 60_000
+            date.datePicker.maxDate = now.plusDays(ScheduleLogic.LATEST_DAYS).toInstant().toEpochMilli()
+            host.track(date).show()
+        }.apply { visibility = View.GONE }
+        box.addView(whenButton)
+        box.addView(whenError)
+        box.addView(Ui.text(host, "It starts within ${ScheduleLogic.TICK_MIN} minutes of the time you pick, " +
+            "through the router like any other start.", 13f, pal.muted).also { hint ->
+            hint.visibility = View.GONE
+            runLater.setOnCheckedChangeListener { _, on ->
+                whenButton.visibility = if (on) View.VISIBLE else View.GONE
+                hint.visibility = whenButton.visibility
+                startButton?.text = if (on) "Schedule" else "Start"
+                showWhen()
+            }
+        })
+        showWhen()
         // Images go with the brief (rt-b7265fdc4a3d): the worker gets one line per image naming its path on the laptop.
         val holder = android.widget.FrameLayout(host)
         draftStrip = { holder.removeAllViews(); holder.addView(draftImages.strip()) }
@@ -919,20 +1061,32 @@ class WorkersTab(private val host: MainActivity) : Tab {
             val text = brief.text?.toString()?.trim() ?: ""
             if (text.isEmpty()) { briefLayout.error = "Write what the worker should do."; return@button }
             if (text.length > 4000) { briefLayout.error = "Keep it under 4,000 characters."; return@button }
+            val later = if (batch2 && runLater.isChecked) runAt else null
+            if (later != null) {
+                val why = ScheduleLogic.refusal(later, java.time.ZonedDateTime.now())
+                if (why != null) { showWhen(); return@button }
+            }
+            val plan = batch2 && planFirst.isChecked
             val slug = slugs.getOrElse(chosen) { "" }
             val where = if (slug.isEmpty()) "the workstream the router picks" else labels[chosen]
             val n = draftImages.items.size
             val pics = if (n == 0) "" else "\n\n+ $n image${if (n > 1) "s" else ""}"
             val mode = pickedMode()
-            val save = mode != null && saveDefault.isChecked && saveDefault.visibility == View.VISIBLE
+            // A scheduled start never saves the workstream default: nothing has started yet (the laptop agrees).
+            val save = later == null && mode != null && saveDefault.isChecked && saveDefault.visibility == View.VISIBLE
             val onMode = ModesLogic.confirmLine(mode, save).let { if (it.isEmpty()) "" else "\n$it" }
+            val extra = ScheduleLogic.confirmLines(later, plan, java.time.Instant.now()).let { if (it.isEmpty()) "" else "\n$it" }
+            val verb = if (later != null) "Schedule" else "Start"
             host.track(MaterialAlertDialogBuilder(host)
-                .setTitle("Start this worker?")
-                .setMessage("In $where:$onMode\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
-                .setPositiveButton("Start") { _, _ -> started = true; d.dismiss(); launch(text, slug, where, mode?.name ?: "", save) }
+                .setTitle("$verb this worker?")
+                .setMessage("In $where:$onMode$extra\n\n${text.take(600)}${if (text.length > 600) "…" else ""}$pics")
+                .setPositiveButton(verb) { _, _ ->
+                    started = true; d.dismiss()
+                    launch(text, slug, where, mode?.name ?: "", save, plan, later?.let { ScheduleLogic.iso(it) } ?: "")
+                }
                 .setNegativeButton("Edit", null)
                 .show())
-        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = Ui.dp(host, 8) })
+        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = Ui.dp(host, 8); startButton = this })
         box.addView(actions)
         d.setContentView(ScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 40)); clipToPadding = false })
         d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
@@ -942,14 +1096,15 @@ class WorkersTab(private val host: MainActivity) : Tab {
         brief.requestFocus()
     }
 
-    private fun launch(brief: String, slug: String, where: String, mode: String = "", saveDefault: Boolean = false) {
+    private fun launch(brief: String, slug: String, where: String, mode: String = "", saveDefault: Boolean = false,
+                       planFirst: Boolean = false, runAt: String = "") {
         frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
         val images = draftImages.items.toList()
         // 1.8.4 (rt-24fa529a1991): a client id, so a start the laptop took just as the link dropped never starts twice,
         // and a start held on the phone while the laptop is out of reach.
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         val hold = {
-            val body = withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault)
+            val body = withBatch2(withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault), planFirst, runAt)
             val why = host.outbox.hold("launch", "/api/workers/new", body, "New worker in $where", "brief", images.map { it.jpeg })
             if (why == null) { draftImages.clear(); draft = ""; host.snack(frame, HELD) }
             else { draft = brief; host.snack(frame, why) }
@@ -959,7 +1114,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
             var offline = false
             val (code, json) = try {
                 val ids = draftImages.upload(images)   // each image once, even when the start is retried
-                val body = withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault)
+                val body = withBatch2(withMode(JSONObject().put("brief", brief).put("workstream", slug).put("client_id", clientId), mode, saveDefault), planFirst, runAt)
                 if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
                 host.api.postJson("/api/workers/new", body, 20)
             } catch (e: Api.Failed) {
@@ -974,6 +1129,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 if (offline) { hold(); poller.now(); return@runOnUiThread }
                 if (code == 202) draftImages.clear()
                 draft = if (code == 202) "" else brief
+                if (code == 202 && json.optString("state") == "scheduled") host.snack(frame, json.optString("text").ifBlank { "Scheduled." })
                 if (code != 202) {
                     val why = json.optString("text").ifBlank {
                         if (code == 404) "The laptop is still on the older server. Try again once it updates." else "Not started (HTTP $code)."
@@ -992,6 +1148,14 @@ class WorkersTab(private val host: MainActivity) : Tab {
             body.put("mode", mode)
             if (saveDefault) body.put("save_default", true)
         }
+        return body
+    }
+
+    /** Batch 2 (rt-8d9e79bee53a, protocol 17): Plan first and Run later ride with the start only when on, so a plain
+     *  start is the request an older laptop always saw. */
+    private fun withBatch2(body: JSONObject, planFirst: Boolean, runAt: String): JSONObject {
+        if (planFirst) body.put("plan_first", true)
+        if (runAt.isNotBlank()) body.put("run_at", runAt)
         return body
     }
 

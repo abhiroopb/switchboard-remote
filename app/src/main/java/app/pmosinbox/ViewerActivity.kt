@@ -141,6 +141,10 @@ class ViewerActivity : LockedActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Batch 2 (rt-8d9e79bee53a): comment on the whole note; Comment in the selection bar quotes the words picked.
+        if (intent.getStringExtra(EXTRA_KIND) == "note") {
+            bar.addView(Ui.iconButton(this, R.drawable.ic_chat, "Comment on this note") { comment("") })
+        }
         // 1.5.4: share what is on screen (a note's text, an image, a PDF, a compare page's images).
         bar.addView(Ui.iconButton(this, R.drawable.ic_share, "Share") { shareCurrent() })
         root.addView(bar)
@@ -169,6 +173,51 @@ class ViewerActivity : LockedActivity() {
         super.onDestroy()
     }
 
+    /** One comment sheet per note on screen, so a comment that did not send is still there when it opens again. */
+    private var comments: Pair<String, CommentSheet>? = null
+
+    /** Batch 2 (rt-8d9e79bee53a): the comment sheet for the note on screen, quoting `selected` when given. */
+    private fun comment(selected: String) {
+        val ref = Share.refOf(web?.url) ?: Share.refOf(intent.getStringExtra(EXTRA_PATH)) ?: return
+        val sheet = comments?.takeIf { it.first == ref }?.second ?: CommentSheet(this, api, ref, body).also { comments = ref to it }
+        sheet.show(selected)
+    }
+
+    /** A Markdown note's /view page: the laptop escapes every bit of HTML in it, so it holds no script of its own. */
+    private fun isMarkdownView(url: String?): Boolean {
+        val u = url?.let { android.net.Uri.parse(it) } ?: return false
+        return LinkRouter.sameOrigin(url, prefs.host, prefs.port) && u.path == "/view" &&
+            (u.getQueryParameter("ref") ?: "").lowercase().endsWith(".md")
+    }
+
+    /**
+     * Comment in the selection bar: the selected words, read with one `getSelection()` call. The page runs with
+     * script off (security review, 1.2), so script is on only for that call and off again in its answer, or after
+     * two seconds if no answer comes. Only on a Markdown note's page (security review, batch 2): the responses the
+     * viewer builds drop the laptop's CSP header, and a worker-made .html page linked from a note could carry script
+     * that would run in that moment. Anywhere else the sheet opens with no quote and script stays off.
+     */
+    private fun commentOnSelection(mode: android.view.ActionMode) {
+        val w = web ?: return
+        if (!isMarkdownView(w.url)) {
+            mode.finish()
+            comment("")
+            return
+        }
+        var done = false
+        val finish = { result: String? ->
+            if (!done) {
+                done = true
+                w.settings.javaScriptEnabled = false
+                mode.finish()
+                comment(CommentLogic.quoteFromJs(result))
+            }
+        }
+        w.settings.javaScriptEnabled = true
+        w.evaluateJavascript("(function(){var s=window.getSelection();return s?String(s):''})()") { finish(it) }
+        w.postDelayed({ finish(null) }, 2000)
+    }
+
     /** The file on screen: the page the viewer navigated to (a relative link inside a note), else the one it opened. */
     private fun shareCurrent() {
         val ref = Share.refOf(web?.url) ?: Share.refOf(intent.getStringExtra(EXTRA_PATH)) ?: return
@@ -187,7 +236,11 @@ class ViewerActivity : LockedActivity() {
     }
 
     private fun showPage(url: String) {
-        val w = WebView(this)
+        val w = CommentWebView(this)
+        if (intent.getStringExtra(EXTRA_KIND) == "note") {
+            w.onComment = { mode -> commentOnSelection(mode) }
+            w.canComment = { isMarkdownView(w.url) }
+        }
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, false)
         w.settings.apply {
             javaScriptEnabled = false
