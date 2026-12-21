@@ -100,4 +100,39 @@ class InboxTabsTest {
         }
         assertEquals("Nothing saved for later", InboxTabs.empty("do_later").first)
     }
+
+    // 1.9.3 (rt-ef5d52d82608; Abhi: "The tabs don't fit"): three tabs that share the row.
+    @Test fun threeTabsWhenTheLaptopSendsThem() {
+        assertTrue(InboxTabs.isTabs3(true, listOf("action", "read", "later", "other")))
+        assertFalse(InboxTabs.isTabs3(false, listOf("action", "read", "later", "other")))
+        assertFalse(InboxTabs.isTabs3(true, listOf("action", "read", "coming", "do_later", "other")))
+        assertEquals(listOf("action", "to_read", "later"), InboxTabs.order(true))
+        assertEquals(InboxTabs.ORDER, InboxTabs.order(false))
+        assertEquals("Later", InboxTabs.LABELS[InboxTabs.LATER_ALL])
+    }
+
+    @Test fun aTabFromTheOtherLayoutLandsOnItsNearest() {
+        assertEquals(InboxTabs.LATER_ALL, InboxTabs.settle(InboxTabs.COMING, three = true))
+        assertEquals(InboxTabs.LATER_ALL, InboxTabs.settle(InboxTabs.LATER, three = true))
+        assertEquals(InboxTabs.READ, InboxTabs.settle(InboxTabs.OTHER, three = true))
+        assertEquals(InboxTabs.LATER_ALL, InboxTabs.settle(InboxTabs.TODO_LIST, three = true))
+        assertEquals(InboxTabs.READ_LIST, InboxTabs.settle(InboxTabs.READ_LIST, three = true))
+        assertEquals(InboxTabs.COMING, InboxTabs.settle(InboxTabs.LATER_ALL))
+        assertEquals(InboxTabs.ACTION, InboxTabs.settle("nonsense", three = true))
+    }
+
+    @Test fun readOpensFromToReadAndGoesBackThere() {
+        assertEquals(InboxTabs.READ, InboxTabs.parentOf(InboxTabs.READ_LIST, three = true))
+        assertEquals(InboxTabs.OTHER, InboxTabs.parentOf(InboxTabs.READ_LIST))
+        assertEquals("Back to To read", InboxTabs.backTo(true))
+        assertEquals("Back to Other", InboxTabs.backTo(false))
+        assertEquals("Later, 24 cards, tab 3 of 3", InboxTabs.spoken("Later", 24, 2, of = 3))
+    }
+
+    @Test fun laterFoldsInOrderWithWaitingLast() {
+        assertEquals(listOf("after", "nodate", "saved", "waiting"), InboxTabs.LATER_FOLDS)
+        val (title, line) = InboxTabs.empty(InboxTabs.LATER_ALL)
+        assertEquals("Nothing for later", title)
+        assertTrue(line.contains("Add one below"))
+    }
 }

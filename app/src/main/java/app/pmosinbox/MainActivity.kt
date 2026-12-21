@@ -601,6 +601,9 @@ class MainActivity : LockedActivity() {
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = Ui.barInsets(insets, withIme = true)
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // 1.9.3: the nav steps aside while the keyboard is up (KeyboardNav).
+            keyboardUp = KeyboardNav.keyboardUp(bars.bottom, Ui.barInsets(insets, withIme = false).bottom, dp(100))
+            applyNav()
             Ui.consumed(insets)
         }
         setContentView(root)
@@ -675,7 +678,8 @@ class MainActivity : LockedActivity() {
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
             if (tabs.isEmpty()) tabs.addAll(listOf(inbox, nudges, cos, workers, wmux))   // in TAB_ order
-            nav.visibility = View.VISIBLE
+            navWanted = true
+            applyNav()
             if (setupShown || current < 0) {
                 setupShown = false
                 current = -1
@@ -690,6 +694,15 @@ class MainActivity : LockedActivity() {
     }
 
     private var syncingNav = false
+    /** The nav belongs on screen (home, not setup), and the keyboard is up (1.9.3, KeyboardNav). */
+    private var navWanted = false
+    private var keyboardUp = false
+
+    private fun applyNav() {
+        if (!::nav.isInitialized) return
+        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this))) View.VISIBLE else View.GONE
+        if (nav.visibility != want) nav.visibility = want
+    }
 
     fun select(n: Int) {
         if (tabs.isEmpty() || syncingNav) return
@@ -712,7 +725,8 @@ class MainActivity : LockedActivity() {
         current = -1
         setupShown = true
         if (::header.isInitialized) header.visibility = View.VISIBLE
-        nav.visibility = View.GONE
+        navWanted = false
+        applyNav()
         content.removeAllViews()
         val pal = Palette(this)
         val box = Ui.vbox(this, 28, 36)

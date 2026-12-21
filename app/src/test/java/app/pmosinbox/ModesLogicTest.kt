@@ -61,4 +61,13 @@ class ModesLogicTest {
         assertEquals(listOf("Use now" to true, "Next start" to false), ModesLogic.cosActions(modes[2], "smart"))
         assertTrue(ModesLogic.cosActions(modes[0], "smart").isEmpty())
     }
+
+    // 1.9.3 (rt-ef5d52d82608): the mode at the end of CoS's status line, no row of its own.
+    @Test fun inlineModeWords() {
+        assertEquals("Smart ▾", ModesLogic.inline("Smart", false))
+        assertEquals("Smart, switching", ModesLogic.inline("Smart", true))
+        assertEquals("Smart ▾ (Deep next)", ModesLogic.inline("Smart", false, "Deep"))
+        assertEquals("Smart ▾", ModesLogic.inline("Smart", false, "Smart"))
+        assertEquals("", ModesLogic.inline("", false))
+    }
 }

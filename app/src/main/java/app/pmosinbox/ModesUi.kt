@@ -2,6 +2,7 @@ package app.pmosinbox
 
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -40,6 +41,18 @@ object ModesUi {
             chipStrokeWidth = 0f
             setOnClickListener { open() }
         }
+        /** 1.9.3: the mode as words at the end of CoS's status line ("Smart ▾"), no row of its own; a tap opens the
+         *  same sheet. The tap area is 48dp tall though the words are small (design review). */
+        val inline: TextView = Ui.text(host, "", 13f, pal.accent, bold = true).apply {
+            visibility = View.GONE
+            minHeight = Ui.dp(host, 48)
+            minWidth = Ui.dp(host, 48)
+            gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END
+            setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 16), 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { open() }
+        }
         val row: LinearLayout = Ui.hbox(host).apply {
             setPadding(Ui.dp(host, 12), Ui.dp(host, 2), Ui.dp(host, 12), 0)
             addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -49,7 +62,9 @@ object ModesUi {
         /** From /api/cos's `mode` ({mode, label, switching, next, next_label}): `mode` is what CoS runs now, or the
          *  target while it switches. Null (an older laptop) hides the chip. */
         fun update(mode: JSONObject?) {
-            if (mode == null || mode.optString("mode").isBlank()) { row.visibility = View.GONE; view.visibility = View.GONE; return }
+            if (mode == null || mode.optString("mode").isBlank()) {
+                row.visibility = View.GONE; view.visibility = View.GONE; inline.visibility = View.GONE; return
+            }
             current = mode.optString("mode")
             val words = ModesLogic.chip(mode.optString("label"), mode.optBoolean("switching"), mode.optString("next_label"))
             if (view.text?.toString() != words) {
@@ -58,6 +73,12 @@ object ModesUi {
             }
             row.visibility = View.VISIBLE
             view.visibility = View.VISIBLE
+            val short = ModesLogic.inline(mode.optString("label"), mode.optBoolean("switching"), mode.optString("next_label"))
+            if (inline.text?.toString() != short) {
+                inline.text = short
+                inline.contentDescription = "$words. Change the mode CoS runs on"
+            }
+            inline.visibility = if (short.isBlank()) View.GONE else View.VISIBLE
         }
 
         private fun open() {
