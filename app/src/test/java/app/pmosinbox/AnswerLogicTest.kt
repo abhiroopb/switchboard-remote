@@ -1,5 +1,7 @@
 package app.pmosinbox
 
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
 import app.pmosinbox.AnswerLogic.Outcome
 import app.pmosinbox.AnswerLogic.Pick
 import org.junit.Assert.assertEquals
@@ -14,6 +16,18 @@ class AnswerLogicTest {
         val tap = AnswerLogic.Tap(at = 5_000L, up = 1_000L, boot = 3)
         assertEquals(mapOf("tapped_at" to 5_000L, "tap_age_ms" to 9_000L), AnswerLogic.times(TodayApi.CLEAR, tap, 10_000L, 3))
         assertTrue(AnswerLogic.times(TodayApi.BACK, tap, 10_000L, 3).isEmpty())
+    }
+
+    @Test fun aCodeOrKeyGoesExactlyAsTyped() {
+        val changes = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+            InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE
+        assertEquals("no capitals or autocorrect", 0, BoxKeys.type(true) and changes)
+        assertTrue("no suggestions", BoxKeys.type(true) and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertEquals("letters and a space stay", InputType.TYPE_CLASS_TEXT, BoxKeys.type(true) and InputType.TYPE_MASK_CLASS)
+        assertTrue("the keyboard doesn't learn it", BoxKeys.ime(true) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertEquals("words are as they were", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT, BoxKeys.type(false))
+        assertEquals(EditorInfo.IME_FLAG_NO_ENTER_ACTION, BoxKeys.ime(false))
     }
 
     @Test fun onlyACardThatAsksForACodeIsSecret() {

@@ -1383,7 +1383,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             CardAnswers.guardBox(host, item, composers, secretBoxes)
             val comp = composers.getOrPut(key) {
                 // A code or key he types is never kept on the phone (security review).
-                Composer(host, hint, if (CardAnswers.secret(item)) null else "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
+                Composer(host, hint, if (CardAnswers.secret(item)) null else "inbox:$key", secret = CardAnswers.secret(item)) { text, images -> sendText(current(key) ?: item, text, images) }
             }
             (comp.view.parent as? ViewGroup)?.removeView(comp.view)
             // The ticked chip is the owner's own choice on an answered card, else the lean, else the default

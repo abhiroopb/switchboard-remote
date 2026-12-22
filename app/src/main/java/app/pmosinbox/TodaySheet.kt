@@ -662,7 +662,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun composer(i: TodayItem): Composer {
         CardAnswers.guardBox(host, i.json, composers, secretBoxes)
         val c = composers.getOrPut(i.key) {
-            Composer(host, "", if (i.asksCode) null else (if (i.inbox) "inbox:" else "today:") + i.key, withImages = i.typed && !i.asksCode) { text, images -> typed(i.key, text, images) }
+            Composer(host, "", if (i.asksCode) null else (if (i.inbox) "inbox:" else "today:") + i.key, withImages = i.typed && !i.asksCode, secret = i.asksCode) { text, images -> typed(i.key, text, images) }
         }
         c.hint = asking?.takeIf { it.first == i.key }?.second?.asks
             ?: if (i.typed) i.json.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Say or type what to do"
