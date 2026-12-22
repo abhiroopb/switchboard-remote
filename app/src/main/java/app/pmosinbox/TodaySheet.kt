@@ -406,9 +406,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 12)))
         } else {
             val sit = i.json.optString("situation").ifBlank { i.json.optString("summary") }
-            if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(md(say(sit), 17f), TodayLook.wide(Ui.dp(host, 8)))
+            if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(MdView.of(host, pal, say(sit), { l -> host.openLink(l) }) { md(it, 17f) }, TodayLook.wide(Ui.dp(host, 8)))
             i.json.optString("body").ifBlank { i.json.optString("context") }.takeIf { it.isNotBlank() }
-                ?.let { box.addView(md(say(it), 16f), TodayLook.wide(Ui.dp(host, 8))) }
+                ?.let { box.addView(MdView.of(host, pal, say(it), { l -> host.openLink(l) }) { t -> md(t, 16f) }, TodayLook.wide(Ui.dp(host, 8))) }
             i.json.optString("note").takeIf { it.isNotBlank() }?.let { box.addView(md(say(it), 16f).apply { setTextColor(quiet) }, TodayLook.wide(Ui.dp(host, 8))) }
         }
         if (i.left.isNotEmpty() && i.left.any { it !in about(i) }) box.addView(fact("Still to do: " + i.left.joinToString("; ")))

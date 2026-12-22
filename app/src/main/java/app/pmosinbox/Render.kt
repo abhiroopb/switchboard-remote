@@ -37,6 +37,10 @@ object Render {
             canvas.drawText(mark, x, y.toFloat(), paint.own())
     }
 
+    /** One table cell: bold, code and links, and no block marks, so "> 90%", "- 5" and "# 1" keep their first character. */
+    fun cell(src: String, onLink: (String) -> Unit, linkColor: Int, codeBg: Int): CharSequence =
+        SpannableStringBuilder().also { inline(it, TableLogic.words(src), onLink, linkColor, codeBg) }
+
     fun markdown(src: String, onLink: (String) -> Unit, linkColor: Int, codeBg: Int, dp: Float): CharSequence {
         val out = SpannableStringBuilder()
         val blocks = Markdown.parse(src)

@@ -113,11 +113,12 @@ object BriefCard {
             isAccessibilityHeading = true
             setLineSpacing(0f, 1.1f)
         })
-        if (brief.summary.isNotBlank()) box.addView(Ui.text(ctx, md(ctx, pal, brief.summary, onLink), 16f * scale, pal.ink).apply {
-            setLineSpacing(0f, 1.2f)
-            setPadding(0, Ui.dp(ctx, if (showTitle && brief.title.isNotBlank()) 8 else 0), 0, 0)
-            linksOn()
-        })
+        if (brief.summary.isNotBlank()) box.addView(MdView.of(ctx, pal, brief.summary, onLink) {
+            Ui.text(ctx, md(ctx, pal, it, onLink), 16f * scale, pal.ink).apply {
+                setLineSpacing(0f, 1.2f)
+                linksOn()
+            }
+        }.apply { setPadding(0, Ui.dp(ctx, if (showTitle && brief.title.isNotBlank()) 8 else 0), 0, 0) })
         if (brief.happened.isNotEmpty()) {
             box.addView(section(ctx, pal, "What happened", scale))
             for (line in brief.happened) box.addView(bullet(ctx, pal, line, scale, onLink))
@@ -165,11 +166,17 @@ object BriefCard {
     ): View {
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        if (markdown.isNotBlank()) body.addView(Ui.text(ctx, md(ctx, pal, markdown, onLink), 15f * scale, pal.muted).apply {
-            setLineSpacing(0f, 1.2f)
-            setPadding(0, Ui.dp(ctx, 8), 0, 0)
-            linksOn()
-        })
+        var built = markdown.isBlank()
+        fun build() {   // when it first opens: a long table is one view per cell
+            if (built) return
+            built = true
+            body.addView(MdView.of(ctx, pal, markdown, onLink) {
+                Ui.text(ctx, md(ctx, pal, it, onLink), 15f * scale, pal.muted).apply {
+                    setLineSpacing(0f, 1.2f)
+                    linksOn()
+                }
+            }.apply { setPadding(0, Ui.dp(ctx, 8), 0, 0) }, 0)
+        }
         if (extra != null) {
             (extra.parent as? ViewGroup)?.removeView(extra)
             body.addView(extra)
@@ -211,6 +218,7 @@ object BriefCard {
         })
         fun draw() {
             val open = key in openFolds
+            if (open) build()
             label.text = if (open) "Hide ${title.lowercase()}" else title
             note.visibility = if (open) View.GONE else View.VISIBLE
             chevron.rotation = if (open) 180f else 0f

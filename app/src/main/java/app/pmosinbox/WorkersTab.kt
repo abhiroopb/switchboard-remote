@@ -879,13 +879,16 @@ class WorkersTab(private val host: MainActivity) : Tab {
         isAccessibilityHeading = true
     }
 
-    private fun block(text: String, bg: Int) = TextView(host).apply {
-        this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
-        textSize = 15f * scale
-        setTextColor(pal.ink)
-        setLineSpacing(0f, 1.2f)
-        setTextIsSelectable(true)
-        movementMethod = LinkMovementMethod.getInstance()
+    private fun block(text: String, bg: Int) = MdView.of(host, pal, text, { host.openLink(it) }) { words ->
+        TextView(host).apply {
+            this.text = Render.markdown(words, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)
+            textSize = 15f * scale
+            setTextColor(pal.ink)
+            setLineSpacing(0f, 1.2f)
+            setTextIsSelectable(true)
+            movementMethod = LinkMovementMethod.getInstance()
+        }
+    }.apply {
         setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
         background = pal.rounded(bg, Ui.dpf(host, 14f))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(host, 6) }

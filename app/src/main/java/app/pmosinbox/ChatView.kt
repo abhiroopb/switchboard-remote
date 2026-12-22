@@ -776,6 +776,10 @@ class ChatView(
         wrap.addView(Ui.text(host, listOf("Report", at).filter { it.isNotEmpty() }.joinToString(" · "), 12f * scale, pal.muted).apply {
             setPadding(Ui.dp(host, 8), 0, Ui.dp(host, 8), Ui.dp(host, 3))
         })
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = Ui.dp(host, 12)
+        }
+        if (TableLogic.has(text)) { wrap.addView(tableReport(text), lp); return wrap }
         val body = md(text, 14f, pal.ink).apply {
             setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
             background = pal.rounded(pal.report, Ui.dpf(host, 14f))
@@ -784,10 +788,43 @@ class ChatView(
         }
         body.setOnClickListener { body.maxLines = if (body.maxLines == 6) Int.MAX_VALUE else 6 }
         body.contentDescription = null
-        wrap.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = Ui.dp(host, 12)
-        })
+        wrap.addView(body, lp)
         return wrap
+    }
+
+    /** A report with a table (2.0.0): whole when it's short, else six lines of plain text and "Show the table". */
+    private fun tableReport(text: String): View {
+        val card = Ui.vbox(host).apply { background = pal.rounded(pal.report, Ui.dpf(host, 14f)) }
+        val side = Ui.dp(host, 14)
+        val top = Ui.dp(host, 10)
+        fun drawn() = MdView.of(host, pal, text, { host.openLink(it) }) { md(it, 14f, pal.ink) }
+        if (TableLogic.short(text)) {
+            card.setPadding(side, top, side, top)
+            card.addView(drawn())
+            return card
+        }
+        card.setPadding(side, top, side, 0)
+        val lines = md(text, 14f, pal.ink).apply { maxLines = 6; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val toggle = Ui.text(host, "Show the table", 14f * scale, pal.accent)
+        var full: View? = null   // built when it first opens
+        var open = false
+        fun flip() {
+            open = !open
+            val whole = full ?: drawn().also { full = it; card.addView(it, 0) }
+            whole.visibility = if (open) View.VISIBLE else View.GONE
+            lines.visibility = if (open) View.GONE else View.VISIBLE
+            toggle.text = if (open) "Show less" else "Show the table"
+        }
+        toggle.apply {
+            minHeight = Ui.touch(host)
+            gravity = Gravity.CENTER_VERTICAL
+            androidx.core.view.ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
+            setOnClickListener { flip() }
+        }
+        lines.setOnClickListener { flip() }
+        card.addView(lines)
+        card.addView(toggle)
+        return card
     }
 
     fun bubble(role: String, text: String, at: String, note: String, images: List<String> = emptyList(),
@@ -808,11 +845,12 @@ class ChatView(
         // 1.9.1 (rt-420b8c5554fa): a <details> block in a CoS or worker turn is a collapsed fold, other HTML tags out.
         val parts = if (mine) listOf(ChatFolds.Part.Text(text)) else ChatFolds.split(text)
         val body: View = if (parts.size == 1 && parts[0] is ChatFolds.Part.Text) {
-            md((parts[0] as ChatFolds.Part.Text).markdown, 16f, if (mine) pal.mineInk else pal.ink)
+            val words = (parts[0] as ChatFolds.Part.Text).markdown
+            if (mine) md(words, 16f, pal.mineInk) else MdView.of(host, pal, words, { host.openLink(it) }) { md(it, 16f, pal.ink) }
         } else Ui.vbox(host).apply {
             parts.forEachIndexed { n, p ->
                 when (p) {
-                    is ChatFolds.Part.Text -> addView(md(p.markdown, 16f, pal.ink).apply {
+                    is ChatFolds.Part.Text -> addView(MdView.of(host, pal, p.markdown, { host.openLink(it) }) { md(it, 16f, pal.ink) }.apply {
                         if (n > 0) setPadding(0, Ui.dp(host, 8), 0, 0)
                     })
                     is ChatFolds.Part.Fold -> addView(BriefCard.detailsFold(host, pal, p.title, p.markdown, scale,

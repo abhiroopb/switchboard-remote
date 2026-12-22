@@ -376,7 +376,16 @@ object PreviewData {
                 .put("images", JSONArray().put("20261210-091000-00000001")))
             .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2))
             .put(turn("report", "🧳 Trip Planning: luggage compared, Daypack 35 recommended.\nNote: workstreams/trip-planning/2026-12-10-luggage-options.md\nPhotos: `2026-12-10-bag-photos.html`", 1))
-            .put(turn("assistant", briefPreview.optString("cos_turn").ifBlank { "No preview turn." }, 0)))
+            .put(turn("assistant", briefPreview.optString("cos_turn").ifBlank { "No preview turn." }, 0))
+            // Tables (2.0.0): two columns, three, and one too wide for the page.
+            .put(turn("assistant", "Both trains are held until 6 PM.\n\n| Train | What to know |\n|---|---|\n" +
+                "| **9:10 AM** | Direct, 2 h 40. Seats by the window are still open |\n| 9:40 AM | One change at Port Alder, and it's cheaper |\n\n" +
+                "My pick is the 9:10.", 0).put("id", "ttwo"))
+            .put(turn("assistant", "| Bag | Weight | Fits under the seat |\n|---|--:|:-:|\n| Daypack 35 | 1.1 kg | Yes |\n" +
+                "| Roller 38 | 2.4 kg | No, overhead only |\n| [Duffel 40](https://example.test/duffel) | 0.9 kg | Yes, if it isn't full |", 0).put("id", "tthree"))
+            .put(turn("report", "🧳 Trip Planning: five days compared.\n\n| Day | Morning | Afternoon | Evening | Weather | Cost |\n" +
+                "|---|---|---|---|---|--:|\n| Friday | Old town walk | Tile museum | Dinner with Ana Ribeiro | Clear | 64 |\n" +
+                "| Saturday | Garden and the river ferry | Free | Concert at eight | Rain after four | 112 |\n\nNothing is booked yet.", 0).put("id", "twide")))
         .put("has_older", true)
         .put("outbox", JSONArray())
 

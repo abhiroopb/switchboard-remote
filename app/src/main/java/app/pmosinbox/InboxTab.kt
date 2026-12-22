@@ -1340,7 +1340,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                 setLineSpacing(0f, 1.15f); linksOn()
             })
             val body = item.optString("body").ifBlank { item.optString("context") }
-            if (body.isNotBlank()) box.addView(md(body, 15f))
+            if (body.isNotBlank()) box.addView(tabled(body, 15f, pal.ink))
             if (item.optBoolean("lite")) box.addView(wholeLine(key, item))
             val note = item.optString("note")
             if (note.isNotBlank() && item.optString("body").isBlank()) box.addView(md(note, 14f).apply { setTextColor(pal.muted) })
@@ -1389,7 +1389,7 @@ class InboxTab(private val host: MainActivity) : Tab {
      */
     private fun detailsFold(key: String, details: String): View {
         val col = Ui.vbox(host)
-        val body = md(details, 14f).apply { setTextColor(pal.muted) }
+        val body = Ui.vbox(host)
         val head = Ui.hbox(host).apply {
             minimumHeight = Ui.touch(host)
             setPadding(0, Ui.dp(host, 12), 0, 0)
@@ -1405,6 +1405,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         head.addView(chevron, LinearLayout.LayoutParams(Ui.dp(host, 20), Ui.dp(host, 20)))
         fun draw() {
             val open = key in detailsOpen
+            if (open && body.childCount == 0) body.addView(tabled(details, 14f, pal.muted))   // built when it first opens
             label.text = if (open) "Hide details" else "Details"
             chevron.rotation = if (open) 180f else 0f
             body.visibility = if (open) View.VISIBLE else View.GONE
@@ -1440,6 +1441,11 @@ class InboxTab(private val host: MainActivity) : Tab {
         setTextIsSelectable(true)
         movementMethod = LinkMovementMethod.getInstance()
     }
+
+    /** The same text with its tables drawn (2.0.0). The gap above goes on the whole, once. */
+    private fun tabled(text: String, sp: Float, color: Int): View = MdView.of(host, pal, text, { host.openLink(it) }) {
+        md(it, sp).apply { setTextColor(color); setPadding(0, 0, 0, 0) }
+    }.apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
 
     private fun md(text: String, sp: Float) = TextView(host).apply {
         this.text = mdText(text)
