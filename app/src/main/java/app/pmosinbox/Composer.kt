@@ -33,6 +33,8 @@ class Composer(
     private val draftKey: String?,
     /** False for a box that takes words only (1.5.6: adding a to-do): no attach button. */
     private val withImages: Boolean = true,
+    /** True for a box that takes a sign-in code or a key: it goes exactly as typed (BoxKeys). */
+    secret: Boolean = false,
     private val onSend: (text: String, images: List<Attachments.Item>) -> Unit,
 ) {
     private val pal = Palette(host)
@@ -74,9 +76,9 @@ class Composer(
     init {
         box.apply {
             this.hint = hint
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-            imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            inputType = BoxKeys.type(secret)
+            imeOptions = BoxKeys.ime(secret)
+            if (secret) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO   // no password manager offers to save it
             maxLines = 6
             minLines = 1
             textSize = 16f
@@ -194,4 +196,18 @@ class Composer(
     }
 
     fun setVisible(on: Boolean) { view.visibility = if (on) View.VISIBLE else View.GONE }
+}
+
+/**
+ * What a composer asks of the keyboard. Words get capitals and autocorrect. A sign-in code or key gets neither, since a
+ * code can hold letters and the laptop passes them on as they arrive, and the keyboard is asked not to learn it
+ * (rt-89b25bfe9456). It stays a full keyboard: codes and keys can hold letters, and a pairing answer needs a space.
+ */
+object BoxKeys {
+    fun type(secret: Boolean): Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+        if (secret) InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+
+    fun ime(secret: Boolean): Int = EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+        if (secret) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
 }
