@@ -370,7 +370,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         refreshView = null
         for (i in 0 until list.childCount) list.getChildAt(i).alpha = 1f
         val counts = json.optJSONObject("counts")
-        host.setBadge(MainActivity.TAB_INBOX, counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", 0) ?: 0)
+        host.setInboxBadge(this, counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", 0) ?: 0)
         if (BuildConfig.DEBUG) markPaint("saved=false stale=false undimmed")
     }
 
@@ -510,7 +510,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val counts = json.optJSONObject("counts")
         val badgeN = (counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", -1)?.takeIf { it >= 0 })
             ?.let { (it - goneHere).coerceAtLeast(0) } ?: needs.count(waitsHere)
-        if (!fromCache) host.setBadge(MainActivity.TAB_INBOX, badgeN)   // a saved list never moves the badge
+        if (!fromCache) host.setInboxBadge(this, badgeN)   // a saved list never moves the badge
         val needsN = needs.size
 
         header.visibility = if (v8) View.VISIBLE else View.GONE

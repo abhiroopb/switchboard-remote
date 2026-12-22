@@ -11,12 +11,14 @@ object MailLogic {
 
     /** One message in full. `hidden` is why the text isn't here ("" when it is). */
     data class Whole(val title: String, val who: String, val at: Long, val body: String, val files: List<String>,
-                     val hidden: String, val link: String, val cut: Boolean)
+                     val hidden: String, val link: String, val cut: Boolean,
+                     /** Shown above the text, such as a sender that may be fake. */
+                     val warning: String = "")
 
     fun parse(j: JSONObject): Whole = Whole(
         plain(j.optString("title")).ifBlank { "No subject" }, plain(j.optString("who")), WorkersLogic.instant(j.optString("when"))?.toEpochMilli() ?: 0L,
         plain(j.optString("body")), strings(j, "files").map { plain(it) }, plain(j.optString("hidden")), safeLink(j.optString("link")),
-        j.optBoolean("cut"))
+        j.optBoolean("cut"), plain(j.optString("warning")))
 
     /** The one link this screen may open: the message in its own app, over https, on a host the laptop's adapters use.
      *  A link in the message itself is only ever text. */

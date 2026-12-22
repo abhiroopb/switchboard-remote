@@ -68,6 +68,12 @@ class SettingsActivity : LockedActivity() {
         row("Notifications", "Sounds, banners and the lock screen, in Android's settings.") {
             open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
+        InboxWatchService.ensureChannels(this)
+        row("Wake me through Do Not Disturb", PushChannel.wakeLine(InboxWatchService.passesDnd(this, PushChannel.WAKE))) {
+            open(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, PushChannel.WAKE.id))
+        }
+        row("Test buzz", "Sends this phone one test, so you can hear and feel each kind.") { pickTest() }
         row("Battery: keep running", MenuPlan.batteryLine(batteryExempt()), warn = !batteryExempt()) { askBattery() }
         row("Phone feed", MenuPlan.feedLine(prefs.feedPaused, prefs.feedApps.size)) {
             open(Intent(this, PhoneFeedActivity::class.java))
@@ -188,6 +194,20 @@ class SettingsActivity : LockedActivity() {
                 // Asking less often needs the same unlock as the lock itself.
                 if (MenuPlan.needsUnlock(prefs.lockEnabled, turningOff = false, oldMin = prefs.lockTimeoutMin, newMin = min))
                     confirmIdentity("Change the app lock", save) else save()
+            }
+            .setNegativeButton("Cancel", null)
+            .show())
+    }
+
+    private fun pickTest() {
+        val kinds = PushChannel.values()
+        track(MaterialAlertDialogBuilder(this)
+            .setTitle("Test which buzz?")
+            .setItems(kinds.map { it.title }.toTypedArray()) { d, i ->
+                d.dismiss()
+                val note = InboxWatchService.testBuzz(this, kinds[i])
+                com.google.android.material.snackbar.Snackbar.make(box, note.ifEmpty { "Sent. ${PushChannel.testBody(kinds[i])}" },
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG).show()
             }
             .setNegativeButton("Cancel", null)
             .show())

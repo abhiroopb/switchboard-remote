@@ -623,6 +623,10 @@ class MainActivity : LockedActivity() {
         else nav.removeBadge(tab)
     }
 
+    /** The Inbox tab's number, from the page that is in use. After a switch in Settings the other one can still be
+     *  finishing a request, and its answer is dropped. */
+    fun setInboxBadge(from: Tab, count: Int) { if (tabs.getOrNull(TAB_INBOX) === from) setBadge(TAB_INBOX, count) }
+
     /** The wmux tab's menu, opened from its own button (the header has none since 1.9.x), with its own items first
      *  and the laptop's state as the top line (1.5.7). */
     fun menu(anchor: View, extra: List<Pair<String, () -> Unit>> = emptyList(), withStatus: Boolean = false) {

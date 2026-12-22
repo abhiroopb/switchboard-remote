@@ -542,7 +542,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             host.snack(frame, "This one needs an answer: was it you, or not?")
             return
         }
-        answers.send(item.json, JSONObject().put("id", item.key), "Got it: ${item.title.take(80)}", TodayApi.CLEAR)
+        answers.send(item.json, item.clearBody(), "Got it: ${item.title.take(80)}", TodayApi.CLEAR)
     }
 
     private fun openBriefing(item: TodayItem) {
@@ -557,7 +557,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (savedOnly || !telling.add(item.key)) return
         Thread {
             val ok = try {
-                host.api.postJson(TodayApi.CLEAR, JSONObject().put("id", item.key).put("client_id", newId()), timeoutS = 20).first in 200..299
+                host.api.postJson(TodayApi.CLEAR, item.clearBody().put("client_id", newId()), timeoutS = 20).first in 200..299
             } catch (e: Exception) { false }
             host.runOnUiThread { if (!ok) telling.remove(item.key) }
         }.start()
@@ -594,7 +594,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Done on a step the Inbox's routes don't know (a message, an alert, a trip step). */
     fun done(item: TodayItem) {
-        answers.send(item.json, JSONObject().put("id", item.key), "Done: ${item.title.take(80)}", TodayApi.CLEAR)
+        answers.send(item.json, item.clearBody(), "Done: ${item.title.take(80)}", TodayApi.CLEAR)
     }
 
     /** Opens any item in the sheet, one from the Handled screen included. */

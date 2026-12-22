@@ -202,14 +202,20 @@ class DraftsActivity : LockedActivity() {
 
     private fun drop(d: DraftLogic.Draft) = post(DraftLogic.drop(d)) { openId = "" }
 
+    /** The write still waiting to be answered, and its id. */
+    private var unanswered: Pair<Map<String, String>, String>? = null
+
     /** One write at a time. `then` runs only when the laptop took it, so typed words are never lost to a refusal. */
     private fun post(body: Map<String, String>, then: () -> Unit) {
         if (busy) return
         busy = true
+        if (unanswered?.first != body) unanswered = body to java.util.UUID.randomUUID().toString().replace("-", "")
+        val id = unanswered!!.second
         Thread {
-            val got: Pair<Int, JSONObject>? = try { api.postJson(DraftLogic.POST, JSONObject(body)) } catch (e: Exception) { null }
+            val got: Pair<Int, JSONObject>? = try { api.postJson(DraftLogic.POST, JSONObject(body).put("client_id", id)) } catch (e: Exception) { null }
             runOnUiThread {
                 busy = false
+                if (got != null) unanswered = null
                 if (isDestroyed) return@runOnUiThread
                 val ok = got != null && got.first in 200..299
                 if (ok) { then(); draw(); load() }

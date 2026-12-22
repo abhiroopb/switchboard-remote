@@ -87,6 +87,7 @@ class MailActivity : LockedActivity() {
                 android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_ALL)
         listOf(m.who, at).filter { it.isNotBlank() }.joinToString(" · ").let { if (it.isNotBlank()) box.addView(muted(it)) }
         if (m.files.isNotEmpty()) box.addView(muted("Attached: " + m.files.joinToString(", ")))
+        if (m.warning.isNotBlank()) box.addView(Ui.text(this, m.warning, 15f, pal.error).apply { setPadding(0, dp(12), 0, 0) })
         if (m.hidden.isNotBlank()) box.addView(plainText(this, pal, m.hidden).apply { setPadding(0, dp(20), 0, dp(8)) })
         else box.addView(plainText(this, pal, m.body).apply { setPadding(0, dp(16), 0, dp(8)) })
         if (m.cut) box.addView(muted("The rest is long. Open it in its own app to read all of it."))
