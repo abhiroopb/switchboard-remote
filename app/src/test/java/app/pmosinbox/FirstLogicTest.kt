@@ -24,6 +24,13 @@ class FirstLogicTest {
         assertTrue("the clock moved back: nothing is known", FirstLogic.away(1_000_000, 999_999))
     }
 
+    @Test fun nothingNewNeverTurnsOnTheButtonsOfAListMarkedOutOfDate() {
+        assertTrue("still out of date", FirstLogic.saved(unchanged = true, here = true, sent = false))
+        assertFalse("a good list stands", FirstLogic.saved(unchanged = true, here = false, sent = false))
+        assertTrue(FirstLogic.saved(unchanged = false, here = false, sent = true))
+        assertFalse("a fresh list replaces an old one", FirstLogic.saved(unchanged = false, here = true, sent = false))
+    }
+
     @Test fun aCopyNeverDrawsOverALaterAnswer() {
         assertTrue("nothing live yet", FirstLogic.newer(1_000, 0))
         assertTrue(FirstLogic.newer(1_000, 999))

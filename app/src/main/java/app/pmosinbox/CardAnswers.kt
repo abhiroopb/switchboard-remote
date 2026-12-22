@@ -161,7 +161,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         // 1.8.2: never act on a saved list while the live one is coming. The composer already emptied its box, so the
         // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
         // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
-        if (screen.savedOnly && !screen.offline && !host.outbox.holdFirst()) { restore?.invoke(); say(InboxCache.WAIT_FOR_LIVE); return false }
+        if (screen.savedOnly && !screen.offline && !host.outbox.unreachable()) { restore?.invoke(); say(InboxCache.WAIT_FOR_LIVE); return false }
         // 2.0.0: a code is never kept on the phone, so with the laptop away it is not taken at all (security review).
         if (secret(item) && (screen.savedOnly || host.outbox.holdFirst())) { restore?.invoke(); say(CODE_AWAY); return false }
         val key = item.optString("key")

@@ -287,7 +287,8 @@ class MainActivity : LockedActivity() {
 
     /** Never while the lock is up: the answer waits in memory until onUnlockedContent. */
     private fun drawFirst() {
-        if (isLocked || !started || tabs.isEmpty() || !prefs.paired) return
+        if (!prefs.paired) { firstScreen.drop(); return }
+        if (isLocked || !started || tabs.isEmpty()) return
         val got = firstScreen.take() ?: return
         got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
         got.json.optJSONObject("today")?.let { if (showsToday) today.offer(it, got.asked, got.at) }
@@ -1054,6 +1055,7 @@ class MainActivity : LockedActivity() {
                     prefs.lastEventId = -1
                     prefs.lastOkAt = 0
                     InboxCache.clearSaved(filesDir)   // 1.8.2: a new pairing never draws another laptop's lists
+                    ModesUi.forget()
                 }
                 prefs.inboxCookie = cookie
                 if (isFinishing || isDestroyed) {   // paired, but the screen is gone: store it, show it next open
@@ -1140,8 +1142,9 @@ class MainActivity : LockedActivity() {
         InboxWatchService.start(this)
         if (first) askBatteryExemption(force = false)
         refreshStatus()
-        showHome()
         Toast.makeText(this, "Paired", Toast.LENGTH_SHORT).show()
+        // Tabs from before belong to the last pairing, and may hold another laptop's lists: start the screen over (reviews).
+        if (first && tabs.isNotEmpty()) recreate() else showHome()
     }
 
     private fun forget() {
@@ -1158,6 +1161,8 @@ class MainActivity : LockedActivity() {
                 prefs.inboxCookie = null
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
+                firstScreen.drop()
+                ModesUi.forget()
                 // 1.8.2: the saved Inbox, CoS and Workers lists go with the pairing.
                 InboxCache.clearSaved(filesDir)
                 outbox.clear()   // 1.8.4: and anything held on the phone (the dialog says so)
@@ -1166,8 +1171,7 @@ class MainActivity : LockedActivity() {
                 WmuxAssets.clear(this)
                 android.webkit.WebStorage.getInstance().deleteAllData()
                 wmux.destroy()
-                showSetup()
-                refreshStatus()
+                recreate()   // the tabs hold this laptop's lists in memory: a new screen has none, and opens on setup
             }
             .setNegativeButton("Cancel", null)
             .show())

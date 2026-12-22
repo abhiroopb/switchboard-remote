@@ -881,6 +881,7 @@ class ChatView(
         File(host.filesDir, name).takeIf { it.isFile }?.readText()?.let { JSONObject(it) }
     } catch (e: Exception) { null }
 
+    private companion object { val SAVER: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor() }
     private var cachedVersion = ""
 
     private fun writeCache(name: String, json: JSONObject) {
@@ -888,13 +889,16 @@ class ChatView(
         if (v == cachedVersion) return
         cachedVersion = v
         val text = json.toString()
-        Thread {
+        val dir = host.filesDir
+        SAVER.execute {
             try {
-                val tmp = File(host.filesDir, "$name.tmp")
+                val tmp = File(dir, "$name.tmp")
                 tmp.writeText(text)
-                tmp.renameTo(File(host.filesDir, name))
+                val file = File(dir, name)
+                if (!host.prefs.paired || !tmp.renameTo(file)) tmp.delete()
+                if (!host.prefs.paired) file.delete()   // a Forget between the check and the rename
             } catch (e: Exception) {
             }
-        }.start()
+        }
     }
 }

@@ -32,7 +32,10 @@ object ModesUi {
     /** The last modes this laptop sent, in memory only, so the sheet opens at once (rt-b3aebf1cc019). Kept with the pairing
      *  they came over: another laptop's never show. */
     private var kept: Pair<String, JSONObject>? = null
-    fun keep(prefs: Prefs, json: JSONObject) { kept = prefs.inboxCookie?.let { it to json }?.takeIf { parse(json).isNotEmpty() } ?: kept }
+    fun keep(prefs: Prefs, json: JSONObject, askedOver: String? = prefs.inboxCookie) {
+        if (askedOver != null && prefs.paired && askedOver == prefs.inboxCookie && parse(json).isNotEmpty()) kept = askedOver to json
+    }
+    fun forget() { kept = null }
     fun kept(prefs: Prefs): JSONObject? = kept?.takeIf { prefs.paired && it.first == prefs.inboxCookie }?.second
 
     /** The chip above the CoS composer. Hidden until the laptop says which mode CoS runs (an older laptop never does). */
@@ -96,17 +99,18 @@ object ModesUi {
             FirstScreen.mark(host.window.decorView, "modes tap")
             val up = kept(host.prefs)?.let { had ->
                 val box = Ui.vbox(host, 24, 20)
-                fill(box, sheet(box), had, "Checking with the laptop…")
+                fill(box, sheet(box), had, "Checking with the laptop…", live = false)
                 box
             }
+            val over = host.prefs.inboxCookie
             Thread {
                 val got = try { host.api.getJson("/api/modes", 20) } catch (e: Exception) { null }
                 host.runOnUiThread {
-                    if (got != null) keep(host.prefs, got)
+                    if (got != null) keep(host.prefs, got, over)
                     if (up != null) {
                         val d = showing?.takeIf { it.first === up }?.second ?: return@runOnUiThread   // he closed it or picked
                         if (got != null) fill(up, d, got, "")
-                        else kept(host.prefs)?.let { fill(up, d, it, "The laptop did not answer, so this list may be old.") }
+                        else kept(host.prefs)?.let { fill(up, d, it, "The laptop did not answer, so this list may be old.", live = false) }
                         return@runOnUiThread
                     }
                     if (got == null) { host.snack(anchor(), "The laptop did not send its modes. Try again in a moment."); return@runOnUiThread }
@@ -119,10 +123,12 @@ object ModesUi {
 
         private var showing: Pair<LinearLayout, BottomSheetDialog>? = null
 
-        private fun fill(box: LinearLayout, d: BottomSheetDialog, got: JSONObject, note: String) {
-            current = got.optJSONObject("cos")?.optString("mode")?.ifBlank { null } ?: current
+        /** `live`: straight from the laptop. The last known modes never overrule what the chat has said since. */
+        private fun fill(box: LinearLayout, d: BottomSheetDialog, got: JSONObject, note: String, live: Boolean = true) {
+            val said = got.optJSONObject("cos")?.optString("mode").orEmpty()
+            if (said.isNotBlank() && (live || current.isBlank())) current = said
             workersToo = got.optBoolean("workers_too")
-            cosModel = got.optJSONObject("cos")?.optString("model").orEmpty()
+            cosModel = if (said == current) got.optJSONObject("cos")?.optString("model").orEmpty() else ""
             workersMode = if (workersToo) got.optString("default") else ""
             box.removeAllViews()
             box.addView(Ui.text(host, "CoS mode", 22f, pal.ink, bold = true))
@@ -190,12 +196,13 @@ object ModesUi {
         }
 
         private fun send(m: ModesLogic.Mode, now: Boolean, workers: Boolean) {
+            val over = host.prefs.inboxCookie
             Thread {
                 val text = try {
                     val (code, json) = host.api.postJson("/api/modes",
                         JSONObject().put("scope", "cos").put("mode", m.name).put("now", now).put("workers", workers), 20)
                     if (code == 200) {
-                        json.optJSONObject("modes")?.let { m -> host.runOnUiThread { keep(host.prefs, m) } }
+                        json.optJSONObject("modes")?.let { m -> host.runOnUiThread { keep(host.prefs, m, over) } }
                         json.optJSONObject("modes")?.optJSONObject("cos")?.let { host.runOnUiThread { update(it) } }
                     }
                     json.optString("text").ifBlank {

@@ -73,6 +73,10 @@ object FirstLogic {
     const val AWAY_MS = 60_000L
     fun away(hiddenAt: Long, now: Long): Boolean = hiddenAt > 0 && (now - hiddenAt >= AWAY_MS || now < hiddenAt)
 
+    /** Whether the list on screen is still only a saved one after the laptop answered: "nothing new" leaves it as the
+     *  laptop last marked it (`here`), and a new list is what the laptop marks it (`sent`). */
+    fun saved(unchanged: Boolean, here: Boolean, sent: Boolean): Boolean = if (unchanged) here else sent
+
     /** Whether a copy asked for at `asked` may draw over what is there, live since `liveAt` (0: nothing live yet). */
     fun newer(asked: Long, liveAt: Long): Boolean = liveAt < asked
 }

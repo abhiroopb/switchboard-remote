@@ -166,9 +166,10 @@ class TodayTab(private val host: MainActivity) : Tab {
         poller.stop()
         poller.start()
         // Back after a while: what is here may be settled by now, so its buttons wait for the laptop (rt-b3aebf1cc019).
-        if (last != null && !savedOnly && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
+        if (last != null && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
+            if (!savedOnly) listAt = hiddenAt
             savedOnly = true
-            listAt = hiddenAt
+            problem = ""   // from before he left: it would let a tap through as "held" (reviews). The poll says it again.
             draw()
         } else drawState()
         hiddenAt = 0L
@@ -240,11 +241,18 @@ class TodayTab(private val host: MainActivity) : Tab {
         liveAt = listAt
         // "Nothing new": the list on screen stands, and it is live again.
         if (json.optBoolean("unchanged")) {
-            if (last != null && (savedOnly || was.isNotEmpty())) { savedOnly = false; settle(); sweepDrafts(); draw() }
-            else { drawState(); FirstScreen.mark(list, "list saved=false") }
+            val still = FirstLogic.saved(unchanged = true, here = last?.optBoolean("stale") == true, sent = false)
+            if (still) listAt = TodayApi.time(last?.optString("stale_at").orEmpty()).takeIf { it > 0 } ?: listAt
+            if (last != null && (savedOnly != still || was.isNotEmpty())) {
+                savedOnly = still
+                if (!still) { settle(); sweepDrafts() }
+                draw()
+            } else { drawState(); FirstScreen.mark(list, "list saved=$savedOnly") }
+            if (face == Face.HANDLED && handledFor.isEmpty()) handledFor = json.optString("version")
         } else {
             // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
-            savedOnly = json.optBoolean("stale")
+            savedOnly = FirstLogic.saved(unchanged = false, here = false, sent = json.optBoolean("stale"))
+            if (savedOnly) TodayApi.time(json.optString("stale_at")).takeIf { it > 0 }?.let { listAt = it }
             take(json)
             draw()
             save(json)
@@ -262,6 +270,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun offer(json: JSONObject, asked: Long, at: Long) {
         if (!FirstLogic.newer(asked, liveAt) || json.optString("version").isEmpty()) return
         savedOnly = true
+        problem = ""   // the laptop just answered, so nothing is held for being out of reach (reviews)
         listAt = at
         take(json)
         draw()
