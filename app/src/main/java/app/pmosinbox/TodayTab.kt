@@ -549,18 +549,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         return FrameLayout(host).apply { setPadding(side, 0, side, 0); addView(row) }
     }
 
-    /** A page with no list on it: a picture, what is so, and one line about it. */
-    fun middle(picture: String, name: String, words: String) = Ui.vbox(host, 32, 0).apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(paddingLeft, Ui.dp(host, 104), paddingRight, Ui.dp(host, 40))
-        addView(Ui.text(host, picture, 64f, ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
-        addView(Ui.text(host, name, 28f * scale, ink).apply {
-            typeface = TodayLook.face(host, 700)
-            gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 6))
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        })
-        addView(Ui.text(host, words, 16f * scale, quiet).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
-    }
+    fun middle(picture: String, name: String, words: String) = TodayLook.blank(host, scale, picture, name, words)
 
     /** No list on the phone and none from the laptop: say so in the middle of the page, with the way to try again. */
     private fun drawNoList() {
@@ -574,10 +563,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** What went wrong, for a page that has no list to show. */
     val noListYet: String get() = if (last == null) problem else ""
 
-    fun trouble(words: String, again: () -> Unit) = middle("🔌", "No list yet", words).apply {
-        addView(TodayLook.button(host, "Try again", TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f * scale, minDp = 56) { again() },
-            TodayLook.wide(Ui.dp(host, 28)))
-    }
+    fun trouble(words: String, again: () -> Unit) = TodayLook.trouble(host, scale, "No list yet", words, again)
     private var noList = ""
 
     /** The page with nothing left on it. */

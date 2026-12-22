@@ -243,6 +243,27 @@ object TodayLook {
         }
     }
 
+    /** A page with no list on it: a picture, what is so, and one line about it. */
+    fun blank(c: Context, scale: Float, picture: String, name: String, words: String): LinearLayout = skin(dark(c)).let { s ->
+        Ui.vbox(c, 32, 0).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(paddingLeft, Ui.dp(c, 104), paddingRight, Ui.dp(c, 40))
+            addView(Ui.text(c, picture, 64f, s.ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+            addView(Ui.text(c, name, 28f * scale, s.ink).apply {
+                typeface = face(c, 700)
+                gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 6))
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
+            addView(Ui.text(c, words, 16f * scale, s.quiet).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
+        }
+    }
+
+    /** The same page when something went wrong, with the way to try again. */
+    fun trouble(c: Context, scale: Float, name: String, words: String, again: () -> Unit): LinearLayout =
+        blank(c, scale, "🔌", name, words).apply {
+            addView(button(c, "Try again", main(side(dark(c)), dark(c)), filled = true, sp = 16f * scale, minDp = 56) { again() }, wide(Ui.dp(c, 28)))
+        }
+
     fun ripple(v: View) {
         val ta = v.context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
         v.foreground = ta.getDrawable(0)

@@ -142,12 +142,11 @@ object Ui {
     fun button(c: Context, label: String, style: String = "tonal", icon: Int = 0, compact: Boolean = false,
                onClick: (View) -> Unit): MaterialButton {
         val attr = when (style) {
-            "outlined" -> com.google.android.material.R.attr.materialButtonOutlinedStyle
             "text" -> androidx.appcompat.R.attr.borderlessButtonStyle
-            else -> 0   // filled; tonal is filled with the secondary-container colors (M3 tonal button)
+            else -> 0   // filled; "tonal" and "outlined" are the one neutral second button
         }
         val b = if (attr == 0) MaterialButton(c) else MaterialButton(c, null, attr)
-        if (style == "tonal") {
+        if (style == "tonal" || style == "outlined") {
             val pal = Palette(c)
             b.backgroundTintList = tint(pal.cardHigh)
             b.setTextColor(pal.ink)
@@ -155,6 +154,7 @@ object Ui {
         }
         b.text = label
         b.isAllCaps = false
+        b.typeface = TodayLook.face(c, 600)
         if (compact) {
             // Standard Material 3 size (the owner, Dec 9 2026, on the Tab: the inbox buttons were "weirdly too big"):
             // a 40 dp button inside the default 48 dp touch area, label 14 sp, standard padding.

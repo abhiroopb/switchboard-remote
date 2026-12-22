@@ -288,9 +288,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val blocked = NudgesLogic.askBlocked(reachable(), heldMarks())
             val b = Ui.button(host, if (approving) "Sending…" else ask.button, "filled") { confirmAsk(ask) }
             b.isEnabled = blocked == null && !approving
-            body.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Ui.dp(host, 12)
-            })
+            body.addView(b, TodayLook.wide(Ui.dp(host, 14)))
             if (blocked != null) body.addView(Ui.text(host, blocked, 13f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 6), 0, 0) })
         }
         card.contentDescription = listOf(pillText, ask.title, ask.line).filter { it.isNotBlank() }.joinToString(". ")
@@ -656,7 +654,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 words.addView(Ui.text(host, said, 14f * scale, pal.accent, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
             }
             row.addView(words)
-            val actions = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply { setPadding(0, Ui.dp(host, 6), 0, 0) }
+            val actions = buttons(6)
             val subject = item.title.ifBlank { "this email" }
             if (item.wrong == null && held == null) {
                 actions.addView(Ui.button(host, "Wrong", "outlined", compact = true) { correct(item) }.apply {
@@ -1056,7 +1054,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 else NudgesLogic.heldLine(it.body.optBoolean("clear"), wantName(it.body.optString("want")))
             } ?: if (text) NudgesLogic.textMarkLine(i.wrong) else NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
             for (m in marks) box.addView(Ui.text(host, m, 15f * scale, pal.accent).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
-            val actions = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
+            val actions = buttons(12)
             if (!i.chat && android.net.Uri.parse(i.link).let { NudgesLogic.gmailLink(it.scheme, it.host) }) {
                 actions.addView(Ui.button(host, "Open in Gmail", "outlined", R.drawable.ic_link, compact = true) { openGmail(i) })
                 actions.addView(Ui.button(host, "Open in browser", "text", compact = true) { openGmail(i, browserOnly = true) }.apply {
@@ -1253,7 +1251,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         col.addView(Ui.text(host, SmsRules.ASK_BODY, 14f * scale, pal.muted).apply {
             setPadding(0, Ui.dp(host, 6), 0, 0); setLineSpacing(0f, 1.15f)
         })
-        val row = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply { setPadding(0, Ui.dp(host, 12), 0, 0) }
+        val row = buttons(12)
         row.addView(Ui.button(host, "Allow reading texts", "filled", compact = true) { askSms() })
         row.addView(Ui.button(host, "Not now", "text", compact = true) {
             host.prefs.smsCardHidden = true
@@ -1263,6 +1261,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
         card.addView(col)
         return card
     }
+
+    /** A card's buttons: equal halves, as in an item. */
+    private fun buttons(top: Int) = TodayLook.Grid(host, Ui.dp(host, 8)).apply { layoutParams = TodayLook.wide(Ui.dp(host, top)) }
 
     /** After Not now: one line and the same button, never a prompt on its own. */
     private fun smsOffRow(): View {
@@ -1465,14 +1466,12 @@ class NudgesTab(private val host: MainActivity) : Tab {
             setPadding(0, Ui.dp(host, 2), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         if (a.buttons.isNotEmpty()) {
-            val row = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 10), 0, 0) }
+            val row = buttons(12)
             a.buttons.forEachIndexed { i, o ->
                 val b = Ui.button(host, o.label, if (i == 0) "filled" else "outlined", compact = true) { sendAlert(a, o) }
                 b.contentDescription = "${o.label}. ${o.outcome}"
                 b.isEnabled = a.key !in answering
-                row.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = Ui.dp(host, 8)
-                })
+                row.addView(b)
             }
             col.addView(row)
         }

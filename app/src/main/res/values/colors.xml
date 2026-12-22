@@ -42,5 +42,5 @@
     <color name="state_idle">#566168</color>
     <color name="chat_mine">#D3EEEC</color>
     <color name="chat_mine_ink">#0A2F2E</color>
-    <color name="chat_report">#FFF6E2</color>
+    <color name="chat_report">#E6EAED</color>
 </resources>

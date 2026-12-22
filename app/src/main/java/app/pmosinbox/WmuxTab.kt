@@ -75,9 +75,23 @@ class WmuxTab(private val host: MainActivity) : Tab {
     override val view: View get() = root
     override val fullBleed: Boolean get() = true
 
+    /** Over the page while the laptop's wmux doesn't answer, instead of the browser's own white error page. */
+    private val away = FrameLayout(host).apply {
+        setBackgroundColor(pal.bg)
+        isClickable = true   // touches stay off the page under it
+        visibility = View.GONE
+        addView(TodayLook.trouble(host, 1f, "wmux isn't answering", "The laptop may be off, asleep or away from Tailscale.") {
+            failed = false
+            if (web != null) web?.reload() else load(null)
+        })
+    }
+    /** The last load of the page itself failed. */
+    private var failed = false
+
     init {
         val page = FrameLayout(host)
         page.addView(webFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        page.addView(away, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // The app's menu, over the right end of wmux's pane bar (the page leaves it room, Js.wmuxSetup).
         val more = Ui.iconButton(host, R.drawable.ic_more, "Menu") { menu(it) }.apply {
             backgroundTintList = Ui.tint(pal.cardHigh)
@@ -305,7 +319,12 @@ class WmuxTab(private val host: MainActivity) : Tab {
                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
                 }
 
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (view === web && request.isForMainFrame) { failed = true; away.visibility = View.VISIBLE }
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
+                    if (view === web) { if (!failed) away.visibility = View.GONE; failed = false }
                     if (url != null && inWmux(Uri.parse(url))) {
                         startAutoPair(view)
                         setup(view)
