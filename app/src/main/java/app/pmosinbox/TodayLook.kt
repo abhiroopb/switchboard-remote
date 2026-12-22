@@ -258,7 +258,7 @@ object TodayLook {
      *  type. `:root:root` outranks the laptop's own light and dark rules, since the app may be set apart from the phone. */
     fun noteCss(dark: Boolean): String = skin(dark).let { s ->
         fun hex(v: Int) = "#%06x".format(v and 0xFFFFFF)
-        "\n@font-face{font-family:Switchboard;src:url($NOTE_FONT);font-weight:100 900}" +
+        "\n@font-face{font-family:Switchboard;font-display:swap;src:url($NOTE_FONT);font-weight:100 900}" +
             ":root:root{--bg:${hex(s.bg)};--card:${hex(s.surface)};--ink:${hex(s.ink)};--muted:${hex(s.quiet)};--line:${hex(s.line)};" +
             "--accent:${hex(s.accent)};font-family:Switchboard,system-ui,sans-serif}" +
             "main{padding:8px 20px 48px}h1{font-size:26px;font-weight:700;line-height:1.2}h2{font-size:20px;font-weight:600;margin-top:28px}" +

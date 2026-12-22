@@ -358,6 +358,7 @@ class TodayLogicTest {
         assertTrue(TodayLook.noteCss(true).contains("--bg:#0f1113"))
         assertTrue(TodayLook.noteCss(false).contains("--card:#ffffff"))
         assertTrue(TodayLook.noteCss(true).contains("url(/switchboard-font.ttf)"))
+        assertTrue(TodayLook.noteCss(true).contains("font-display:swap"))   // the words show before the font is in
     }
 
     /** ChatView draws the saved chat in init, and Kotlin sets fields in the order they are written. */
