@@ -33,6 +33,8 @@ object PreviewData {
                 path.startsWith("/api/session/older") -> older("s")
                 path.startsWith("/api/session") -> session()
                 path.startsWith("/api/workers/report") -> workerReport()
+                path.startsWith("/api/notes/comment") -> JSONObject().put("to", "worker").put("name", "🧳 Trip Planning")
+                    .put("label", "Goes to 🧳 Trip Planning that wrote it, still running.")
                 path.startsWith("/api/workers") -> workers()
                 path.startsWith("/api/workstreams") -> JSONObject().put("workstreams", JSONArray()
                     .put(ws("trip-planning", "🧳", "Trip Planning")).put(ws("garden", "🌱", "Garden Watering").put("mode", "fast"))
@@ -56,7 +58,12 @@ object PreviewData {
                     path == "/api/inbox/swipe" -> 200 to JSONObject().put("state", body.optString("action"))
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")
                     path == "/api/session/send" -> 202 to JSONObject().put("state", "accepted").put("id", "s1")
+                    path == "/api/workers/new" && body.has("run_at") -> 202 to JSONObject().put("state", "scheduled").put("id", "ws-00000000a9")
+                        .put("text", "Scheduled. It starts within 30 minutes of the time you picked.")
                     path == "/api/workers/new" -> 202 to JSONObject().put("state", "accepted").put("id", "l1")
+                    path == "/api/workers/scheduled/cancel" -> 200 to JSONObject().put("ok", true).put("state", "cancelled")
+                        .put("text", "Cancelled. It won't start.").also { cancelledPreview.add(body.optString("id")) }
+                    path == "/api/notes/comment" -> 202 to JSONObject().put("state", "accepted").put("id", "c1")
                     path == "/api/modes" -> {
                         if (body.optString("scope") == "cos") {
                             if (body.optBoolean("now", true)) { previewCos = body.optString("mode"); previewSwitching = true; previewNext = "" }
@@ -351,7 +358,7 @@ object PreviewData {
         JSONObject().put("ref", "w-$name").put("emoji", emoji).put("name", name).put("state", state).put("state_label", label)
             .put("activity", activity).put("summary", summary).put("age", age).put("is_cos", cos).put("blocked_reason", "")
 
-    private fun workers() = JSONObject().put("version", "w1-" + hiddenPreview.size).put("launches", JSONArray())
+    private fun workers() = JSONObject().put("version", "w1-" + hiddenPreview.size + "-" + cancelledPreview.size).put("launches", JSONArray())
         .put("workers", JSONArray()
             .put(worker("🧭", "CoS", "idle", "Idle", "", "Planning and routing", "6 h", cos = true))
             .put(worker("🧳", "Trip Planning", "working", "Running", "Comparing luggage under 40 L", "Luggage options for Saturday", "3 min"))
@@ -359,6 +366,7 @@ object PreviewData {
             .put(worker("📚", "Reading List", "idle", "Idle", "", "Summaries of three saved articles", "1 h")))
         // 1.5.6 Workers segments (rt-7e620f9acdb4): invented rows, times relative to now so the labels read naturally.
         .put("cap", 3)
+        .put("scheduled", scheduledPreview())
         .put("running", JSONArray()
             .put(run("rt-0000000000a1", "🧳", "Trip Planning", "Compare carry-on luggage under 40 L for Saturday's train", 18, 30, "working", "Running", "Reading a web page", "workspace:2"))
             .put(run("rt-0000000000a2", "🌱", "Garden Watering", "Decide tonight's watering with rain in the forecast", 35, 20, "blocked", "Waiting on you", "", "workspace:3"))
@@ -393,6 +401,21 @@ object PreviewData {
     private fun queued(id: String, pos: Int, emoji: String, name: String, desc: String, why: String, startsIn: Long) =
         JSONObject().put("id", id).put("position", pos).put("emoji", emoji).put("name", name).put("description", desc)
             .put("why", why).put("queued_at", ago(20)).put("start_at", ago(-startsIn)).put("dismissed", id in hiddenPreview)
+
+    /** Batch 2 (rt-8d9e79bee53a): invented Scheduled rows, times relative to now. */
+    private val cancelledPreview = HashSet<String>()
+    private fun scheduledPreview(): JSONArray {
+        val rows = JSONArray()
+        fun row(id: String, emoji: String, name: String, title: String, desc: String, inMin: Long, phone: Boolean, mode: String = "") {
+            if (id in cancelledPreview) return
+            rows.put(JSONObject().put("id", id).put("emoji", emoji).put("name", name).put("title", title)
+                .put("description", desc).put("due_at", ago(-inMin)).put("state", "scheduled").put("mode", mode)
+                .put("from_phone", phone).put("can_cancel", phone).put("tick_minutes", 30))
+        }
+        row("ws-00000000a1", "🌱", "Garden Watering", "Check the soil after the rain", "Check the soil after the rain and skip tonight's watering if it is still wet", 150, true, "fast")
+        row("ws-00000000a2", "🛠️", "Bike Repair", "Re-check the chain wear in 30 days", "", 60 * 24 * 3, false)
+        return rows
+    }
 
     private fun done(id: String, emoji: String, name: String, status: String, label: String, desc: String, outcome: String,
                      agoMin: Long, note: String) = JSONObject().put("id", id).put("emoji", emoji).put("name", name)
