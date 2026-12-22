@@ -534,7 +534,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             addView(row, TodayLook.wide())
             addView(pics, TodayLook.wide().apply { marginStart = padH; marginEnd = padH; bottomMargin = Ui.dp(host, 14) })
         }
-        if (r.step || r.tier == TodayLogic.Tier.HANDLED) return whole
+        if (r.step || r.tier == TodayLogic.Tier.HANDLED || r.tier == TodayLogic.Tier.WORKING) return whole
         // Only to read: a swipe is Got it too, and a screen reader gets it as an action.
         ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
         val go = { gotIt(item) }
@@ -598,7 +598,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val hill = done.getChildAt(0)
         // The three sections, ticked, in one quiet line.
         val ticks = (if (large) Ui.vbox(host) else Ui.hbox(host)).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 28), 0, 0) }
-        for (tier in TodayLogic.PAGE) {
+        for (tier in TodayLogic.PAGE - TodayLogic.Tier.WORKING) {
             val tone = TodayLook.tone(tier, dark)
             ticks.addView(Ui.text(host, "✓ ${tier.title}", 14.5f * scale, tone.word, bold = true).apply {
                 contentDescription = "${tier.title}, clear"

@@ -154,6 +154,14 @@ object TodayPreview {
         card("n:parcel", "read", "nudge", "📦", "Your parcel from Alder and Pine shipped", "Arrives Friday", "Nothing to sign for.")
             .put("type", "shipping").put("message", "msg:gmail:preview2").put("source", "Email").put("did", JSONObject().put("what", "Filed in Orders"))
             .put("buttons", list(btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is"), btn("else", "Something else", "What should happen with this?"))),
+        card("w:water", "read", "message", "💧", "Your Port Alder Water statement is ready", "Left: Download and file the statement", "The statement for June is on their site.")
+            .put("type", "bill").put("message", "msg:gmail:preview5").put("source", "Email").put("answer_with", "today").put("did", JSONObject().put("what", "Archived under Home"))
+            .put("work", JSONObject().put("state", "working").put("left", list0("Download and file the statement")).put("at", at(0, 1)))
+            .put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
+        card("w:shoes", "todo", "message", "👟", "Your return to Fern and Kettle", "It stopped partway.", "They sent a label you can show at the counter.")
+            .put("type", "order").put("message", "msg:gmail:preview6").put("source", "Email").put("answer_with", "today")
+            .put("work", JSONObject().put("state", "failed").put("left", list0("Find the drop-off nearest the station")).put("at", at(0, 1)))
+            .put("buttons", list(btn("again", "Try again"), btn("else", "Something else", "What should happen with this?"))),
         card("n:day", "read", "nudges-did", "📬", "Nudges filed 6 emails", "Since this morning", "Four receipts and two newsletters.")
             .put("buttons", list(btn("else", "Something else", "What should happen with these?"))),
         card("d:garden", "read", "report", "🌱", "The watering plan for the rainy week is ready", "Finished overnight", "The back beds skip two days, and the timer is already set.")
@@ -193,6 +201,8 @@ object TodayPreview {
                 .put("due_at", at(3, 23, 59)).put("type", "message").put("message", "msg:gmail:preview4").put("source", "Email")
                 .put("actions", list(act("done", "Done", "Marks it done."), act("do_later", "Do later", "Puts it in Later.")))
                 .put("buttons", list(btn("reply", "Have a reply drafted"), btn("calendar", "Put it on my calendar"), btn("else", "Something else", "What should happen with this?"))),
+            of("w:shoes").short("Fern and Kettle return"),
+            of("w:water").short("Water statement for June"),
             of("d:train").short("Three quiet cafes near the station"),
             of("n:parcel").short("Alder and Pine parcel shipped"),
             of("n:day"),

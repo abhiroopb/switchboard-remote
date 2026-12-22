@@ -28,6 +28,18 @@ class TodayLogicTest {
         for (t in Tier.values()) assertEquals(t, Tier.of(t.id))
     }
 
+    @Test fun nothingWithWorkLeftIsEverHandled() {
+        for (t in listOf(Tier.HANDLED, Tier.READ, Tier.LATER)) {
+            assertEquals(Tier.WORKING, TodayLogic.place(t, "working"))
+            for (w in listOf("failed", "stalled", "unknown", "", "finished", "Done")) assertEquals("$t $w", Tier.TODO, TodayLogic.place(t, w))
+            assertEquals(t, TodayLogic.place(t, "done"))
+            assertEquals("he asked for nothing on it", t, TodayLogic.place(t, null))
+        }
+        for (w in listOf("working", "failed", "")) assertEquals("urgent stays urgent", Tier.URGENT, TodayLogic.place(Tier.URGENT, w))
+        assertFalse("PM OS has it, so it is no step of his", Row("a", Tier.WORKING, needsYou = true).step)
+        assertTrue(TodayLogic.spoken(Row("a", Tier.WORKING, title = "Statement"), "Left: file it").endsWith("PM OS is working on it."))
+    }
+
     @Test fun aSectionKeepsTheLaptopsOrderAndDropsWhatWentHere() {
         val rows = listOf(Row("a", Tier.TODO), Row("b", Tier.READ), Row("c", Tier.TODO, covers = setOf("c", "old:1")), Row("d", Tier.TODO))
         assertEquals(listOf("a", "c", "d"), TodayLogic.section(rows, Tier.TODO, emptySet()).map { it.key })

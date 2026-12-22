@@ -287,7 +287,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 nextUp(foot)
             }
             i.row.step -> stepButtons(i, tone, box, foot)
-            i.row.tier == TodayLogic.Tier.HANDLED -> sideButtons(i, tone, foot)
+            // Got it would close it over a worker's head, so work under way has only what the laptop offers and his words.
+            i.row.tier == TodayLogic.Tier.HANDLED || i.row.tier == TodayLogic.Tier.WORKING -> sideButtons(i, tone, foot)
             else -> readButtons(i, tone, box, foot)
         }
         folds(i, box)
@@ -349,6 +350,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun about(i: TodayItem): String = when {
         i.row.tier == TodayLogic.Tier.HANDLED -> i.handledLine
         i.row.step -> listOf(tab.line(i).takeIf { i.row.dueAt > 0 }.orEmpty(), i.row.why.trim().trimEnd('.')).filter { it.isNotEmpty() }.joinToString(" · ")
+        i.row.tier == TodayLogic.Tier.WORKING -> "It stays here until all of it is done"
         else -> "Nothing for you to do"
     }
 
@@ -409,6 +411,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 ?.let { box.addView(md(say(it), 16f), TodayLook.wide(Ui.dp(host, 8))) }
             i.json.optString("note").takeIf { it.isNotBlank() }?.let { box.addView(md(say(it), 16f).apply { setTextColor(quiet) }, TodayLook.wide(Ui.dp(host, 8))) }
         }
+        if (i.left.isNotEmpty() && i.left.any { it !in about(i) }) box.addView(fact("Still to do: " + i.left.joinToString("; ")))
         // A code card with no box says why there is none.
         if (i.asksCode && !i.typed && i.row.step) box.addView(fact(i.json.optJSONObject("composer")?.optString("hint").orEmpty()
             .ifBlank { "The laptop is not waiting for a code now." }))
@@ -481,9 +484,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         // The Inbox's routes don't know a message, an alert or a trip step, so its Done goes by the Today route. With a
         // person waiting, the laptop's offer to draft the reply leads (code review: such a step had no way to finish).
         val finish = !i.inbox && main == null
-        val reply = if (finish && i.row.person.isNotEmpty()) i.buttons.firstOrNull { it.id == "reply" } else null
+        val again = i.buttons.firstOrNull { it.id == "again" }      // work that stopped: another try leads, and it isn't Done
+        val reply = if (finish && i.row.person.isNotEmpty() && again == null) i.buttons.firstOrNull { it.id == "reply" } else again.takeIf { finish }
         if (reply != null) foot.addView(acts.button(i, reply, lead, 17f * scale, filled = true, minDp = 56) { askFirst(i, it) }, TodayLook.wide())
-        val done = if (!finish) null else TodayLook.button(host, "Done", if (reply == null && opts.isEmpty()) lead else TodayLook.side(dark), filled = reply == null && opts.isEmpty(),
+        val done = if (!finish) null else TodayLook.button(host, if (again != null) "Let it go" else "Done", if (reply == null && opts.isEmpty()) lead else TodayLook.side(dark), filled = reply == null && opts.isEmpty(),
             sp = (if (reply == null && opts.isEmpty()) 17f else 15f) * scale, minDp = if (reply == null && opts.isEmpty()) 56 else 48) { tab.done(i) }
         if (done != null && reply == null && opts.isEmpty()) foot.addView(done, TodayLook.wide())
         val rest = offered.filter { it !== main }

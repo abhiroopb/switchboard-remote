@@ -70,9 +70,15 @@ class TodayItem(val json: JSONObject) {
     val handledLine: String = TodayLogic.handledLine(json.optJSONObject("did")?.optString("what").orEmpty(),
         json.optJSONObject("closed")?.optString("why").orEmpty(), json.optString("why"))
 
-    val row: TodayLogic.Row = TodayLogic.Tier.of(json.optString("tier")).let { tier ->
+    /** How far what he asked for on it has come, null when he asked for nothing. A shape the app doesn't know is "". */
+    val work: String? = json.opt("work").let { w -> if (w == null || w == JSONObject.NULL || (w is JSONObject && w.length() == 0)) null else (w as? JSONObject)?.optString("state").orEmpty() }
+    /** What is left of it, one line per part. */
+    val left: List<String> = if (work == null || work == "done") emptyList() else TodayApi.words(json.optJSONObject("work")?.optJSONArray("left"))
+
+    val row: TodayLogic.Row = TodayLogic.place(TodayLogic.Tier.of(json.optString("tier")), work).let { tier ->
         TodayLogic.Row(key, tier, title, json.optString("why"),
-            needsYou = json.optBoolean("needs_you", tier != TodayLogic.Tier.READ && tier != TodayLogic.Tier.HANDLED),
+            needsYou = json.optBoolean("needs_you", tier != TodayLogic.Tier.READ && tier != TodayLogic.Tier.HANDLED) ||
+                (work != null && work != "done" && tier == TodayLogic.Tier.TODO),
             dueAt = TodayApi.time(json.optString("due_at")),
             covers = TodayApi.words(json.optJSONArray("covers")).toSet() + key,
             options = options.size,

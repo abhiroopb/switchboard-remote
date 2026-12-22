@@ -52,7 +52,8 @@ enum class PushChannel(
             level == 0 -> "${c.title} is off in Android's settings. Tap Notifications above to turn it on."
             c == QUIET -> ""
             level < 3 -> "${c.title} is set to silent in Android's settings. Tap Notifications above to change it."
-            dnd && !passes -> "Do Not Disturb is on, so it won't sound."
+            // Android calls the phone silent whenever Do Not Disturb is on, so that isn't asked here.
+            dnd -> if (passes) "Do Not Disturb is on, and ${c.title} gets through it." else "Do Not Disturb is on, so it won't sound."
             silent -> "The phone is on silent, so it won't sound."
             else -> ""
         }

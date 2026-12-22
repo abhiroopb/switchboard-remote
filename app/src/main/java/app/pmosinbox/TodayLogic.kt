@@ -29,6 +29,8 @@ object TodayLogic {
     enum class Tier(val id: String, val title: String, val emoji: String) {
         URGENT("urgent", "Urgent", "🔥"),
         TODO("todo", "To do", "📝"),
+        /** He asked for something on it, and PM OS isn't done with all of it. */
+        WORKING("working", "Working on it", "⏳"),
         READ("read", "To read", "📖"),
         LATER("later", "Later", "🗓️"),
         HANDLED("handled", "Handled", "🗂️");
@@ -40,7 +42,17 @@ object TodayLogic {
     }
 
     /** The sections on the page, in order. */
-    val PAGE = listOf(Tier.URGENT, Tier.TODO, Tier.READ)
+    val PAGE = listOf(Tier.URGENT, Tier.TODO, Tier.WORKING, Tier.READ)
+
+    /** Where an item with something he asked for on it goes (item_work.py). `work` is its state, null when he asked for
+     *  nothing. Only "done" lets it leave: work under way has its own section, and a state that is missing, unknown or
+     *  says it stopped is his step again, whatever section the laptop named. */
+    fun place(tier: Tier, work: String?): Tier = when {
+        work == null || work == "done" -> tier
+        tier == Tier.URGENT || tier == Tier.TODO -> tier
+        work == "working" -> Tier.WORKING
+        else -> Tier.TODO
+    }
 
     /** One item, as far as the rules read it. */
     data class Row(
@@ -65,7 +77,7 @@ object TodayLogic {
         val person: String = "",
     ) {
         /** His step, so Done and answers belong on it. */
-        val step: Boolean get() = needsYou && tier != Tier.READ && tier != Tier.HANDLED
+        val step: Boolean get() = needsYou && tier != Tier.READ && tier != Tier.HANDLED && tier != Tier.WORKING
     }
 
     /** What is on the page: the laptop's order kept, without anything answered or cleared here. */
@@ -119,7 +131,7 @@ object TodayLogic {
 
     /** What a screen reader says for a row: the title, its line, and whether it is his step. */
     fun spoken(r: Row, line: String): String {
-        val end = if (r.tier == Tier.HANDLED) "Handled" else if (r.step) "Your step" else "Nothing to do, only to read"
+        val end = if (r.tier == Tier.HANDLED) "Handled" else if (r.tier == Tier.WORKING) "PM OS is working on it" else if (r.step) "Your step" else "Nothing to do, only to read"
         return listOf(r.title, line, end).filter { it.isNotBlank() }.joinToString(" ") { if (it.last() in ".?!") it else "$it." }
     }
 

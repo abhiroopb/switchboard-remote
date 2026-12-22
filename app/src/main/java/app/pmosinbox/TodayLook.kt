@@ -46,6 +46,7 @@ object TodayLook {
     private val DARK = mapOf(
         TodayLogic.Tier.URGENT to Tone(c(0xFFFF8878), c(0xFF350702), c(0xFF66302A), c(0xFFFFA092), c(0xFF5B302A)),
         TodayLogic.Tier.TODO to Tone(c(0xFFF7C25C), c(0xFF342300), c(0xFF51401D), c(0xFFF8CC78), c(0xFF524425)),
+        TodayLogic.Tier.WORKING to Tone(c(0xFF86D3CF), c(0xFF00312F), c(0xFF1F4644), c(0xFF9BE0DC), c(0xFF2A4947)),
         TodayLogic.Tier.READ to Tone(c(0xFF90BDFF), c(0xFF04224A), c(0xFF27436A), c(0xFFA9CBFF), c(0xFF304463)),
         TodayLogic.Tier.LATER to Tone(c(0xFF7FD8A8), c(0xFF002E19), c(0xFF234A36), c(0xFF93E0B7), c(0xFF2B4D3A)),
         TodayLogic.Tier.HANDLED to Tone(c(0xFFB3BDC3), c(0xFF1A1F22), c(0xFF394147), c(0xFFC9D1D6), c(0xFF3A4146)),
@@ -53,6 +54,7 @@ object TodayLook {
     private val LIGHT = mapOf(
         TodayLogic.Tier.URGENT to Tone(c(0xFFBF3322), c(0xFFFFFFFF), c(0xFFFFE4DF), c(0xFF9F2616), c(0xFFF3CCC5)),
         TodayLogic.Tier.TODO to Tone(c(0xFFF3B843), c(0xFF342300), c(0xFFFFEFCF), c(0xFF7D5200), c(0xFFEBD8AE)),
+        TodayLogic.Tier.WORKING to Tone(c(0xFF0F6764), c(0xFFFFFFFF), c(0xFFDAF1EF), c(0xFF0B5552), c(0xFFB9DCDA)),
         TodayLogic.Tier.READ to Tone(c(0xFF2461BD), c(0xFFFFFFFF), c(0xFFE1ECFF), c(0xFF17509F), c(0xFFC5D8F5)),
         TodayLogic.Tier.LATER to Tone(c(0xFF1E7648), c(0xFFFFFFFF), c(0xFFDDF4E7), c(0xFF145B36), c(0xFFBCE0CC)),
         TodayLogic.Tier.HANDLED to Tone(c(0xFF566168), c(0xFFFFFFFF), c(0xFFE8ECEE), c(0xFF454F55), c(0xFFD2D9DD)),

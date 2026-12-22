@@ -41,7 +41,8 @@ class PushChannelsTest {
         assertTrue(note(dnd = true).startsWith("Do Not Disturb"))
         assertTrue(note(silent = true).startsWith("The phone is on silent"))
         assertTrue(note(PushChannel.WAKE, dnd = true).startsWith("Do Not Disturb"))
-        assertEquals("once he lets it through", "", PushChannel.testNote(PushChannel.WAKE, true, 4, true, false, passes = true))
+        for (silent in listOf(false, true)) assertEquals("once he lets it through", "Do Not Disturb is on, and Wake me gets through it.",
+            PushChannel.testNote(PushChannel.WAKE, true, 4, true, silent, passes = true))
         assertTrue(PushChannel.wakeLine(true).startsWith("On.") && PushChannel.wakeLine(false).startsWith("Off."))
         assertEquals("", note(PushChannel.QUIET, level = 2, dnd = true))
     }
