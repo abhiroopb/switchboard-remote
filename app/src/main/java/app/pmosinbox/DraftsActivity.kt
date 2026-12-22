@@ -115,7 +115,7 @@ class DraftsActivity : LockedActivity() {
             return
         }
         drafts.forEach { d -> list.addView(card(d), full(8)) }
-        if (line.isNotBlank()) list.addView(muted(line))
+        if (line.isNotBlank()) list.addView(muted(line).apply { setPadding(dp(4), dp(14), dp(4), dp(16)) })
     }
 
     private fun card(d: DraftLogic.Draft): View {

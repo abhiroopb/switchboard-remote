@@ -281,12 +281,13 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** The line beside the title: a problem first, then what waits on the phone, then the next thing in his day. */
     private fun drawState() {
+        drawNoList()
         val held = host.outbox.headerCount()
         val next = last?.optJSONObject("next")
         val at = next?.let { TodayApi.time(it.optString("at")) } ?: 0L
         val text = when {
             held.isNotEmpty() -> "$held on the phone"
-            problem.isNotEmpty() -> if (listAt > 0) "$problem List from ${TodayLogic.clock(listAt, zone, h24)}." else problem
+            problem.isNotEmpty() -> if (last == null) "" else if (listAt > 0) "$problem List from ${TodayLogic.clock(listAt, zone, h24)}." else problem
             savedOnly -> "Refreshing the list from ${TodayLogic.clock(listAt, zone, h24)}"
             next != null && at > System.currentTimeMillis() ->
                 "${next.optString("title")}, ${TodayLogic.clock(at, zone, h24)}"
@@ -468,22 +469,39 @@ class TodayTab(private val host: MainActivity) : Tab {
         return FrameLayout(host).apply { setPadding(side, 0, side, 0); addView(row) }
     }
 
+    /** A page with no list on it: a picture, what is so, and one line about it. */
+    private fun middle(picture: String, name: String, words: String) = Ui.vbox(host, 32, 0).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(paddingLeft, Ui.dp(host, 104), paddingRight, Ui.dp(host, 40))
+        addView(Ui.text(host, picture, 64f, ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        addView(Ui.text(host, name, 28f * scale, ink).apply {
+            typeface = TodayLook.face(host, 700)
+            gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 6))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        })
+        addView(Ui.text(host, words, 16f * scale, quiet).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
+    }
+
+    /** No list on the phone and none from the laptop: say so in the middle of the page, with the way to try again. */
+    private fun drawNoList() {
+        if (last != null || problem.isEmpty() || noList == problem) return
+        noList = problem
+        list.removeAllViews()
+        list.addView(middle("🔌", "No list yet", problem).apply {
+            addView(TodayLook.button(host, "Try again", TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f * scale, minDp = 56) {
+                swipe.isRefreshing = true
+                poller.now()
+            }, TodayLook.wide(Ui.dp(host, 28)))
+        }, TodayLook.wide())
+    }
+    private var noList = ""
+
     /** The page with nothing left on it. */
     private fun clear(json: JSONObject, how: TodayLogic.Finish): View {
         val next = json.optJSONObject("next")
-        val hill = Ui.text(host, "⛰️", 64f, ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        val done = Ui.vbox(host, 32, 0).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(paddingLeft, Ui.dp(host, 104), paddingRight, Ui.dp(host, 40))
-            addView(hill)
-            addView(Ui.text(host, "Page clear", 28f * scale, ink).apply {
-                typeface = TodayLook.face(host, 700)
-                gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 6))
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            })
-            addView(Ui.text(host, TodayLogic.nextLine(next?.optString("title").orEmpty(), TodayApi.time(next?.optString("at").orEmpty()),
-                System.currentTimeMillis(), zone, h24), 16f * scale, quiet).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
-        }
+        val done = middle("⛰️", "Page clear", TodayLogic.nextLine(next?.optString("title").orEmpty(),
+            TodayApi.time(next?.optString("at").orEmpty()), System.currentTimeMillis(), zone, h24))
+        val hill = done.getChildAt(0)
         // The three sections, ticked, in one quiet line.
         val ticks = (if (large) Ui.vbox(host) else Ui.hbox(host)).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 28), 0, 0) }
         for (tier in TodayLogic.PAGE) {

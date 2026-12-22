@@ -147,18 +147,25 @@ class SettingsActivity : LockedActivity() {
         group.addView(wrap)
     }
 
+    /** A switch's name with its line under it, spaced like the rows around it. The whole row is the switch. */
+    private fun switchLabel(title: String, line: String) = android.text.SpannableStringBuilder().apply {
+        append(title, android.text.style.TypefaceSpan(TodayLook.face(this@SettingsActivity, 600)), 0)
+        append("\n")
+        val at = length
+        append(line, android.text.style.RelativeSizeSpan(14f / 16f), 0)
+        setSpan(android.text.style.ForegroundColorSpan(pal.muted), at, length, 0)
+    }
+
     /** 2.0.0: the way back to the 1.9.4 Inbox. */
     private fun todayRow() {
         val wrap = Ui.vbox(this, 16, 8)
         wrap.addView(MaterialSwitch(this).apply {
-            text = "New Today page"
+            text = switchLabel("New Today page", "Off brings back the Inbox from 1.9.4.")
             textSize = 16f
-            typeface = TodayLook.face(context, 600)
             isChecked = prefs.todayPage
             minHeight = Ui.touch(this@SettingsActivity)
             setOnCheckedChangeListener { _, on -> prefs.todayPage = on }
         })
-        wrap.addView(Ui.text(this, "Off brings back the Inbox from 1.9.4.", 14f, pal.muted))
         group.addView(wrap)
     }
 
@@ -166,9 +173,8 @@ class SettingsActivity : LockedActivity() {
         val secure = deviceSecure()
         val wrap = Ui.vbox(this, 16, 8)
         val sw = MaterialSwitch(this).apply {
-            text = "App lock"
+            text = switchLabel("App lock", MenuPlan.lockLine(prefs.lockEnabled, secure))
             textSize = 16f
-            typeface = TodayLook.face(context, 600)
             isChecked = prefs.lockEnabled
             isEnabled = secure || prefs.lockEnabled
             minHeight = Ui.touch(this@SettingsActivity)
@@ -186,7 +192,6 @@ class SettingsActivity : LockedActivity() {
             }
         }
         wrap.addView(sw)
-        wrap.addView(Ui.text(this, MenuPlan.lockLine(prefs.lockEnabled, secure), 14f, pal.muted))
         group.addView(wrap)
     }
 
