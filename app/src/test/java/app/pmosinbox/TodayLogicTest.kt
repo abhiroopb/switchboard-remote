@@ -156,8 +156,63 @@ class TodayLogicTest {
         val w = Walk(listOf("a", "b", "c"))
         w.sync(listOf("b", "c"))
         assertEquals("b", w.at)
-        w.sync(listOf("a", "b", "c"))
+        w.sync(listOf("a", "b", "c"), undone = setOf("a"))
         assertEquals("a", w.at); assertEquals("1 of 3", w.place)
+    }
+
+    @Test fun aRefusedAnswerNeverSwapsTheItemUnderHisFinger() {
+        val w = Walk(listOf("a", "b", "c"))
+        w.finish("a")
+        w.sync(listOf("a", "b", "c"))
+        assertEquals("he stays on b", "b", w.at)
+        assertEquals("and a comes next", "a", w.following)
+        w.finish("b")
+        assertEquals("a", w.at)
+        w.finish("a")
+        assertEquals("c", w.at)
+        w.finish("c")
+        w.sync(listOf("c"))
+        assertEquals("the last one refused comes back", "c", w.at)
+    }
+
+    // --- handled items ---
+
+    @Test fun aHandledRowSaysWhatWasDone() {
+        assertEquals("Filed in Orders", TodayLogic.handledLine("Filed in Orders.", "Nudges handled it.", "Arrives Friday"))
+        assertEquals("You cleared it", TodayLogic.handledLine("", "You cleared it.", "Arrives Friday"))
+        assertEquals("Arrives Friday", TodayLogic.handledLine(" ", "", "Arrives Friday"))
+        assertEquals("", TodayLogic.handledLine("", "", ""))
+    }
+
+    @Test fun aHandledRowHasOneButtonAtMostAndNoneThatNeedsWords() {
+        val inbox = TodayLogic.Button("inbox", "Move it to my inbox")
+        val change = TodayLogic.Button("change", "Ask for a change", "What should change?")
+        assertEquals(inbox, TodayLogic.handledMain(TodayLogic.buttons(listOf(inbox, change))))
+        assertEquals("it needs words, so it is inside", null, TodayLogic.handledMain(TodayLogic.buttons(listOf(change, inbox))))
+        assertEquals("only Something else", null, TodayLogic.handledMain(TodayLogic.buttons(emptyList())))
+    }
+
+    // --- away from the laptop, and links in messages ---
+
+    @Test fun onlyTypedWordsMayWaitOnThePhone() {
+        assertEquals(TodayLogic.Away.HOLD, TodayLogic.away(typed = true, asked = false))
+        assertEquals(TodayLogic.Away.HOLD, TodayLogic.away(typed = true, asked = true))
+        assertEquals("That was me, tapped with no laptop", TodayLogic.Away.NOT_DONE, TodayLogic.away(typed = false, asked = false))
+        assertEquals("sent, and no reply came", TodayLogic.Away.UNKNOWN, TodayLogic.away(typed = false, asked = true))
+    }
+
+    @Test fun aLinkInAMessageShowsWhereItGoes() {
+        assertEquals("Pay your bill (bad.example) now", TodayLogic.plain("Pay [your bill](https://bad.example/x?y=1) now"))
+        assertEquals("a titled one (bad.example)", TodayLogic.plain("[a titled one](https://bad.example \"Your bank\")"))
+        assertEquals("the note", TodayLogic.plain("[the note](/view?ref=a.md)"))
+        assertEquals("no links here (really)", TodayLogic.plain("no links here (really)"))
+    }
+
+    @Test fun aLinkRowNamesTheSite() {
+        assertEquals("Open the note", TodayLogic.linkLabel("Open the note", "/view?ref=a.md"))
+        assertEquals("Track it · parcels.example", TodayLogic.linkLabel("Track it", "https://parcels.example/1"))
+        assertEquals("parcels.example", TodayLogic.linkLabel("parcels.example", "https://parcels.example/1"))
+        assertEquals("Open · parcels.example", TodayLogic.linkLabel("", "https://parcels.example/1"))
     }
 
     @Test fun newStepsJoinAtTheEndAndAnsweredOnesLeave() {

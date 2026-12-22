@@ -112,7 +112,8 @@ object OutboxLogic {
         // 1.9.0: a Wrong mark in the Nudges tab. The same mark twice is the same state on the laptop, so a resend is
         // harmless. His yes to labels and archive is never held: it is for the run on screen (NudgesLogic.askBlocked).
         NudgesLogic.WRONG,
-        // 2.0.0: Got it, a button or typed words on a Today item, and Undo of either. The laptop keeps their client ids.
+        // 2.0.0: Got it and his typed words on a Today item, and Undo of Got it. Other buttons are never held (ActionSheet).
+        // The laptop has to keep their client ids (QUEUEABLE in inbox_server.py), as for every route here.
         TodayApi.CLEAR, TodayApi.ACTION, TodayApi.BACK,
         // 1.9.1: his own words on one nudge. The laptop keeps the same words once, so a resend is harmless.
         NudgesLogic.ANSWER)

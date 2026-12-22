@@ -76,14 +76,17 @@ class TodayTab(private val host: MainActivity) : Tab {
     val answers = CardAnswers(host, object : CardAnswers.Screen {
         override val anchor: View get() = frame
         override val savedOnly get() = this@TodayTab.savedOnly
+        override val offline get() = away
         override fun redraw() { last?.let { draw() } }
         override fun leave(key: String) = sheet.answered(key)
         override fun ask() = poller.now()
         override fun elsewhere(item: JSONObject) {
+            if (sheet.walking) { host.snack(frame, InboxTab.ANSWERED); return }   // One by one goes on
             sheet.note(item.optString("key"), InboxTab.ANSWERED)
             sheet.open(items.firstOrNull { it.key == item.optString("key") } ?: TodayItem(item))
         }
         override fun refused(key: String) = sheet.forget(key)
+        override fun undone(key: String) = sheet.undone(key)
     })
 
     private val sheet = TodaySheet(host, this)
@@ -152,6 +155,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val pushed = TapTarget.clean(n.key)
         val key = if (pushed.isEmpty()) n.key
             else TapTarget.pick(items.map { TapTarget.Card(it.key, it.json.optString("task_id")) }, pushed) ?: pushed
+        briefing?.takeIf { it.key == key && n.action == "open" }?.let { openBriefing(it); return }
         val item = items.firstOrNull { it.key == key } ?: items.firstOrNull { key in it.row.covers }
         if (item == null || item.row.key in answers.pending) { host.snack(frame, TapTarget.goneLine(pushed)); return }
         if (n.action != "later" && n.action != "choose") { sheet.open(item); return }
@@ -190,12 +194,23 @@ class TodayTab(private val host: MainActivity) : Tab {
         last = json
         items = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
-        val keys = items.flatMap { it.row.covers }.toSet()
-        val jobs = json.optJSONArray("answers")
-        if (jobs != null) answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet()
-        else answers.forgetTaken()
+        // Only what is still open keeps an answer's local line: a card cleared here moves to Handled, and its line must
+        // end, or a new message in the same thread stays hidden under it (code review).
+        val keys = items.filter { it.row.tier in TodayLogic.PAGE || it.row.tier == TodayLogic.Tier.LATER }.flatMap { it.row.covers }.toSet()
+        json.optJSONArray("answers")?.let { jobs ->
+            answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet() }
         putOff.retainAll(items.filter { it.row.tier in TodayLogic.PAGE }.map { it.key }.toSet())
-        if (!savedOnly) answers.settle(keys)
+        if (!savedOnly) { answers.settle(keys, own = true); sweepDrafts() }
+        briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened with no laptop, or it missed the word
+    }
+
+    /** Drafts typed on items that have left the list. Both views' drafts, since only one view is ever made. */
+    private fun sweepDrafts() {
+        val keys = items.flatMap { it.row.covers }.toSet() + listOfNotNull(briefing?.key)
+        for (k in host.prefs.draftKeys("inbox:") + host.prefs.draftKeys("today:")) {
+            val key = k.substringAfter(':')
+            if (key !in keys && !answers.waiting(key) && key != sheet.openKey) host.prefs.setDraft(k, "")
+        }
     }
 
     /** Everything answered, held or put off from here, by any key it goes by. */
@@ -562,7 +577,17 @@ class TodayTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
+    /** Done on a step the Inbox's routes don't know (a message, an alert, a trip step). */
+    fun done(item: TodayItem) {
+        answers.send(item.json, JSONObject().put("id", item.key), "Done: ${item.title.take(80)}", TodayApi.CLEAR)
+    }
+
+    /** Opens any item in the sheet, one from the Handled screen included. */
+    fun openItem(item: TodayItem) = sheet.open(item)
+
     fun ask() = poller.now()
+    /** The last request got no answer: what he does now is held or tried, never told to wait for the list. */
+    val away: Boolean get() = problem.isNotEmpty() && problem != Poller.RECONNECTING
     val anchor: View get() = frame
     /** The page under an open item, hidden from a screen reader while one is open. */
     val pageBehind: View get() = page

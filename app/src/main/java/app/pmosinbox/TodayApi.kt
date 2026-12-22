@@ -52,8 +52,19 @@ class TodayItem(val json: JSONObject) {
     val title: String = (brief?.title.orEmpty().ifBlank { json.optString("title") }.ifBlank { json.optString("situation") }
         .ifBlank { json.optString("ask") }).replace("**", "").trim()
 
+    /** A card that asks for a code or key. Its box shows only while the laptop takes one, and what he types there is
+     *  never kept, queued or passed on as ordinary words (security review). A "device" card only shows him a code. */
+    val asksCode: Boolean = json.optJSONObject("code")?.let { it.optString("format") != "device" } ?: false
+
+    /** What the briefing may do comes from the laptop: without buttons of its own it has none. */
+    val hasButtons: Boolean = (json.optJSONArray("buttons")?.length() ?: 0) > 0
+
     /** Typed words are an answer to this card. Everywhere else they are an ask about it (Something else). */
-    val typed: Boolean = inbox && (json.optJSONObject("composer")?.optBoolean("enabled") ?: false)
+    val typed: Boolean = inbox && json.optString("tier") != "handled" && (json.optJSONObject("composer")?.optBoolean("enabled") ?: false)
+
+    /** A handled item's line on its row and in the sheet (ActionSheet, HandledScreen). */
+    val handledLine: String = TodayLogic.handledLine(json.optJSONObject("did")?.optString("what").orEmpty(),
+        json.optJSONObject("closed")?.optString("why").orEmpty(), json.optString("why"))
 
     val row: TodayLogic.Row = TodayLogic.Tier.of(json.optString("tier")).let { tier ->
         TodayLogic.Row(key, tier, title, json.optString("why"),

@@ -46,11 +46,20 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val fetching = HashSet<String>()
     private val wholeFailed = HashSet<String>()
     private val folds = HashSet<String>()
-    /** Buttons on their way to the laptop, so a second tap does nothing. */
-    private val busy = HashSet<String>()
+    /** Answers he took back since the last list, for One by one. */
+    private val undone = HashSet<String>()
+    private val acts = ActionSheet(host, object : ActionSheet.Where {
+        override val anchor: View get() = tab.anchor
+        override val stale get() = tab.onlySaved && !tab.away && !host.outbox.holdFirst()
+        override fun changed() = redraw()
+        override fun ask() = tab.ask()
+    })
     private var secure = false
 
     val open: Boolean get() = item != null
+    val openKey: String? get() = item?.key
+    val walking: Boolean get() = walk != null
+    fun undone(key: String) { undone.add(key) }
 
     init {
         view.addView(View(host).apply {
@@ -117,7 +126,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Answered from here (or put off): the next one, or back to the page. */
     fun answered(key: String) {
         val w = walk
-        if (w != null) { w.finish(key); if (item?.key == key) advance() }
+        if (w != null) {
+            undone.remove(key)
+            w.finish(key)
+            // One settled while he typed is no longer there to go to (code review).
+            w.sync(tab.steps().map { it.key }.filter { it != key })
+            if (item?.key == key) advance()
+        }
         else if (item?.key == key) close()
     }
 
@@ -144,7 +159,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val w = walk
         if (w != null && !typing) {
             val was = w.at
-            w.sync(tab.steps().map { it.key })
+            w.sync(tab.steps().map { it.key }, undone)
+            undone.clear()
             if (w.at != was) {
                 if (now == null && was == cur.key) host.snack(tab.anchor, "That one was settled elsewhere.")
                 advance()
@@ -152,10 +168,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             }
         }
         if (now == null) {
-            if (cur.row.step && notes[cur.key] == null && cur.key !in tab.answers.pending) { notes[cur.key] = InboxTab.SETTLED; build() }
+            if (cur.row.step && notes[cur.key] == null && cur.key !in tab.answers.pending) {
+                notes[cur.key] = if (cur.typed) InboxTab.SETTLED else "This one is closed now. Nothing more is needed from you."
+                build()
+            }
             return
         }
-        val same = now.version == cur.version && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
+        val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
         item = now
         if (!same) { build(); fetchWhole(now) }
     }
@@ -179,7 +198,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         wholeFace[i.key] = CardAnswers.face(i.json)
         Thread {
             fun card(path: String) = try { host.api.getJson(path, timeoutS = 20).optJSONObject("card")?.takeIf { it.optString("key") == i.key } } catch (e: Exception) { null }
-            val got = card(TodayApi.item(i.key))?.takeIf { !it.optBoolean("lite") } ?: if (i.inbox) card(InboxCache.cardPath(i.key)) else null
+            // An Inbox card by the Inbox's own route first: that one carries a refused answer's reason at once.
+            val got = ((if (i.inbox) card(InboxCache.cardPath(i.key)) else null) ?: card(TodayApi.item(i.key))?.takeIf { !it.optBoolean("lite") })
+                // Options from another version are never shown under this one, where a tap would pass as current.
+                ?.takeIf { i.options.isEmpty() || it.optString("version") == i.version }
             host.runOnUiThread {
                 fetching.remove(i.key)
                 // One card may stand for several reports and carry a version of its own, so the copy takes the list's.
@@ -211,7 +233,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val box = Ui.vbox(host, 18, 0)
         val foot = Ui.vbox(host, 18, 0).apply { setPadding(paddingLeft, Ui.dp(host, 8), paddingRight, Ui.dp(host, 4)) }
         words(i, tone, box)
-        if (i.row.step) stepButtons(i, tone, box, foot) else readButtons(i, tone, box, foot)
+        when {
+            i.row.step -> stepButtons(i, tone, box, foot)
+            i.row.tier == TodayLogic.Tier.HANDLED -> sideButtons(i, tone, foot)
+            else -> readButtons(i, tone, box, foot)
+        }
         // At large sizes the buttons scroll with the words, so they never fill the screen.
         if (large && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
@@ -220,7 +246,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (!large && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
         val comp = composer(i)
         (comp.view.parent as? ViewGroup)?.removeView(comp.view)
-        panel.addView(comp.view, TodayLook.wide())
+        if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
         scroll?.let { s -> s.post { s.scrollTo(0, y) } }
         if (focused) keyboard(comp)
     }
@@ -258,7 +284,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun place(i: TodayItem): String {
         val all = tab.live(i.row.tier)
         val n = all.indexOfFirst { it.key == i.key }
-        return if (n < 0 || all.size < 2) "" else "${n + 1} of ${all.size}"
+        return if (n < 0 || all.size < 2 || i.row.tier == TodayLogic.Tier.HANDLED) "" else "${n + 1} of ${all.size}"
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
@@ -302,29 +328,36 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (due != null) box.addView(Ui.text(host, due, 17f * scale, quiet).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
         if (i.message.isNotEmpty()) box.addView(linkRow("✉️", "Read the whole ${i.source.lowercase()}", tone) { openMessage(i) },
             TodayLook.wide(Ui.dp(host, 12)))
-        val brief = i.brief
+        // Words that may quote a message show where each link goes.
+        fun say(t: String) = if (i.message.isEmpty()) t else TodayLogic.plain(t)
+        val brief = i.brief?.let { b -> if (i.message.isEmpty()) b else b.copy(summary = say(b.summary), happened = b.happened.map { say(it) },
+            next = say(b.next), verbatim = say(b.verbatim), details = say(b.details)) }
         if (brief != null) {
             if (brief.hasTop) box.addView(BriefCard.build<Unit>(host, pal, brief.copy(title = "", details = ""), scale, { host.openLink(it) },
                 showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 8)))
         } else {
             val sit = i.json.optString("situation").ifBlank { i.json.optString("summary") }
-            if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(md(sit, 17f), TodayLook.wide(Ui.dp(host, 8)))
+            if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(md(say(sit), 17f), TodayLook.wide(Ui.dp(host, 8)))
             i.json.optString("body").ifBlank { i.json.optString("context") }.takeIf { it.isNotBlank() }
-                ?.let { box.addView(md(it, 16f), TodayLook.wide(Ui.dp(host, 8))) }
-            i.json.optString("note").takeIf { it.isNotBlank() }?.let { box.addView(md(it, 16f).apply { setTextColor(quiet) }, TodayLook.wide(Ui.dp(host, 8))) }
+                ?.let { box.addView(md(say(it), 16f), TodayLook.wide(Ui.dp(host, 8))) }
+            i.json.optString("note").takeIf { it.isNotBlank() }?.let { box.addView(md(say(it), 16f).apply { setTextColor(quiet) }, TodayLook.wide(Ui.dp(host, 8))) }
         }
+        // A code card with no box says why there is none.
+        if (i.asksCode && !i.typed && i.row.step) box.addView(fact(i.json.optJSONObject("composer")?.optString("hint").orEmpty()
+            .ifBlank { "The laptop is not waiting for a code now." }))
         val did = i.json.optJSONObject("did")?.optString("what").orEmpty()
         if (did.isNotBlank()) box.addView(fact("Nudges: $did"))
+        else if (i.row.tier == TodayLogic.Tier.HANDLED && i.handledLine != why) box.addView(fact(i.handledLine))
         tab.answers.cardPictures(i.json, pal, scale)?.let { box.addView(it, TodayLook.wide(Ui.dp(host, 4))) }
         for (l in i.links) {
-            val label = l.optString("label").ifBlank { "Open" }
+            val label = TodayLogic.linkLabel(l.optString("label"), l.optString("url"))
             val blocked = l.optString("blocked")
             if (blocked.isNotBlank()) box.addView(fact("$label: $blocked"))
             else box.addView(linkRow("📄", label, tone) { host.openLink(l.optString("url")) }, TodayLook.wide(Ui.dp(host, 8)))
         }
         if (i.earlier.isNotEmpty()) box.addView(BriefCard.detailsFold(host, pal, "Earlier in this project",
             i.earlier.joinToString("\n") { "- $it" }, scale, { host.openLink(it) }, i.key + "#earlier", folds))
-        val details = brief?.details.orEmpty().ifBlank { i.json.optString("details") }
+        val details = brief?.details.orEmpty().ifBlank { say(i.json.optString("details")) }
             .let { if (i.links.isNotEmpty() && it.startsWith("**Open:** ")) it.substringAfter("\n\n", "").trim() else it }
         if (details.isNotBlank()) box.addView(BriefCard.detailsFold(host, pal, "Details", details, scale, { host.openLink(it) }, i.key, folds,
             hint = "checks, notes and the full text"))
@@ -337,25 +370,34 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun stepButtons(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout, foot: LinearLayout) {
         val opts = i.options
         val fill = TodayLogic.filled(opts.map { it.optBoolean("lean") }, opts.map { it.optBoolean("default") })
-        val acts = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() }
+        val offered = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() }
         val beside = sideBySide(i)
         if (beside != null) {
             box.addView(CardMedia.strip(host, pal, beside, scale), TodayLook.wide(Ui.dp(host, 12)))
             box.addView(Ui.text(host, "Tap a picture to see it large", 16f * scale, quiet).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
         }
         opts.forEachIndexed { n, o -> box.addView(option(i, o, tone, n == fill, beside != null), TodayLook.wide(Ui.dp(host, if (n == 0) 16 else 10))) }
-        val main = if (opts.isEmpty()) acts.getOrNull(TodayLogic.mainAction(acts.map { it.optString("id") }, i.row.person.isNotEmpty())) else null
+        val main = if (opts.isEmpty()) offered.getOrNull(TodayLogic.mainAction(offered.map { it.optString("id") }, i.row.person.isNotEmpty())) else null
         if (main != null) foot.addView(TodayLook.button(host, main.optString("label"), tone, filled = true, sp = 18f * scale, minDp = 56) {
             tab.action(i, main, CardAnswers.now(host)) }.apply { describe(main) }, TodayLook.wide())
-        val rest = acts.filter { it !== main }
-        val own = rest.map { a ->
+        // The Inbox's routes don't know a message, an alert or a trip step, so its Done goes by the Today route. With a
+        // person waiting, the laptop's offer to draft the reply leads (code review: such a step had no way to finish).
+        val finish = !i.inbox && main == null
+        val reply = if (finish && i.row.person.isNotEmpty()) i.buttons.firstOrNull { it.id == "reply" } else null
+        if (reply != null) foot.addView(acts.button(i, reply, tone, 18f * scale, filled = true, minDp = 56) { askFirst(i, it) }, TodayLook.wide())
+        val done = if (!finish) null else TodayLook.button(host, "Done", if (reply == null) tone else sideTone(tone), filled = reply == null,
+            sp = (if (reply == null) 18f else 16f) * scale, minDp = if (reply == null) 56 else 48) { tab.done(i) }
+        if (done != null && reply == null) foot.addView(done, TodayLook.wide())
+        val rest = offered.filter { it !== main }
+        val own = listOfNotNull(done.takeIf { reply != null }) + rest.map { a ->
             TodayLook.button(host, a.optString("label"), sideTone(tone), filled = false, sp = 16f * scale) { tab.action(i, a, CardAnswers.now(host)) }.apply { describe(a) }
         }
         // One group: the card's own actions, then the laptop's while they fit, then Something else. A question's box
         // already takes his words as the answer, so it needs no such button.
-        val sent = if (i.typed) emptyList() else i.buttons.dropLast(1).take(TodayLogic.room(own.size)) + i.buttons.last()
+        val sent = if (i.typed || i.asksCode) emptyList()
+            else i.buttons.dropLast(1).filter { it != reply }.take(TodayLogic.room(own.size)) + i.buttons.last()
         val sides = own + sent.map { sideButton(i, it, tone) }
-        if (sides.isNotEmpty()) foot.addView(flow(sides), TodayLook.wide(Ui.dp(host, 10)))
+        if (sides.isNotEmpty()) foot.addView(acts.flow(sides), TodayLook.wide(Ui.dp(host, 10)))
         nextUp(foot)
     }
 
@@ -414,19 +456,18 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     /** The two or three things that fit this item, picked by the laptop, then Something else. */
     private fun sideButtons(i: TodayItem, tone: TodayLook.Tone, foot: LinearLayout) {
-        foot.addView(flow(i.buttons.map { sideButton(i, it, tone) }), TodayLook.wide(Ui.dp(host, 10)))
+        if (i.asksCode || (i.briefing && !i.hasButtons)) return
+        foot.addView(acts.flow(i.buttons.map { sideButton(i, it, tone) }), TodayLook.wide(Ui.dp(host, 10)))
     }
 
+    /** Whether the box shows: a code card only while the laptop takes a code, and the briefing only when it has buttons. */
+    private fun takesWords(i: TodayItem) = if (i.asksCode) i.typed else !i.briefing || i.hasButtons
+
     private fun sideButton(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone): View =
-        TodayLook.button(host, b.label, sideTone(tone), filled = false, sp = 16f * scale) {
-            if (b.asks.isNotEmpty()) askFirst(i, b) else run(i, b, "")
-        }.apply { alpha = if ("${i.key} ${b.id}" in busy) 0.5f else 1f }
+        acts.button(i, b, sideTone(tone), 16f * scale) { askFirst(i, it) }
 
     /** Side buttons are outlined in a quiet color, so one button leads. */
     private fun sideTone(t: TodayLook.Tone) = t.copy(word = if (dark) 0xFFDBE5E2.toInt() else TodayLook.QUIET_LIGHT)
-
-    private fun flow(views: List<View>): View = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply {
-        for (v in views) addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
 
     private fun nextUp(foot: LinearLayout) {
         val next = walk?.following?.let { tab.find(it) } ?: return
@@ -473,7 +514,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** An answer where the card takes one. Everywhere else his words are an ask about this item, for a worker. */
     private fun composer(i: TodayItem): Composer {
         val c = composers.getOrPut(i.key) {
-            Composer(host, "", (if (i.inbox) "inbox:" else "today:") + i.key, withImages = i.typed) { text, images -> typed(i.key, text, images) }
+            Composer(host, "", if (i.asksCode) null else (if (i.inbox) "inbox:" else "today:") + i.key, withImages = i.typed && !i.asksCode) { text, images -> typed(i.key, text, images) }
         }
         c.hint = asking?.takeIf { it.first == i.key }?.second?.asks
             ?: if (i.typed) i.json.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Say or type what to do"
@@ -497,11 +538,18 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun typed(key: String, text: String, images: List<Attachments.Item>) {
         val i = item?.takeIf { it.key == key } ?: tab.find(key) ?: return
         val comp = composers[key]
+        // A code typed as its window closed goes nowhere: not to CoS as words, and not back into the box.
+        if (i.asksCode && !i.typed) {
+            composers.remove(key)
+            host.snack(tab.anchor, "The laptop stopped waiting for that, so nothing was sent.")
+            build()
+            return
+        }
         val back = { comp?.restore(text, images); Unit }
         val ask = asking?.takeIf { it.first == key }?.second
         if (ask != null || !i.typed) {
             asking = null
-            run(i, ask ?: i.buttons.last(), text, back)
+            acts.run(i, ask ?: i.buttons.last(), text, back = back)
             return
         }
         val n = images.size
@@ -510,49 +558,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             restore = back, accepted = { composers.remove(key) })
     }
 
-    /**
-     * One of the laptop's buttons. It goes at once and says what came of it, with Undo only when the laptop named a real
-     * way back. With the laptop out of reach it waits on the phone like any send.
-     */
-    private fun run(i: TodayItem, b: TodayLogic.Button, text: String, back: () -> Unit = {}) {
-        val tag = "${i.key} ${b.id}"
-        if (tab.onlySaved && !host.outbox.holdFirst()) { back(); host.snack(tab.anchor, InboxCache.WAIT_FOR_LIVE); return }
-        if (!busy.add(tag)) { back(); return }
-        CardAnswers.buzz(tab.anchor)
-        // The version he was looking at, so the laptop can refuse a tap on an item that changed meanwhile.
-        val tap = CardAnswers.now(host)
-        val body = JSONObject().put("id", i.key).put("key", i.key).put("version", i.version).put("action", b.id).put("text", text)
-            .put("client_id", TodayTab.newId())
-        fun hold() {
-            busy.remove(tag)
-            val why = host.outbox.hold("today", TodayApi.ACTION, body, "${b.label}: ${i.title.take(80)}", if (text.isEmpty()) "" else "text", tap = tap)
-            if (why != null) back()
-            host.snack(tab.anchor, why ?: HELD)
-            redraw()
-        }
-        if (host.outbox.holdFirst()) { hold(); return }
-        redraw()
-        host.snack(tab.anchor, "${b.label}…")
-        Thread {
-            val (code, json) = try { host.api.postJson(TodayApi.ACTION, CardAnswers.timed(host, TodayApi.ACTION, body, tap), timeoutS = 30) }
-                catch (e: Api.Unpaired) { -1 to JSONObject() } catch (e: Exception) { 0 to JSONObject() }
-            host.runOnUiThread {
-                if (code == 0 || code >= 500) { hold(); return@runOnUiThread }
-                busy.remove(tag)
-                val said = TodayApi.said(json)
-                val undo = TodayLogic.Button(json.optString("undo"), json.optString("undo_label").ifBlank { "Undo" })
-                when {
-                    code !in 200..299 -> { back(); host.snack(tab.anchor, said.ifBlank { if (code == -1) "Not paired. Open Settings and pick Pair again." else "Not done (HTTP $code)." }) }
-                    undo.id.isNotEmpty() -> host.snackAction(tab.anchor, said.ifBlank { "Done: ${b.label}." }, undo.label.take(24), 8000) { run(i, undo, "") }
-                    else -> host.snack(tab.anchor, said.ifBlank { "Done: ${b.label}." })
-                }
-                redraw()
-                tab.ask()
-            }
-        }.start()
-    }
-
     private companion object {
-        val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context", "composer")
+        // Not the composer: the list always carries it whole, and an older copy could show a box that has closed.
+        val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context")
     }
 }

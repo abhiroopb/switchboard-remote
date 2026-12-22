@@ -347,6 +347,7 @@ class InboxWatchService : Service() {
     private fun unpaired() {
         prefs.paired = false
         InboxCache.clearSaved(filesDir)   // 1.8.2: a revoke on the laptop takes the saved lists with it
+        for (k in prefs.draftKeys("inbox:") + prefs.draftKeys("today:")) prefs.setDraft(k, "")   // 2.0.0, security review
         Outbox.get(applicationContext).clear()   // 1.8.4: and what was held for it (security review)
         notifyPlain(CH_NEEDS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
         running = false
@@ -586,6 +587,9 @@ class InboxWatchService : Service() {
     private fun inboxAction(code: Int, action: String, key: String, letter: String = "", version: String = ""): PendingIntent = PendingIntent.getActivity(
         this, code,
         Intent(this, MainActivity::class.java)
+            // Its own identity per card and pick: with one shared code, the button on screen could take the next card's
+            // key just before it is redrawn (security review).
+            .setIdentifier("$action|$key|$version|$letter")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
             .putExtra(MainActivity.EXTRA_INBOX_KEY, key)

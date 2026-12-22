@@ -10,6 +10,22 @@ import org.junit.Test
 
 /** Answering a card: the outcomes InboxTab always had, and the tap time (Switchboard 2.0.0), on invented cards. */
 class AnswerLogicTest {
+    // --- how long an answer's own line stays ---
+
+    @Test fun aClearedCardStopsHidingItsThread() {
+        fun s(listed: Boolean, ago: Long?) = AnswerLogic.stays(held = false, answered = false, checking = false, listed = listed, takenAgo = ago)
+        assertTrue("the list came before the laptop moved it", s(listed = true, ago = 2_000L))
+        assertFalse("it moved to Handled", s(listed = false, ago = 2_000L))
+        assertFalse("a new message covers the old key", s(listed = true, ago = 61_000L))
+        assertTrue("not taken yet", s(listed = true, ago = null))
+    }
+
+    @Test fun anUndoOrACheckNeverEndsEarly() {
+        assertTrue(AnswerLogic.stays(held = true, answered = false, checking = false, listed = false, takenAgo = null))
+        assertTrue(AnswerLogic.stays(held = false, answered = false, checking = true, listed = false, takenAgo = null))
+        assertFalse("the laptop's own row took over", AnswerLogic.stays(held = false, answered = true, checking = true, listed = true, takenAgo = null))
+    }
+
     private val at = 1_797_000_000_000L
     private val tap = AnswerLogic.Tap(at = at, up = 500_000L, boot = 7)
 

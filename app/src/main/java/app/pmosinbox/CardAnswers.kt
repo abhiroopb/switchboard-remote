@@ -28,6 +28,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         val anchor: View
         /** Only the saved list is up, and the live one is on its way. */
         val savedOnly: Boolean
+        /** The laptop did not answer this screen's last request, so waiting for the live list would wait for nothing. */
+        val offline: Boolean get() = false
         /** Draw again from the list it has. */
         fun redraw()
         /** This card was answered here: close its page. */
@@ -38,6 +40,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         fun elsewhere(item: JSONObject)
         /** The laptop refused an answer to this card, and may have changed what it says. Fetch it whole again. */
         fun refused(key: String)
+        /** He took his own answer to this card back. */
+        fun undone(key: String) {}
     }
 
     /** An answer sent from this device, shown until the laptop's own answer row takes over. */
@@ -78,7 +82,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
 
     private val alive get() = this in Shared.live && !host.isFinishing && !host.isDestroyed
 
-    /** Refused held answers already passed on to the screen. */
+    /** Held answers whose end was already passed on to the screen. */
     private val refusedHeld = HashSet<String>()
 
     init { Shared.live.add(this) }
@@ -117,28 +121,31 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
     /**
      * After a new list: a local line stays until the laptop's own answer row takes over (same client id, or the ask's
      * key) or the ask has gone; a line still in its Undo window or checking a lost reply stays. One sent from the other
-     * view is left to that view's list, which may know a card this one does not, for a minute at most.
+     * view is left to that view's list, which may know a card this one does not, for a minute at most. `own` is for a
+     * list where some answers never get a row (Got it, Do later): there a line ends a minute after the laptop took it.
      */
-    fun settle(keys: Set<String>) {
+    fun settle(keys: Set<String>, own: Boolean = false) {
         val now = SystemClock.uptimeMillis()
         pending.entries.retainAll { (k, p) ->
-            val theirs = p.by !== this && p.by?.alive == true && (p.takenAt == 0L || now - p.takenAt < 60_000)
-            p.held || (p.clientId !in jobClients && (p.checking || k in keys || theirs))
+            val theirs = p.by !== this && p.by?.alive == true
+            val ago = if (p.takenAt > 0L) now - p.takenAt else null
+            AnswerLogic.stays(p.held, p.clientId in jobClients, p.checking, k in keys || theirs,
+                if (own || theirs) ago else null)
         }
     }
 
     /** A tap on this card already waits here, or its answer waits on the phone. */
     fun waiting(key: String): Boolean = key in pending || key in host.outbox.heldCards()
 
-    /** Drops the lines of answers taken more than a minute ago, for a list that carries no answer rows of its own. */
-    fun forgetTaken() {
-        val now = SystemClock.uptimeMillis()
-        pending.values.removeAll { it.accepted && it.takenAt > 0 && now - it.takenAt > 60_000 }
-    }
-
     /** The queue changed: a held answer the laptop refused may have changed its card. */
     fun outboxMoved() {
-        for (i in host.outbox.all()) if (i.card.isNotEmpty() && i.state == OutboxLogic.NOT_SENT && refusedHeld.add(i.id)) screen.refused(i.card)
+        var ended = false
+        for (i in host.outbox.all()) {
+            if (i.card.isEmpty() || (i.state != OutboxLogic.NOT_SENT && i.state != OutboxLogic.SENT) || !refusedHeld.add(i.id)) continue
+            ended = true
+            if (i.state == OutboxLogic.NOT_SENT) screen.refused(i.card)
+        }
+        if (ended && onShow) screen.ask()   // the card's own line on the laptop may have changed with it
     }
 
     /**
@@ -152,7 +159,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         // 1.8.2: never act on a saved list while the live one is coming. The composer already emptied its box, so the
         // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
         // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
-        if (screen.savedOnly && !host.outbox.holdFirst()) { restore?.invoke(); say(InboxCache.WAIT_FOR_LIVE); return false }
+        if (screen.savedOnly && !screen.offline && !host.outbox.holdFirst()) { restore?.invoke(); say(InboxCache.WAIT_FOR_LIVE); return false }
         val key = item.optString("key")
         // 2.0.0: one tap per card until its outcome is known, across a screen that was built again.
         if (waiting(key)) { restore?.invoke(); say(AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return false }
@@ -175,6 +182,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
             if (pending[key] === mark) pending.remove(key)
             mine.remove(clientId)
             restore?.invoke()
+            up()?.screen?.undone(key)
             redrawAll()
         }
         Shared.handler.postDelayed(fire, UNDO_MS)

@@ -1358,7 +1358,8 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (composerOn(item)) {
             val hint = item.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Answer in your own words"
             val comp = composers.getOrPut(key) {
-                Composer(host, hint, "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
+                // A code or key he types is never kept on the phone (security review).
+                Composer(host, hint, if (item.optJSONObject("code") != null) null else "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
             }
             (comp.view.parent as? ViewGroup)?.removeView(comp.view)
             // The ticked chip is the owner's own choice on an answered card, else the lean, else the default

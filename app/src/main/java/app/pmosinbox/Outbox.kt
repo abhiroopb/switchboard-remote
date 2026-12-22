@@ -65,6 +65,8 @@ class Outbox private constructor(private val app: Context) {
     fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
              card: String = "", tap: AnswerLogic.Tap? = null): String? {
         val id = body.optString("client_id")
+        // Held after a Forget, it could go to the next laptop he pairs (security review).
+        if (!prefs.paired) return "Not paired. Open Settings and pick Pair again."
         if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
         if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
         synchronized(this) {

@@ -23,6 +23,23 @@ object AnswerLogic {
         }
     }
 
+    /** How long an answer the laptop took keeps its local line on a list that has no answer row for it. */
+    const val TAKEN_MS = 60_000L
+
+    /**
+     * Whether an answer sent from this phone still hides its card and shows its line, after a new list. It stays through
+     * its Undo and while a lost reply is checked. The laptop's own answer row ends it, and so does the card leaving the
+     * list (`listed` false). `takenAgo` is how long ago the laptop took it, null when it has not: Got it and Do later
+     * make no answer row, so without an end a later message in the same thread would stay hidden (code review).
+     */
+    fun stays(held: Boolean, answered: Boolean, checking: Boolean, listed: Boolean, takenAgo: Long?): Boolean = when {
+        held -> true
+        answered -> false
+        checking -> true
+        takenAgo != null && takenAgo > TAKEN_MS -> false
+        else -> listed
+    }
+
     /** Every route an approval can go by. The laptop reads the tap time on these. */
     val TIMED = setOf("/api/inbox/answer", "/api/inbox/act", "/api/today/action")
 

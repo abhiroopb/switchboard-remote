@@ -12,7 +12,9 @@ import java.time.ZonedDateTime
  * away, and Undo brings it back.
  *
  * files/today-variant picks what the page shows: "calm" (nothing urgent), "clear" (nothing at all), "last" (one item
- * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late).
+ * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late), "bare"
+ * (a message step with no buttons), "code" and "codeshut" (a sign-in code card while the laptop takes one, and after),
+ * "mail" (three filed emails, still to read) and "moved" (the same three once they are Handled).
  */
 object TodayPreview {
     private val gone = HashSet<String>()
@@ -23,6 +25,7 @@ object TodayPreview {
 
     @Synchronized fun get(app: Context, path: String): JSONObject {
         val v = variant(app)
+        this.v = v
         if (v == "offline") throw java.net.ConnectException("preview: no laptop")
         if (path.startsWith("/api/today/item")) {
             val key = java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8")
@@ -31,7 +34,9 @@ object TodayPreview {
         }
         val left = all().filter { i ->
             val tier = i.optString("tier")
-            i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"; else -> true }
+            i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
+                "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved" -> i.optString("key").startsWith("m:")
+                else -> !i.optString("key").startsWith("m:") && i.optString("key") != "q:code" }
         }
         val out = JSONObject().put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
             .put("items", JSONArray(left))
@@ -51,6 +56,7 @@ object TodayPreview {
             else -> 200 to when (body.optString("action")) {
                 "inbox" -> JSONObject().put("message", "It is in your inbox again.").put("undo", "archive-again").put("undo_label", "File it again")
                 "archive-again" -> JSONObject().put("message", "Filed in Orders again.")
+                "was-me" -> JSONObject().put("message", "Noted. Nothing more to do on it.")
                 "todo" -> JSONObject().put("message", "Made a to-do: check the parcel.").put("undo", "todo-undo").put("undo_label", "Remove it")
                 "else" -> JSONObject().put("message", "A worker has it: ${body.optString("text").take(60)}")
                 else -> JSONObject().put("message", "Done.")
@@ -77,7 +83,7 @@ object TodayPreview {
 
     private fun take(key: String) { if (gone.add(key)) version++ }
 
-    private const val BRIEFING = "quiet:briefing:morning"
+    private const val BRIEFING = "quiet:briefing:2030-06-11:am"
     private const val LONG = "Checked on the laptop this morning.\n\n- Three sources agree\n- One price was a day old, so it was read again\n\nNothing else is open on this."
 
     private fun at(days: Long, hour: Int, min: Int = 0): String =
@@ -103,12 +109,13 @@ object TodayPreview {
     private fun briefing() = card(BRIEFING, "read", "briefing", "", "Morning briefing", "", "3 things today, and rain after 5 PM.",
         "Call with Ana Ribeiro this afternoon", "The parcel with the desk lamp is due", "Rain from 5 PM, so take the umbrella").put("lite", false)
 
+    private var v = ""
+
     private fun all(): List<JSONObject> = listOf(
         card("n:dinner", "urgent", "nudge", "💬", "Kiran Doshi asks if dinner on Thursday still works", "A person is waiting",
             "Kiran needs a head count for the table by this afternoon.", "Kiran wrote this morning", "The table is held for four", next = "Tell Kiran yes or no.")
             .put("person", "Kiran Doshi").put("due_at", at(0, 23, 30)).put("type", "message").put("message", "msg:gmail:preview1").put("source", "Email")
-            .put("actions", list(act("done", "Done", "Takes it off your list."), act("do_it", "Draft a reply", "A worker writes a draft for you to read.")))
-            .put("buttons", list(btn("todo", "Make a to-do"), btn("remind", "Remind me tonight"), btn("else", "Something else", "What should happen with this?"))),
+            .apply { if (v != "bare") put("buttons", list(btn("reply", "Have a reply drafted"), btn("remind", "Remind me tomorrow"), btn("else", "Something else", "What should happen with this?"))) },
         card("a:lamp", "urgent", "purchase", "🛒", "Buy the desk lamp for $38.40", "Waits on your yes",
             "The lamp you picked is in stock at Alder and Pine.", "Price checked 10 minutes ago", "Arrives Friday")
             .put("due_at", at(0, 23, 45))
@@ -141,5 +148,21 @@ object TodayPreview {
             .put("buttons", list(btn("else", "Something else", "What should happen with these?"))),
         card("d:garden", "read", "report", "🌱", "The watering plan for the rainy week is ready", "Finished overnight", "The back beds skip two days, and the timer is already set.")
             .put("buttons", list(btn("change", "Ask for a change", "What should be different?"), btn("else", "Something else", "What should happen with this?"))),
+        card("q:code", "urgent", "question", "🔐", "Type the sign-in code for Alder and Pine", "A worker waits", "The shop texted a code to your phone.")
+            .put("code", JSONObject().put("site", "alderandpine.example").put("open", v != "codeshut"))
+            .put("composer", JSONObject().put("enabled", v != "codeshut").put("mode", "code")
+                .put("hint", if (v != "codeshut") "The code" else "The laptop stopped waiting")),
+        filed("m:order", "🧾", "Your order from Fern and Kettle", "Archived in Receipts", "Two bags of coffee, delivered Tuesday. [See your order](https://shop.example/o/1) any time.",
+            btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is")),
+        filed("m:statement", "🏦", "Your June statement is ready", "Filed in Statements", "Port Alder Water posted your June statement. It is paid from your account on the 20th.",
+            btn("inbox", "Move it to my inbox"), btn("calendar", "Have it put on my calendar")),
+        filed("m:signin", "🔔", "New sign-in to your Low Tide account", "Left in your inbox", "A sign-in from a Windows laptop at 9:12 AM.",
+            btn("was-me", "That was me"), btn("not-me", "Not me")),
     )
+
+    private fun filed(key: String, emoji: String, title: String, did: String, text: String, vararg b: JSONObject) =
+        card(key, if (v == "moved") "handled" else "read", "nudge", emoji, title, "Nothing needed", text)
+            .put("answer_with", "today").put("message", "msg:gmail:" + key.substring(2)).put("source", "Email")
+            .put("did", JSONObject().put("what", did)).put("closed", JSONObject().put("why", "Nudges handled it."))
+            .put("buttons", list(*b, btn("else", "Something else", "What should happen with this?")))
 }

@@ -111,7 +111,7 @@ object TodayLogic {
     /** What a screen reader says for a row: the title, its line, and whether it is his step. */
     fun spoken(r: Row, line: String): String {
         val end = if (r.step) "Your step" else "Nothing to do, only to read"
-        return listOf(r.title, line, end).filter { it.isNotBlank() }.joinToString(". ") { it.trimEnd('.') } + "."
+        return listOf(r.title, line, end).filter { it.isNotBlank() }.joinToString(" ") { if (it.last() in ".?!") it else "$it." }
     }
 
     // --- buttons on an opened item ------------------------------------------------------------------------------------
@@ -131,6 +131,14 @@ object TodayLogic {
         val other = ok.firstOrNull { it.id == ELSE } ?: Button(ELSE, "Something else", "What should happen with this?")
         return ok.filter { it.id != ELSE }.take(MOST_BUTTONS) + other.copy(asks = other.asks.ifBlank { "What should happen with this?" })
     }
+
+    /** A handled row's line: what was done with it, in plain words, else how it closed, else why it was there. */
+    fun handledLine(did: String, closed: String, why: String): String =
+        listOf(did, closed, why).map { it.trim().trimEnd('.') }.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+    /** The one button a handled row may carry: the laptop's best fit, when a tap alone does it. The rest are inside,
+     *  where he can read the item first. Null means the row only opens. */
+    fun handledMain(buttons: List<Button>): Button? = buttons.firstOrNull()?.takeIf { it.id != ELSE && it.asks.isEmpty() }
 
     private val ACTION = Regex("^[a-z][a-z0-9-]{1,23}$")
 
@@ -159,11 +167,39 @@ object TodayLogic {
         return if (lean >= 0) lean else defaults.indexOf(true)
     }
 
+    /** What a tap on a laptop button comes to while the laptop is away. `asked` is whether it was sent and no reply came. */
+    enum class Away { HOLD, NOT_DONE, UNKNOWN }
+
+    fun away(typed: Boolean, asked: Boolean): Away = if (typed) Away.HOLD else if (asked) Away.UNKNOWN else Away.NOT_DONE
+
+    // --- text from messages ---------------------------------------------------------------------------------------------
+
+    private val LINK = Regex("!?\\[([^\\]\\n]{0,300})\\]\\(([^)\\s]{1,2000})(?:\\s+\"[^\"\\n]{0,200}\")?\\)")
+
+    /** Text that may quote someone's message, with every link spelled out: a label alone can hide where it goes
+     *  (security review). "[your bill](https://pay.example)" becomes "your bill (pay.example)". */
+    fun plain(text: String): String = LINK.replace(text) { m ->
+        val host = host(m.groupValues[2])
+        if (host.isEmpty()) m.groupValues[1] else "${m.groupValues[1]} ($host)".trim()
+    }
+
+    /** The site a web link goes to, or "" for the laptop's own pages. */
+    fun host(url: String): String =
+        try { java.net.URI(url).takeIf { it.scheme == "https" || it.scheme == "http" }?.host.orEmpty() } catch (e: Exception) { "" }
+
+    /** A link's name on its row, with the site when it leaves the laptop. */
+    fun linkLabel(label: String, url: String): String {
+        val h = host(url)
+        val name = label.ifBlank { "Open" }
+        return if (h.isEmpty() || name.contains(h, ignoreCase = true)) name else "$name · $h"
+    }
+
     // --- One by one -----------------------------------------------------------------------------------------------------
 
     /**
-     * Going through his steps one at a time. The order is the page's when he started; what arrives meanwhile joins at
-     * the end, and what he undoes comes back in front of him.
+     * Going through his steps one at a time. The order is the page's when he started, and what arrives meanwhile joins at
+     * the end. What he undoes comes back in front of him. One the laptop gave back (a refused answer) comes right after
+     * the one he is on, so nothing swaps under his finger (code review).
      */
     class Walk(keys: List<String>, start: String? = null) {
         private val order = keys.distinct().toMutableList()
@@ -203,13 +239,16 @@ object TodayLogic {
         }
 
         /** The live list, in the page's order. New steps join, answered ones leave, and an undone one returns to view. */
-        fun sync(live: List<String>) {
+        fun sync(live: List<String>, undone: Set<String> = emptySet()) {
             val here = live.toSet()
             for (k in live) if (k !in order) order.add(k)
             val back = done.filter { it in here }
             done.removeAll(back.toSet())
             for (k in order.toList()) if (k !in here && k !in done) finish(k)
-            if (back.isNotEmpty()) at = back.last()
+            val his = back.lastOrNull { it in undone }
+            if (his != null) at = his
+            val cur = at
+            if (cur != null) for (k in back.filter { it !in undone }.reversed()) { order.remove(k); order.add(order.indexOf(cur) + 1, k) }
             if (at == null) at = order.firstOrNull { it !in done }
         }
     }

@@ -13,12 +13,14 @@ package app.pmosinbox
  */
 object TapTarget {
     private val ALERT = Regex("^al:\\d{1,20}$")
+    /** 2.0.0: a briefing push opens the briefing. */
+    private val BRIEFING = Regex("^quiet:briefing:\\d{4}-\\d{2}-\\d{2}:[ap]m$")
     private val TASK = Regex("^task:(rt-[0-9a-f]{12})$")
 
     /** The key a notification may carry, or "" when it is not one this app opens. */
     fun clean(key: String?): String {
         val k = key.orEmpty().trim()
-        return if (ALERT.matches(k) || TASK.matches(k)) k else ""
+        return if (ALERT.matches(k) || TASK.matches(k) || BRIEFING.matches(k)) k else ""
     }
 
     /** One card in the live list: its key and its task id ("" for cards with no task). */
@@ -37,6 +39,7 @@ object TapTarget {
     /** What the Inbox says when the card is gone. */
     fun goneLine(key: String): String = when {
         key.startsWith("al:") -> "That alert has left the Inbox: it was resolved or dismissed."
+        key.startsWith("quiet:briefing:") -> "You already opened that briefing, or a newer one took its place."
         key.startsWith("task:") -> "Nothing from that task is waiting now. Its report is under Done for you once it lands."
         else -> "That question has left the Inbox: it was answered or settled elsewhere."
     }
