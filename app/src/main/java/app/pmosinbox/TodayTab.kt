@@ -86,7 +86,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val heads = ArrayList<Pair<View, TodayLogic.Tier>>()
     private var pinned: TodayLogic.Tier? = null
 
-    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState() })
+    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState() },
+        onGone = { host.todayGone() })
 
     val answers = CardAnswers(host, object : CardAnswers.Screen {
         override val anchor: View get() = frame

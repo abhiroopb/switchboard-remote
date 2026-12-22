@@ -140,7 +140,7 @@ class SendActivity : LockedActivity() {
                 box.removeAllViews()
                 when (SendLogic.page(got?.opt("ok") == true, got?.optString("key").orEmpty(), got?.optString("code").orEmpty(), own)) {
                     SendLogic.Page.SET_UP -> setUp()
-                    SendLogic.Page.WAITING -> { waiting(own); if (checking) say("Not on yet. Tell CoS first.") }
+                    SendLogic.Page.WAITING -> { waiting(own); if (checking) say("Not on yet. Send CoS the line first.") }
                     SendLogic.Page.EMAIL -> SendLogic.parse(got!!, id)?.let { show(it, asked) }
                         ?: box.addView(TodayLook.blank(this, 1f, "✋", "This one can't be sent from here",
                             "Part of it can't be shown on this screen, so it can't be approved. CoS can send it.").apply {
@@ -346,20 +346,26 @@ class SendActivity : LockedActivity() {
 
     private fun setUp() {
         box.addView(TodayLook.blank(this, 1f, "🔑", "Set up this phone to send",
-            "The phone makes a key that only your fingerprint opens. It shows you a code for it, and sending stays off until you tell CoS that code is right.").apply {
+            "The phone makes a key that only your fingerprint opens. It shows you a code for it, and sending stays off until you send CoS that code yourself.").apply {
             addView(main("Make the key") { makeKey() }, TodayLook.wide(dp(28)))
         })
     }
 
     private fun waiting(code: String) {
         box.addView(TodayLook.blank(this, 1f, "🔑", "This phone's code",
-            "Tell CoS to let this phone send. Say yes only if CoS reads you this same code.").apply {
-            addView(Ui.text(context, code, 28f, pal.ink, bold = true).apply {
+            "To turn sending on, send CoS this line as its own message. A plain yes isn't enough.").apply {
+            addView(Ui.text(context, SendLogic.line(code), 22f, pal.ink, bold = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(4), 0, dp(12))
-                contentDescription = code.replace(" ", "").toList().joinToString(" ")
+                contentDescription = SendLogic.line(code.replace(" ", "").toList().joinToString(" "))
             }, 2)
-            addView(main("See if sending is on") { load(checking = true) }, TodayLook.wide(dp(28)))
+            addView(main("Copy the line") {
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Line for CoS", SendLogic.line(code)))
+                say("Copied. Paste it in the CoS chat.")
+            }, TodayLook.wide(dp(28)))
+            addView(TodayLook.button(this@SendActivity, "See if sending is on", TodayLook.side(TodayLook.dark(this@SendActivity)),
+                filled = false, sp = 15f) { load(checking = true) }, TodayLook.wide(dp(8)))
         })
     }
 

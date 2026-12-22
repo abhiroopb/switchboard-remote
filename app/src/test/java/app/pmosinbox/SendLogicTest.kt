@@ -45,6 +45,8 @@ class SendLogicTest {
 
     @Test fun theKeyCodeIsTheOneCosReads() = assertEquals("7481 2ac7 4c39 3148", SendLogic.code("invented key"))
 
+    @Test fun theLineForCosIsTheOneTheLaptopLooksFor() = assertEquals("Let this phone send: 7481 2ac7 4c39 3148", SendLogic.line(SendLogic.code("invented key")))
+
     @Test fun theRequestCarriesNothingThatCouldHoldIt() {
         val r = SendLogic.request(email()!!, byteArrayOf(1, 2, 3))
         assertEquals(setOf("id", "nonce", "signature"), r.keys)

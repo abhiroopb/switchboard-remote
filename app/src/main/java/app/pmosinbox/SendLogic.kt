@@ -81,7 +81,10 @@ object SendLogic {
             .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") }, j.optString("state") == "missing", j.opt("ok") == true && j.optString("state") == "sent")
     }
 
-    /** This phone's key as 16 letters and digits. He checks that CoS says the same ones (phone_key.code). */
+    /** What he sends CoS, word for word. The laptop looks for it in his own message (gmail_send_guard.says_phone). */
+    fun line(code: String): String = "Let this phone send: $code"
+
+    /** This phone's key as 16 letters and digits, the same ones the laptop works out (phone_key.code). */
     fun code(public: String): String = java.security.MessageDigest.getInstance("SHA-384").digest(public.toByteArray())
         .joinToString("") { "%02x".format(it) }.take(16).chunked(4).joinToString(" ")
 
