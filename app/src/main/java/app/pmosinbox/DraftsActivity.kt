@@ -119,6 +119,7 @@ class DraftsActivity : LockedActivity() {
                     else if (typing.isEmpty() || !drawn) draw()
                 } else if (drafts.isEmpty()) {
                     list.removeAllViews()
+                    drawn = false   // an editor that stood here is drawn again by the next list
                     list.addView(muted(got.toString()))
                 } else say(got.toString())
             }
