@@ -1175,6 +1175,8 @@ class MainActivity : LockedActivity() {
                 WmuxAssets.clear(this)
                 android.webkit.WebStorage.getInstance().deleteAllData()
                 wmux.destroy()
+                if (current >= 0) tabs[current].hidden()
+                current = -1   // the next pairing opens on the first tab
                 recreate()   // the tabs hold this laptop's lists in memory: a new screen has none, and opens on setup
             }
             .setNegativeButton("Cancel", null)

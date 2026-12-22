@@ -257,6 +257,7 @@ class TodayTab(private val host: MainActivity) : Tab {
                 if (still || was.isNotEmpty() || !undim()) draw()
             } else { drawState(); FirstScreen.mark(list, "list saved=$savedOnly") }
             if (face == Face.HANDLED && handledFor.isEmpty()) handledFor = json.optString("version")
+            if (!savedOnly) briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened on the saved copy (code review)
         } else {
             // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
             savedOnly = FirstLogic.saved(unchanged = false, here = false, sent = json.optBoolean("stale"))
@@ -360,12 +361,18 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
+    /** What the page was last drawn with, beyond the list itself: an answer's line that ran out, or a held card that went,
+     *  shows an item again with no new list (code review). */
+    private var drawn = ""
+    private fun shape(): String = listOf(TodayLogic.PAGE.map { t -> live(t).map { it.key } }, briefing?.key?.takeIf { it !in opened },
+        answers.pending.keys, host.outbox.heldCards().map { (k, h) -> k to h.state }).toString()
+
     /** The same list, live now: only the dimming and the Refreshing line go. False when something in it has to be drawn:
      *  an answer's line, the clear page, or another face. */
     private fun undim(): Boolean {
         val json = last ?: return false
         val left = TodayLogic.PAGE.sumOf { live(it).size }
-        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() ||
+        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() || shape() != drawn ||
             TodayApi.list(json.optJSONArray("answers")).any { it.optString("state") == "failed" }) return false
         list.alpha = 1f
         had = left
@@ -393,6 +400,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val strip = briefing?.takeIf { it.key !in opened && it.key !in answers.pending }
         list.removeAllViews()
         heads.clear()
+        drawn = shape()
         list.alpha = if (savedOnly) 0.6f else 1f
         for (v in notes(json)) list.addView(v, TodayLook.wide())
         val urgent = sections.first().second.size
