@@ -172,13 +172,6 @@ class Attachments(private val host: MainActivity, private val onChange: () -> Un
         return list.mapNotNull { it.id }
     }
 
-    /** upload, then the laptop's path for each image (1.5.7). Throws Api.Failed when the laptop gives no path. */
-    fun uploadPaths(list: List<Item>): List<String> {
-        list.forEach { if (it.path == null) it.id = null }   // sent to an older server: upload again for its path
-        upload(list)
-        return list.map { it.path ?: throw Api.Failed("The laptop is still on the older server. Try again once it updates.", 0, org.json.JSONObject()) }
-    }
-
     companion object {
         /** Images with one message (1.4, the owner, Dec 10 2026: "Allow attaching multiple photos at a time"). */
         const val MAX = 10

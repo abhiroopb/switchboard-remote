@@ -3,14 +3,6 @@ package app.pmosinbox
 /** The wmux tab's pure parts (1.5.7, rt-32c7f3a31907), unit-tested on the JVM. */
 object WmuxLogic {
 
-    /** The text typed into the pane: the words, then one "Image: <laptop path>" line per attached photo, so the agent
-     *  in the pane can open each one. */
-    fun withImagePaths(text: String, paths: List<String>): String {
-        val lines = paths.filter { it.isNotBlank() }.map { "Image: $it" }
-        if (lines.isEmpty()) return text
-        return (if (text.isBlank()) "" else text.trimEnd() + "\n\n") + lines.joinToString("\n")
-    }
-
     private val ASSET = Regex("^/(?:[A-Za-z0-9_-]+/)*assets/(remote-[A-Za-z0-9_-]+\\.js)$")
 
     /** The cache file name for one of wmux's own phone-page scripts (a name with its content hash, so a new wmux is a
@@ -37,35 +29,64 @@ object WmuxLogic {
         e is Api.Unpaired || e is java.net.ConnectException || e is java.net.UnknownHostException ||
             e is java.net.NoRouteToHostException
 
-    /** What the wmux tab does with one answer from Js.composeAndSend (1.7.0, rt-dcb44fd9645b). */
-    sealed class SendStep {
-        object Confirm : SendStep()
-        data class Again(val delayMs: Long) : SendStep()
-        object Rebind : SendStep()
-        data class GiveBack(val message: String) : SendStep()
+    private val KEYS = setOf("enter", "esc", "tab", "shift-tab", "backspace", "up", "down", "left", "right", "home", "end",
+        "ctrl-c", "ctrl-d", "ctrl-l", "ctrl-r", "1", "2", "3", "y", "n")
+    private val CLIENT_ID = Regex("^[A-Za-z0-9_-]{8,64}$")
+
+    data class KeyAsk(val surface: String, val key: String, val clientId: String)
+
+    /** The page's key ask (1.9.5, Js.KEY_PATH): a POST naming one pane, one key of the row and a request id, else null. */
+    fun keyAsk(method: String?, surface: String?, key: String?, clientId: String?): KeyAsk? {
+        if (!method.equals("POST", ignoreCase = true)) return null
+        if (surface == null || !SURFACE.matches(surface)) return null
+        if (key == null || key !in KEYS) return null
+        if (clientId == null || !CLIENT_ID.matches(clientId)) return null
+        return KeyAsk(surface, key, clientId)
     }
 
-    const val SEND_TRIES = 3
-
-    /** `tries` counts the composeAndSend calls made so far for this message; `rebound` is true once a rebind ran. */
-    fun sendStep(result: String, tries: Int, rebound: Boolean): SendStep = when (result) {
-        "sent" -> SendStep.Confirm
-        "busy" -> SendStep.GiveBack("wmux is still sending the last message. Try again in a moment.")
-        "retry" -> if (tries < SEND_TRIES) SendStep.Again(350) else
-            SendStep.GiveBack("wmux did not show its send box. Pick Refresh in the menu, then send.")
-        "unbound" -> if (!rebound) SendStep.Rebind else
-            SendStep.GiveBack("wmux still gives this phone no send box for that pane. It may be view-only here: " +
-                "check Settings, Remote in wmux on the laptop.")
-        "no-composer" -> SendStep.GiveBack("Open a pane in wmux first, then send.")
-        else -> SendStep.GiveBack("wmux did not take the text. Try again.")
+    /** What the laptop made of a key or a message (1.9.5): it went, it needs his yes, the text goes back in the box with
+     *  a reason, or the text is (or may be) in the pane already, so it stays out of the box. */
+    sealed class Sent {
+        object Ok : Sent()
+        data class Ask(val reason: String, val title: String, val text: String, val proof: String, val yes: String) : Sent()
+        data class Back(val message: String) : Sent()
+        data class InPane(val message: String) : Sent()
     }
 
-    /** What a rebind's second step answered: open the pane again and send, wait for the list, or stop. */
-    fun reopenGiveBack(result: String): String? = when (result) {
-        "opened", "waiting" -> null
-        "ambiguous" -> "More than one pane in wmux has that name. Open the one you want from the list, then send."
-        "unknown" -> "wmux gives this pane no send box. Go back to the list, open the pane again, then send."
-        else -> "That pane is no longer in wmux's list (wmux restarted). Open it again from the list, then send."
+    const val MOVED_ON = "The pane moved on, so nothing was typed. Look at it first."
+
+    /** What a send is, for keeping its request id: the same words to another pane, or with other images, are another
+     *  request, and the laptop refuses an id it saw with a different one. */
+    fun sendKey(surface: String, text: String, imageIds: List<String>): String =
+        (listOf(surface, text) + imageIds).joinToString("\u0001")
+
+    /** The message box after a send that failed: his words back, above anything he typed since. A password never comes
+     *  back, since the box may be an ordinary one by now. */
+    fun afterFailure(sent: String, now: String, hidden: Boolean): String = when {
+        hidden || sent.isEmpty() -> now
+        now.isBlank() -> sent
+        else -> sent + "\n" + now
+    }
+
+    const val OLD_SERVER = "The laptop is still on the older Switchboard server. It updates on its own shortly."
+
+    fun sent(code: Int, field: (String) -> String): Sent {
+        val text = field("text")
+        return when (field("state")) {
+            "sent" -> Sent.Ok
+            "confirm" -> Sent.Ask(field("reason"), field("title").ifBlank { "Send it?" }, text,
+                field("proof"), field("yes").ifBlank { "Send" })
+            "unsure" -> Sent.InPane(text.ifBlank { "Check the pane before sending again." })
+            "" -> Sent.Back(if (code == 404) OLD_SERVER else "Not sent (HTTP $code).")
+            else -> Sent.Back(text.ifBlank { "Not sent." })
+        }
+    }
+
+    /** No answer at all: nothing was typed when the ask never arrived, else it may have been. */
+    fun lost(e: Throwable): Sent = when {
+        e is Api.Failed -> Sent.Back(e.plain())
+        neverArrived(e) -> Sent.Back("The laptop did not answer. Nothing was typed.")
+        else -> Sent.Back("No answer from the laptop. Check the pane before sending again.")
     }
 
     /** The string an evaluateJavascript callback hands back (a JSON string literal), or "" for anything else. */

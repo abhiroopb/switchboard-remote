@@ -8,19 +8,6 @@ import org.junit.Test
 /** 1.5.7 (rt-32c7f3a31907): the wmux tab's one composer and its full scrollback. */
 class WmuxLogicTest {
 
-    @Test fun textAloneIsUnchanged() {
-        assertEquals("look at this", WmuxLogic.withImagePaths("look at this", emptyList()))
-    }
-
-    @Test fun imagePathsFollowTheText() {
-        assertEquals("look at this\n\nImage: C:/u/a.jpg\nImage: C:/u/b.jpg",
-            WmuxLogic.withImagePaths("look at this  ", listOf("C:/u/a.jpg", "C:/u/b.jpg")))
-    }
-
-    @Test fun imageWithNoText() {
-        assertEquals("Image: C:/u/a.jpg", WmuxLogic.withImagePaths("", listOf("C:/u/a.jpg", " ")))
-    }
-
     @Test fun onlyWmuxPhoneScriptsArePatched() {
         assertEquals("remote--VzXokSr.js", WmuxLogic.assetName("/assets/remote--VzXokSr.js"))
         assertEquals("remote-console-protocol-Cy6cIaMd.js", WmuxLogic.assetName("/assets/remote-console-protocol-Cy6cIaMd.js"))
@@ -62,15 +49,6 @@ class WmuxLogicTest {
         assertEquals("", WmuxLogic.jsString("null"))
         assertEquals("", WmuxLogic.jsString(null))
         assertEquals("", WmuxLogic.jsString("\"bad\\\""))
-    }
-
-    @Test fun sendRefusesWhileWmuxIsStillSendingAndWatchesForItsError() {
-        val send = Js.composeAndSend("hi")
-        assertTrue(send.indexOf("'busy'") in 0 until send.indexOf("set.call(box, t)"))   // checked before the box is touched
-        val state = Js.composeState()
-        assertTrue(state.contains(".rc-composer__error[role=\"alert\"]"))
-        assertTrue(state.contains("'done'") && state.contains("'waiting'") && state.contains("'gone'"))
-        assertTrue(Js.wmuxSetup().contains("> .rc-composer__row{display:flex!important}"))   // a late error shows wmux's row
     }
 
     @Test fun pageKeysMatchTheirTextBeforeTheTranslatedLabel() {
@@ -143,42 +121,55 @@ class WmuxLogicTest {
         assertEquals(null, WmuxLogic.scrollAsk(null, s, "up"))
     }
 
-    // 1.7.0 (rt-dcb44fd9645b): "Open a pane in wmux first, then send." with the CoS pane open after a wmux restart.
-    @Test fun aClosedKeysBarIsOpenedAndTheSendTriedAgain() {
-        assertEquals(WmuxLogic.SendStep.Again(350), WmuxLogic.sendStep("retry", 1, false))
-        assertEquals(WmuxLogic.SendStep.Again(350), WmuxLogic.sendStep("retry", 2, false))
-        assertTrue(WmuxLogic.sendStep("retry", WmuxLogic.SEND_TRIES, false) is WmuxLogic.SendStep.GiveBack)
+    // 1.9.5 (rt-e87e75e00c7f): every key and message is typed by the laptop.
+    private val surf = "surf-0cdffb7c-3e26-444f-a962-1e7373d69bd5"
+
+    @Test fun onlyAPostNamingOnePaneAndOneRowKeyIsAKey() {
+        for (k in listOf("enter", "esc", "tab", "shift-tab", "up", "down", "left", "right", "ctrl-c", "backspace", "1", "2", "3", "y", "n")) {
+            assertEquals(WmuxLogic.KeyAsk(surf, k, "client-01"), WmuxLogic.keyAsk("POST", surf, k, "client-01"))
+        }
+        assertNull(WmuxLogic.keyAsk("GET", surf, "enter", "client-01"))
+        assertNull(WmuxLogic.keyAsk("POST", surf, "x", "client-01"))
+        assertNull(WmuxLogic.keyAsk("POST", surf, null, "client-01"))
+        assertNull(WmuxLogic.keyAsk("POST", "cos", "enter", "client-01"))
+        assertNull(WmuxLogic.keyAsk("POST", surf, "enter", "short"))
     }
 
-    @Test fun aPaneWithNoComposerIsReboundOnceThenTheOwnerIsTold() {
-        assertEquals(WmuxLogic.SendStep.Rebind, WmuxLogic.sendStep("unbound", 1, false))
-        val after = WmuxLogic.sendStep("unbound", 2, true)
-        assertTrue(after is WmuxLogic.SendStep.GiveBack)
-        assertTrue((after as WmuxLogic.SendStep.GiveBack).message.contains("view-only"))
+    @Test fun theLaptopsAnswersKeepTheirMeaning() {
+        fun json(state: String, text: String = "", vararg more: Pair<String, String>) = { k: String -> (mapOf("state" to state, "text" to text) + more)[k].orEmpty() }
+        assertEquals(WmuxLogic.Sent.Ok, WmuxLogic.sent(200, json("sent")))
+        assertEquals(WmuxLogic.Sent.Back("It has a draft."), WmuxLogic.sent(409, json("draft", "It has a draft.")))
+        // The words may be in the pane: they never go back in the box, where a second Send would double them.
+        assertEquals(WmuxLogic.Sent.InPane("Check it."), WmuxLogic.sent(202, json("unsure", "Check it.")))
+        assertEquals(WmuxLogic.Sent.Back(WmuxLogic.OLD_SERVER), WmuxLogic.sent(404) { "" })
+        val ask = WmuxLogic.sent(200, json("confirm", "It is working now.", "reason" to "stop", "title" to "Press Ctrl C in x?",
+            "proof" to "ab", "yes" to "Press Ctrl C"))
+        assertEquals(WmuxLogic.Sent.Ask("stop", "Press Ctrl C in x?", "It is working now.", "ab", "Press Ctrl C"), ask)
     }
 
-    @Test fun theOtherAnswersKeepTheirMeaning() {
-        assertEquals(WmuxLogic.SendStep.Confirm, WmuxLogic.sendStep("sent", 1, false))
-        assertEquals(WmuxLogic.SendStep.GiveBack("Open a pane in wmux first, then send."), WmuxLogic.sendStep("no-composer", 1, false))
-        assertTrue(WmuxLogic.sendStep("busy", 1, false) is WmuxLogic.SendStep.GiveBack)
-        assertTrue(WmuxLogic.sendStep("", 1, false) is WmuxLogic.SendStep.GiveBack)
+    @Test fun aLostAnswerSaysWhetherItMayHaveGone() {
+        assertTrue((WmuxLogic.lost(java.net.ConnectException("no")) as WmuxLogic.Sent.Back).message.contains("Nothing was typed"))
+        assertTrue((WmuxLogic.lost(java.net.SocketTimeoutException("no")) as WmuxLogic.Sent.Back).message.contains("Check the pane"))
     }
 
-    @Test fun reopenStopsOnlyWhenThePaneCannotBeFound() {
-        assertNull(WmuxLogic.reopenGiveBack("opened"))
-        assertNull(WmuxLogic.reopenGiveBack("waiting"))
-        assertTrue(WmuxLogic.reopenGiveBack("missing")!!.contains("no longer"))
-        assertTrue(WmuxLogic.reopenGiveBack("ambiguous")!!.contains("More than one"))
-        assertTrue(WmuxLogic.reopenGiveBack("unknown")!!.contains("open the pane again"))
+    @Test fun theKeyRowIsOpenUntilHeClosesIt() {
+        assertTrue(Js.wmuxSetup().contains("w.localStorage.getItem('sb.keysOpen') !== '0'"))
+        assertTrue(Js.wmuxSetup().contains("w.__sbView = view; w.__sbPill = pill;"))
     }
 
-    @Test fun theSendScriptOpensTheKeysBarWithoutSavingItAsTheOwnersChoice() {
-        val js = Js.composeAndSend("hi")
-        assertTrue(js.contains("w.__sbSyncing = true; keys.click(); w.__sbSyncing = false"))
-        assertTrue(js.contains("return 'retry'"))
-        assertTrue(js.contains("return 'unbound'"))
-        assertTrue(Js.restoreKeys().contains("sb.keysOpen"))
-        assertTrue(Js.wmuxReopen().contains("txt(b, '.rc-card__ws') === want.ws"))
-        assertTrue(Js.wmuxRebind().contains("last.label === shown"))
+    @Test fun aSendKeepsItsIdOnlyForTheSamePaneTextAndImages() {
+        val kept = WmuxLogic.sendKey("surf-a", "yes", listOf("i1")) to "abc"
+        assertEquals("abc", ChatLogic.clientIdFor(WmuxLogic.sendKey("surf-a", "yes", listOf("i1")), kept))
+        for (other in listOf(WmuxLogic.sendKey("surf-b", "yes", listOf("i1")), WmuxLogic.sendKey("surf-a", "yes", emptyList()),
+                             WmuxLogic.sendKey("surf-a", "no", listOf("i1")))) {
+            assertTrue(ChatLogic.clientIdFor(other, kept) != "abc")
+        }
+    }
+
+    @Test fun aFailedSendComesBackAboveNewWordsAndAPasswordNever() {
+        assertEquals("first", WmuxLogic.afterFailure("first", " ", false))
+        assertEquals("first\nsecond", WmuxLogic.afterFailure("first", "second", false))
+        assertEquals("second", WmuxLogic.afterFailure("hunter2", "second", true))
+        assertEquals("", WmuxLogic.afterFailure("hunter2", "", true))
     }
 }

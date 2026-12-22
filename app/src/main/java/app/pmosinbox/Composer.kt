@@ -97,6 +97,9 @@ class Composer(
         host.dictation.attach(box, this)
     }
 
+    /** The slash command list above the field (1.9.5), for a box whose agent takes them. */
+    fun withSlashCommands() { view.addView(SlashList(host, box).view, 0) }
+
     private var noteId = 0
 
     /** Dictation's line above the field (1.8.3), with an optional action; replaces any line already there. Returns the

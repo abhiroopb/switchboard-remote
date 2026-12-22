@@ -50,6 +50,7 @@ class CosTab(private val host: MainActivity) : Tab {
 
     init {
         chat.setStatusEnd(modeChip.inline)
+        chat.composer.withSlashCommands()   // 1.9.5
         chat.onFeed = { json ->
             modeChip.update(json.optJSONObject("mode"))
             reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray())
@@ -317,7 +318,29 @@ class CosTab(private val host: MainActivity) : Tab {
         else -> ChatLogic.pendingNote(state).ifEmpty { "Sent to the laptop" }
     }
 
+    /** 1.9.5 (rt-e87e75e00c7f; Abhi, Tue Dec 22 2026 MYT: "I also need to be able to give slash commands"): a slash
+     *  command goes to CoS as a command, typed by the laptop as it stands. As a message it would arrive as the words
+     *  "(phone) /model". It only goes live: one held on the phone could land hours later. */
+    private fun doCommand(text: String) {
+        val clientId = ChatLogic.clientIdFor(text, keptId)
+        keptId = null
+        PaneSend(host).go("cos", text, emptyList(), clientId) { got ->
+            when (got) {
+                is WmuxLogic.Sent.Ok -> host.snackAction(view, "Sent $text to CoS. A menu it opens is in the wmux tab.", "Open wmux", 6000) { host.openWmux() }
+                is WmuxLogic.Sent.InPane -> host.snack(view, got.message)
+                is WmuxLogic.Sent.Back -> {
+                    keptId = text to clientId
+                    val typing = chat.composer.box.text.isNotBlank()   // a new message stays; the command is named instead
+                    chat.composer.restore(text, emptyList())
+                    host.snack(view, if (typing) "$text did not go. ${got.message}" else got.message)
+                }
+                is WmuxLogic.Sent.Ask -> chat.composer.restore(text, emptyList())   // PaneSend answers these itself
+            }
+        }
+    }
+
     private fun doSend(text: String, images: List<Attachments.Item>) {
+        if (images.isEmpty() && SlashLogic.isCommand(text)) { doCommand(text); return }
         val clientId = ChatLogic.clientIdFor(text, keptId)
         keptId = null
         // 1.8.4: the laptop missed its last check, or something already waits: hold it now, in order, no 15 s wait.

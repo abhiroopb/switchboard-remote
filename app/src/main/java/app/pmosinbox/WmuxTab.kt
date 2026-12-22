@@ -44,6 +44,11 @@ import java.io.ByteArrayInputStream
  *
  * 1.5.9 (rt-7a003e78689b): Page Up and Page Down for a full-screen pane (Claude Code) are typed by the laptop. The page
  * asks at Js.SCROLL_PATH, this tab answers it (scrollKey) with the laptop's POST /api/wmux/scroll.
+ *
+ * 1.9.5 (rt-e87e75e00c7f; Abhi, Tue Dec 22 2026 ~12:05 PM MYT: "In the Wmux worker within switchboard I cant take action
+ * like clicking enter"): every key and every message is typed by the laptop. The page asks at Js.KEY_PATH (keyPress)
+ * and the compose bar sends through PaneSend. The bar names the pane it types into. The pane's text wraps to the
+ * screen (assets/wmux-pane.js). Nothing typed here is kept or logged.
  */
 class WmuxTab(private val host: MainActivity) : Tab {
 
@@ -55,7 +60,18 @@ class WmuxTab(private val host: MainActivity) : Tab {
     private val stripHolder = FrameLayout(host)
     private var web: WebView? = null
     private var sending = false
-    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    /** A message is on its way to the laptop: no key goes beside it, so their questions never stack. */
+    @Volatile private var delivering = false
+    private val later = android.os.Handler(android.os.Looper.getMainLooper())   // runs also while the tab is not showing
+    private val slash = SlashList(host, box)
+    private val sender = PaneSend(host)
+    private var keptId: Pair<String, String>? = null
+    /** The open pane asks for a password: the box hides what is typed and the keyboard learns nothing from it. */
+    private var secret = false
+    /** One question about a key at a time: a second dialog could take a tap meant for the first. */
+    private val asking = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var parked = ""   // what was in the box when a password prompt came up, given back after it
+    private val paneScript by lazy { host.assets.open("wmux-pane.js").use { it.readBytes().toString(Charsets.UTF_8) } }
     override val view: View get() = root
     override val fullBleed: Boolean get() = true
 
@@ -75,10 +91,10 @@ class WmuxTab(private val host: MainActivity) : Tab {
         root.addView(page, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.apply {
             hint = "Message the pane"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            inputType = WORDS
             imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
             maxLines = 5
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO   // no password manager offers to keep what goes in here
             textSize = 16f
             minHeight = Ui.touch(host)
             setTextColor(pal.ink)
@@ -88,9 +104,11 @@ class WmuxTab(private val host: MainActivity) : Tab {
             .apply { iconTint = Ui.tint(pal.muted) }
         val image = attach.button().apply { iconTint = Ui.tint(pal.muted) }
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
+        root.addView(slash.view)
         root.addView(stripHolder)
         root.addView(Ui.pillRow(host, box, listOf(keys, image), listOf(host.dictation.micButton(box)),
             Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }))
+        host.register(box)   // messages from the app sit above it, never over it
         showStrip()
     }
 
@@ -137,7 +155,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
     private fun setup(view: WebView) {
         val url = view.url ?: return
-        if (inWmux(Uri.parse(url))) view.evaluateJavascript(Js.wmuxSetup(), null)
+        if (inWmux(Uri.parse(url))) view.evaluateJavascript(Js.wmuxSetup()) { view.evaluateJavascript(paneScript, null) }
     }
 
     override fun shown() {
@@ -159,7 +177,6 @@ class WmuxTab(private val host: MainActivity) : Tab {
         }
         web?.destroy()
         web = null
-        ui.removeCallbacksAndMessages(null)
         sending = false
     }
 
@@ -171,6 +188,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
     private fun inWmux(uri: Uri): Boolean {
         val h = host.prefs.host ?: return false
+        if (sandboxHost(h)) return uri.scheme == "http" && uri.host == h && uri.port == SANDBOX_WMUX_PORT
         val port = if (uri.port == -1) 443 else uri.port
         return uri.scheme == "https" && uri.host.equals(h, ignoreCase = true) && port == 443
     }
@@ -278,6 +296,10 @@ class WmuxTab(private val host: MainActivity) : Tab {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val u = request.url
                     if (inWmux(u) && u.path == Js.SCROLL_PATH) return scrollKey(request)
+                    if (inWmux(u) && u.path == Js.KEY_PATH) return json(keyPress(request))
+                    if (inWmux(u) && u.path == Js.PANE_PATH) return json(paneShown(request))
+                    if (inWmux(u) && u.path == Js.FONT_PATH) return WebResourceResponse("font/woff2", null, 200, "OK",
+                        mapOf("Cache-Control" to "max-age=86400"), host.assets.open("wmux-symbols.woff2"))
                     if (inWmux(u)) return WmuxAssets.patched(host, request)
                     if (u.scheme == "data" || u.scheme == "blob") return null
                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
@@ -336,9 +358,92 @@ class WmuxTab(private val host: MainActivity) : Tab {
             if (WmuxLogic.neverArrived(e)) JSONObject().put("state", "unavailable").put("text", "the laptop did not answer")
             else JSONObject().put("state", "unknown").put("text", "no answer from the laptop, so it may have gone")
         }
-        return WebResourceResponse("application/json", "utf-8", 200, "OK",
-            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
-            ByteArrayInputStream(out.toString().toByteArray(Charsets.UTF_8)))
+        return json(out)
+    }
+
+    private fun json(out: JSONObject) = WebResourceResponse("application/json", "utf-8", 200, "OK",
+        mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+        ByteArrayInputStream(out.toString().toByteArray(Charsets.UTF_8)))
+
+    /**
+     * A key from the page's key row (1.9.5), answered here and never sent on to wmux: the laptop types it. When the
+     * laptop asks first (a permission prompt, Ctrl C on a working pane), the app draws the question and sends the key
+     * again on his yes; the page is only told that it waits. Runs on the WebView's request thread.
+     */
+    private fun keyPress(request: WebResourceRequest): JSONObject {
+        val u = request.url
+        val ask = WmuxLogic.keyAsk(request.method, u.getQueryParameter("s"), u.getQueryParameter("key"), u.getQueryParameter("id"))
+            ?: return JSONObject().put("state", "refused").put("text", "Not a key of this row")
+        if (host.isLocked) return JSONObject().put("state", "refused").put("text", "Unlock Switchboard first")
+        if (delivering) return JSONObject().put("state", "refused").put("text", "Your message is still going")
+        if (asking.get()) return JSONObject().put("state", "refused").put("text", "Answer the question on screen first")
+        return when (val got = postKey(ask, null)) {
+            is WmuxLogic.Sent.Ok -> JSONObject().put("state", "sent")
+            is WmuxLogic.Sent.Ask -> {
+                if (asking.compareAndSet(false, true)) host.runOnUiThread { askKey(ask, got) }
+                JSONObject().put("state", "confirm")
+            }
+            is WmuxLogic.Sent.Back -> JSONObject().put("state", "failed").put("text", got.message)
+            is WmuxLogic.Sent.InPane -> JSONObject().put("state", "failed").put("text", got.message)
+        }
+    }
+
+    private fun postKey(ask: WmuxLogic.KeyAsk, yes: WmuxLogic.Sent.Ask?): WmuxLogic.Sent = try {
+        val body = JSONObject().put("surface", ask.surface).put("key", ask.key).put("client_id", ask.clientId)
+        if (yes != null) body.put("confirm", yes.reason).put("proof", yes.proof)
+        val (code, json) = host.api.postJson("/api/wmux/key", body, 15)
+        WmuxLogic.sent(code, json::optString)
+    } catch (e: Exception) {
+        WmuxLogic.lost(e)
+    }
+
+    private fun askKey(ask: WmuxLogic.KeyAsk, q: WmuxLogic.Sent.Ask) {
+        PaneSend.ask(host, q) { ok -> if (ok) Thread { confirmed(ask, q) }.start() else asking.set(false) }
+    }
+
+    private fun confirmed(ask: WmuxLogic.KeyAsk, q: WmuxLogic.Sent.Ask) {
+        val got = postKey(ask.copy(clientId = ChatLogic.newClientId()), q)
+        asking.set(false)
+        host.runOnUiThread {
+            when (got) {
+                is WmuxLogic.Sent.Ok -> say(q.yes.removePrefix("Press ") + " pressed", false)
+                is WmuxLogic.Sent.Ask -> say(WmuxLogic.MOVED_ON, true)   // another prompt: he presses the key again to see it
+                is WmuxLogic.Sent.Back -> say(got.message, true)
+                is WmuxLogic.Sent.InPane -> say(got.message, true)
+            }
+        }
+    }
+
+    private fun say(text: String, bad: Boolean) {
+        val w = web ?: return
+        if (onWmux(w)) w.evaluateJavascript(Js.pill(text, bad), null)
+    }
+
+    /** The page says which pane is open and whether it asks for a password (1.9.5): the box names the pane. */
+    private fun paneShown(request: WebResourceRequest): JSONObject {
+        if (!request.method.equals("POST", ignoreCase = true)) return JSONObject().put("state", "refused")   // a tapped link
+        val name = request.url.getQueryParameter("name").orEmpty().take(60)
+        val asks = request.url.getQueryParameter("secret") == "1"
+        host.runOnUiThread {
+            box.hint = when {
+                name.isBlank() -> "Open a pane to type"
+                asks -> "Password for $name"
+                else -> "Message $name"
+            }
+            if (asks != secret) {
+                secret = asks
+                val kept = if (asks) "" else parked   // a half-typed message never turns into the password
+                parked = if (asks) box.text.toString() else ""
+                box.setText("")
+                box.imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION or   // before the type, which restarts the keyboard
+                    (if (asks) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
+                box.inputType = if (asks) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else WORDS
+                box.typeface = android.graphics.Typeface.DEFAULT   // a password box switches to a wider font
+                box.maxLines = 5
+                box.append(kept)
+            }
+        }
+        return JSONObject().put("state", "ok")
     }
 
     private fun zoom(delta: Int) {
@@ -350,27 +455,76 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
     private fun send() {
         if (host.dictation.holdSend(box)) return
-        val text = box.text.toString().trim()
+        val hidden = secret
+        val typed = box.text.toString()
+        val text = if (hidden) typed else typed.trim()
         val w = web ?: return
         if (text.isEmpty() && attach.isEmpty) return
         if (sending) {
-            Toast.makeText(host, "Still sending the last message.", Toast.LENGTH_SHORT).show()
+            host.snack(box, "Still sending the last message.", long = false)
             return
         }
         if (!onWmux(w)) {   // never type into a page that is not the laptop's wmux
-            Toast.makeText(host, "The wmux console is not open. Pick Refresh in the menu.", Toast.LENGTH_LONG).show()
+            host.snack(box, "The wmux console is not open. Pick Refresh in the menu.")
             return
         }
         sending = true
+        toPane(w, typed, text, hidden, null, 0)
+    }
+
+    /** Once the keys he already pressed are in (a Backspace or two, then Send), to the pane that was open at his tap.
+     *  Anything that changed while it waited (another pane, more words, a password prompt, another tab) stops it. */
+    private fun toPane(w: WebView, typed: String, text: String, hidden: Boolean, first: String?, tries: Int) {
+        w.evaluateJavascript(Js.PANE_STATE) { r ->
+            val pane = try { JSONObject(WmuxLogic.jsString(r)) } catch (e: org.json.JSONException) { JSONObject() }
+            val surface = pane.optString("s")
+            when {
+                !box.isShown || secret != hidden || box.text.toString() != typed || (first != null && first != surface) ->
+                    refuse("Not sent. Tap Send again.")
+                asking.get() -> refuse("Answer the question on screen first.")
+                pane.optInt("waiting") > 0 && tries < 40 -> later.postDelayed({ toPane(w, typed, text, hidden, surface, tries + 1) }, 250)
+                pane.optInt("waiting") > 0 -> refuse("The laptop is still typing the last keys.")
+                surface.isEmpty() -> refuse("Open a pane first, then send.")
+                !pane.optBoolean("operator") ->
+                    refuse("This device can only watch the pane. Check Settings, Remote in wmux on the laptop.")
+                else -> deliver(surface, pane.optString("name"), text, hidden)
+            }
+        }
+    }
+
+    private fun refuse(message: String) {
+        sending = false
+        delivering = false
+        host.snack(box, message)
+    }
+
+    private fun deliver(surface: String, name: String, text: String, hidden: Boolean) {
         val images = attach.take()
         box.setText("")   // cleared now, like the CoS composer; it comes back on failure while the box is still empty
-        if (images.isEmpty()) { type(w, text, images); return }
-        // Images go up to the laptop first (each once, even across a retry); their paths follow the text.
+        val go = { ids: List<String> ->
+            delivering = true   // from here, not from the upload before it: Esc still stops the pane meanwhile
+            val what = WmuxLogic.sendKey(surface, text, ids)
+            val clientId = ChatLogic.clientIdFor(what, keptId)
+            keptId = null
+            sender.go(surface, text, ids, clientId, hidden) { got ->
+                when (got) {
+                    is WmuxLogic.Sent.Ok -> { sending = false; delivering = false; say("Sent" + if (name.isBlank()) "" else " → $name", false) }
+                    is WmuxLogic.Sent.Back -> {
+                        if (!hidden) keptId = what to clientId   // the same words again are the same request to the laptop
+                        giveBack(text, images, got.message, hidden)
+                    }
+                    is WmuxLogic.Sent.InPane -> refuse(got.message)   // the words are in the pane: never a second copy
+                    is WmuxLogic.Sent.Ask -> giveBack(text, images, "Not sent.", hidden)   // PaneSend answers these itself
+                }
+            }
+        }
+        if (images.isEmpty()) { go(emptyList()); return }
+        // Images go up to the laptop first (each once, even across a retry); the message then names them by id.
         Thread {
-            val result = try { Result.success(attach.uploadPaths(images)) } catch (e: Exception) { Result.failure(e) }
+            val ids = try { Result.success(attach.upload(images)) } catch (e: Exception) { Result.failure(e) }
             host.runOnUiThread {
-                result.onSuccess { paths -> type(w, text, images, paths) }.onFailure { e ->
-                    giveBack(text, images, (e as? Api.Failed)?.message ?: "The image did not reach the laptop. Is Tailscale on?")
+                ids.onSuccess { go(it) }.onFailure { e ->
+                    giveBack(text, images, (e as? Api.Failed)?.message ?: "The image did not reach the laptop. Is Tailscale on?", hidden)
                 }
             }
         }.start()
@@ -378,95 +532,22 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
     private fun onWmux(w: WebView): Boolean = web === w && w.url?.let { inWmux(Uri.parse(it)) } == true
 
-    /** A send that did not go: the text back in the box (unless something new was typed meanwhile) and the images. */
-    private fun giveBack(text: String, images: List<Attachments.Item>, message: String) {
+    /** A send that did not go: the text back in the box, above anything typed since, and the images. A password is typed
+     *  again. While a password prompt is up, an ordinary message waits beside it. */
+    private fun giveBack(text: String, images: List<Attachments.Item>, message: String, hidden: Boolean) {
         sending = false
-        web?.evaluateJavascript(Js.restoreKeys(), null)   // a keys bar opened only for this send closes again
-        if (box.text.isBlank() && text.isNotEmpty()) {
-            box.setText(text)
+        delivering = false
+        if (secret) parked = WmuxLogic.afterFailure(text, parked, hidden)
+        else if (!hidden && text.isNotEmpty()) {
+            box.setText(WmuxLogic.afterFailure(text, box.text.toString(), false))
             box.setSelection(box.text.length)
         }
         attach.restore(images)
-        Toast.makeText(host, message, Toast.LENGTH_LONG).show()
-    }
-
-    private fun type(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String> = emptyList(),
-                     tries: Int = 0, rebound: Boolean = false) {
-        if (!onWmux(w)) {
-            giveBack(text, images, "The wmux console closed before the send. Nothing was typed.")
-            return
-        }
-        w.evaluateJavascript(Js.composeAndSend(WmuxLogic.withImagePaths(text, paths))) { result ->
-            when (val step = WmuxLogic.sendStep(WmuxLogic.jsString(result), tries + 1, rebound)) {
-                is WmuxLogic.SendStep.Confirm -> confirm(w, text, images, 0)
-                is WmuxLogic.SendStep.Again -> ui.postDelayed({ type(w, text, images, paths, tries + 1, rebound) }, step.delayMs)
-                is WmuxLogic.SendStep.Rebind -> rebind(w, text, images, paths, tries + 1)
-                is WmuxLogic.SendStep.GiveBack -> giveBack(text, images, step.message)
-            }
-        }
-    }
-
-    /** The pane this view showed has no composer (1.7.0): back to wmux's list, open the same pane again (its live id
-     *  after a wmux restart), then send once more. Nothing is typed until the pane is open again. */
-    private fun rebind(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String>, tries: Int) {
-        w.evaluateJavascript(Js.wmuxRebind()) { r ->
-            if (WmuxLogic.jsString(r) != "back") {
-                giveBack(text, images, WmuxLogic.reopenGiveBack("unknown")!!)
-                return@evaluateJavascript
-            }
-            reopen(w, text, images, paths, tries, 0)
-        }
-    }
-
-    private fun reopen(w: WebView, text: String, images: List<Attachments.Item>, paths: List<String>, tries: Int, waits: Int) {
-        ui.postDelayed({
-            if (!onWmux(w)) { giveBack(text, images, "The wmux console closed before the send. Nothing was typed."); return@postDelayed }
-            w.evaluateJavascript(Js.wmuxReopen()) { r ->
-                val got = WmuxLogic.jsString(r)
-                val stop = WmuxLogic.reopenGiveBack(got)
-                when {
-                    stop != null -> giveBack(text, images, stop)
-                    got == "waiting" && waits < 6 -> reopen(w, text, images, paths, tries, waits + 1)
-                    got == "waiting" -> giveBack(text, images, WmuxLogic.reopenGiveBack("missing")!!)
-                    // The reopened pane starts over: its keys bar may be closed again (code review).
-                    else -> ui.postDelayed({ type(w, text, images, paths, 0, rebound = true) }, 1200)
-                }
-            }
-        }, 600)
-    }
-
-    /** Waits for wmux to say the laptop took the send (its box empties) or failed it (its error shows). */
-    private fun confirm(w: WebView, text: String, images: List<Attachments.Item>, tries: Int) {
-        ui.postDelayed({
-            if (web !== w) {
-                giveBack(text, images, "The wmux console closed before the laptop confirmed. Check the pane before sending again.")
-                return@postDelayed
-            }
-            w.evaluateJavascript(Js.composeState()) { result ->
-                val state = WmuxLogic.jsString(result)
-                when {
-                    state == "done" -> {
-                        sending = false
-                        w.evaluateJavascript(Js.restoreKeys(), null)
-                    }
-                    state.startsWith("error:") -> {
-                        w.evaluateJavascript(Js.composeClear(), null)
-                        giveBack(text, images, state.removePrefix("error:").ifBlank { "wmux could not send it." })
-                    }
-                    state == "gone" -> giveBack(text, images, "The pane closed before the laptop confirmed. Check it before sending again.")
-                    tries + 1 >= CONFIRM_TRIES -> {
-                        // Still unconfirmed: wmux keeps the text, and shows its own Send button with it if it fails.
-                        sending = false
-                        Toast.makeText(host, "The laptop has not confirmed the send yet.", Toast.LENGTH_LONG).show()
-                    }
-                    else -> confirm(w, text, images, tries + 1)
-                }
-            }
-        }, CONFIRM_EVERY_MS)
+        host.snack(box, if (hidden) "$message Type the password again." else message)
     }
 
     private companion object {
-        const val CONFIRM_EVERY_MS = 500L
-        const val CONFIRM_TRIES = 120   // a minute, room for wmux's confirm sheet
+        const val WORDS = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
     }
 }

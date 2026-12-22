@@ -147,7 +147,7 @@ class Prefs(context: Context) {
 
     val base: String? get() = host?.let { "${scheme(it)}://$it:$port" }
     /** The laptop's wmux Remote Console: the same tailnet name on the default https port. */
-    val wmuxBase: String? get() = host?.let { "https://$it" }
+    val wmuxBase: String? get() = host?.let { if (sandboxHost(it)) "http://$it:$SANDBOX_WMUX_PORT" else "https://$it" }
 
     private companion object {
         val NONCE_LOCK = Any()
@@ -160,5 +160,8 @@ class Prefs(context: Context) {
 /** The Tab test harness only (a debug build made with -PsbSandbox=true): a sandboxed test server on 127.0.0.1, reached
  *  over adb reverse. Always false in a release build, which pairs only with Tailscale hosts over https. */
 internal fun sandboxHost(host: String): Boolean = BuildConfig.DEBUG && BuildConfig.SB_SANDBOX && host == "127.0.0.1"
+
+/** Where that harness serves the phone page of the terminal app. */
+internal const val SANDBOX_WMUX_PORT = 9796
 
 internal fun scheme(host: String): String = if (sandboxHost(host)) "http" else "https"

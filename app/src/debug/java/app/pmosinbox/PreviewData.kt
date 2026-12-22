@@ -75,6 +75,7 @@ object PreviewData {
                     }
                     path == "/api/workers/dismiss" -> 200 to JSONObject().put("ok", true).also { dismissPreview(body) }
                     path == "/api/wmux/scroll" -> 200 to JSONObject().put("ok", true).put("state", "sent").put("text", "Page Up")
+                    path == "/api/wmux/key" || path == "/api/wmux/send" -> 200 to JSONObject().put("ok", true).put("state", "sent")
                     path == "/api/upload" -> 200 to JSONObject().put("state", "stored").put("id", "20261210-091500-0000000" + (System.nanoTime() % 10))
                     // Dictation (1.8.3 screenshots): the laptop's model is warm, and a transcription takes 6 seconds.
                     path == "/api/dictate/warm" -> 200 to JSONObject().put("state", "ok")

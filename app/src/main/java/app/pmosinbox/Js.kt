@@ -1,10 +1,9 @@
 package app.pmosinbox
 
 /**
- * The script the wmux tab's compose bar runs in the wmux console page: it puts the phone's text into wmux's own
- * composer box (React's value setter plus an input event, so React sees it) and presses its send button, so the
- * text goes through wmux's own cleaning and bracketed paste to the focused pane. The text is passed as a JSON string
- * literal, so nothing in it can break out of the string. Pure Kotlin, unit-tested.
+ * The scripts the wmux tab runs in the wmux console page. A value goes in as a JSON string literal, so nothing in it can
+ * break out of the string. Pure Kotlin, unit-tested. The pane's keys and its wrapped view are in assets/wmux-pane.js
+ * (1.9.5), which runs after wmuxSetup. Messages no longer go through this page: the laptop types them (PaneSend).
  */
 object Js {
     fun quote(s: String): String {
@@ -24,123 +23,6 @@ object Js {
         }
         return sb.append('"').toString()
     }
-
-    /**
-     * Returns "sent", "busy" (wmux's Send is disabled: the last send is still waiting for the laptop, or a confirm
-     * sheet is open, so wmux would drop this one), "no-composer" or "no-send" to the evaluateJavascript callback.
-     * "sent" only means the button was pressed: composeState says whether the laptop took it.
-     */
-    fun composeAndSend(text: String): String = """
-        (function(t){
-          var w = window;
-          var box = document.querySelector('textarea.rc-composer__box');
-          if (!box) {
-            // wmux draws its composer only while its keys bar is open, and the app keeps that bar closed to match the
-            // owner's choice (sb.keysOpen). On a fresh page, after a wmux restart, the bar starts closed and the box
-            // is not there (1.7.0, rt-dcb44fd9645b: "Open a pane in wmux first, then send." with CoS open). Open it
-            // for this send, without saving that as his choice; it closes again once the laptop takes the text.
-            var keys = document.querySelector('.rc-bar__btn--keys');
-            if (keys && keys.getAttribute('aria-pressed') !== 'true') {
-              w.__sbSyncing = true; keys.click(); w.__sbSyncing = false; w.__sbKeysForSend = true;
-              return 'retry';
-            }
-            // A pane is open but wmux gives it no composer: the pane id is stale (wmux restarted) or this phone is
-            // view-only there.
-            if (document.querySelector('h1.rc-attach__title')) return 'unbound';
-            return 'no-composer';
-          }
-          var btn = document.querySelector('[class*="rc-composer__send"]');
-          if (!btn) return 'no-send';
-          if (btn.disabled && box.value !== '') return 'busy';
-          var set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-          set.call(box, t);
-          box.dispatchEvent(new Event('input', {bubbles: true}));
-          setTimeout(function(){ btn.click(); }, 60);
-          return 'sent';
-        })(${quote(text)})
-    """.trimIndent()
-
-    /**
-     * After composeAndSend: "done" once wmux emptied its box (the laptop acknowledged the send; wmux clears the draft
-     * only then), "error:<wmux's message>" when it shows a send error (too long, write failed, unconfirmed: wmux keeps
-     * the draft), "waiting" meanwhile (or while its confirm sheet is open), "gone" when the composer left the page.
-     */
-    fun composeState(): String = """
-        (function(){
-          var err = document.querySelector('.rc-composer__error[role="alert"]');
-          if (err) return 'error:' + (err.textContent || '').trim();
-          var box = document.querySelector('textarea.rc-composer__box');
-          if (!box) return 'gone';
-          return box.value === '' ? 'done' : 'waiting';
-        })()
-    """.trimIndent()
-
-    /** After a send that opened wmux's keys bar for its composer: closed again unless the owner keeps it open. */
-    fun restoreKeys(): String = """
-        (function(){
-          var w = window;
-          if (!w.__sbKeysForSend) return 'none';
-          w.__sbKeysForSend = false;
-          var open = false;
-          try { open = w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) {}
-          var keys = document.querySelector('.rc-bar__btn--keys');
-          if (open || !keys || keys.getAttribute('aria-pressed') !== 'true') return 'kept';
-          w.__sbSyncing = true; keys.click(); w.__sbSyncing = false;
-          return 'closed';
-        })()
-    """.trimIndent()
-
-    /**
-     * Step one of a rebind (1.7.0): remember the pane this view shows (the card the owner last opened, when its label
-     * is the header's and its workspace is known) and go back to wmux's list. "back", or "unknown" when that is not
-     * certain.
-     */
-    fun wmuxRebind(): String = """
-        (function(){
-          var w = window, last = w.__sbLastPane || null;
-          if (!last) { try { last = JSON.parse(w.sessionStorage.getItem('sb.lastPane') || 'null'); } catch(e) {} }
-          var title = document.querySelector('h1.rc-attach__title');
-          var shown = title ? (title.textContent || '').trim() : '';
-          // Only the pane on screen, known by its label and workspace: the last card tapped counts only when its label
-          // is the header's, and a workspace is required, so the text never goes to another pane with that name.
-          var want = last && last.label && last.ws && last.label === shown ? last : null;
-          if (!want) return 'unknown';
-          w.__sbRebind = want;
-          var back = document.querySelector('header.rc-bar > button.rc-bar__btn');
-          if (title && back) back.click();
-          return 'back';
-        })()
-    """.trimIndent()
-
-    /** Step two: open the one card on wmux's list with that label and workspace. "opened", "waiting" (the list is not
-     *  drawn yet), "missing" or "ambiguous". */
-    fun wmuxReopen(): String = """
-        (function(){
-          var want = window.__sbRebind;
-          if (!want) return 'missing';
-          var cards = Array.prototype.slice.call(document.querySelectorAll('button.rc-card__open'));
-          if (!cards.length) return 'waiting';
-          function txt(b, sel){ var e = b.querySelector(sel); return e ? (e.textContent || '').trim() : ''; }
-          var hit = cards.filter(function(b){
-            return txt(b, '.rc-card__label') === want.label && txt(b, '.rc-card__ws') === want.ws;
-          });
-          if (hit.length !== 1) return hit.length ? 'ambiguous' : 'missing';
-          hit[0].click();
-          return 'opened';
-        })()
-    """.trimIndent()
-
-    /** Empties wmux's hidden box (an edit, so wmux also drops its error), once the app has the text back. */
-    fun composeClear(): String = """
-        (function(){
-          var box = document.querySelector('textarea.rc-composer__box');
-          if (!box) return 'none';
-          var set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-          set.call(box, '');
-          box.dispatchEvent(new Event('input', {bubbles: true}));
-          return 'cleared';
-        })()
-    """.trimIndent()
 
     /**
      * Fills wmux's own pair form (the page a `#pair=` link opens) with this device's name and submits it, so a
@@ -173,8 +55,8 @@ object Js {
      *  - Style: wmux's own text box and Send row hide (the app's one composer fills and sends it, so wmux's errors and
      *    confirm sheets still show), and so does its bottom panel when nothing else is in it; the pane bar, and the
      *    full-screen restore button, leave room on the right for the app's menu button.
-     *  - Key row: wmux's keyboard button keeps its last choice for the next pane, in this page's own storage, closed
-     *    until Abhi opens it.
+     *  - Key row: wmux's keyboard button keeps its last choice for the next pane, in this page's own storage. Open
+     *    until Abhi closes it (1.9.5: closed at first, it hid the keys he was looking for).
      *  - Page Up and Page Down in wmux's key row scroll the phone's view of the pane, a screen at a time. Only a
      *    full-screen app (the alternate screen) still gets the keys, as wmux meant.
      *  - The terminal keeps SCROLLBACK lines.
@@ -281,7 +163,7 @@ object Js {
               .then(function(){ waiting--; });
             return 'key';
           };
-          w.__sbTerm = term;
+          w.__sbTerm = term; w.__sbView = view; w.__sbPill = pill;   // for assets/wmux-pane.js (1.9.5)
           // True when the phone's own copy has more to show that way.
           function canScroll(t, dir){
             var b = t.buffer.active;
@@ -290,6 +172,7 @@ object Js {
           w.__sbScroll = function(dir){
             var t = term();
             if (!t) return 'none';
+            if (w.__sbPane && w.__sbPane.page(dir)) return 'ok';
             if (canScroll(t, dir)) { t.scrollPages(dir); return 'ok'; }
             return w.__sbKey(dir);
           };
@@ -317,7 +200,7 @@ object Js {
             // open from the app's Settings, wmux settings (wmuxOpenSettings); text size and Forget have the app's own.
             '.rc-bar > .rc-bar__btn.sb-gear{display:none!important}';
           (document.head || document.documentElement).appendChild(st);
-          function want(){ try { return w.localStorage.getItem('sb.keysOpen') === '1'; } catch(e) { return false; } }
+          function want(){ try { return w.localStorage.getItem('sb.keysOpen') !== '0'; } catch(e) { return true; } }
           function sync(){
             var t = term();
             if (t && t.options.scrollback < limit) t.options.scrollback = limit;
@@ -331,12 +214,6 @@ object Js {
           document.addEventListener('click', function(e){
             var b = e.target && e.target.closest ? e.target.closest('button') : null;
             if (!b) return;
-            if (b.classList.contains('rc-card__open')) {   // the pane the owner opened, for a rebind (1.7.0)
-              var lab = b.querySelector('.rc-card__label'), ws = b.querySelector('.rc-card__ws');
-              w.__sbLastPane = {label: lab ? (lab.textContent || '').trim() : '', ws: ws ? (ws.textContent || '').trim() : ''};
-              try { w.sessionStorage.setItem('sb.lastPane', JSON.stringify(w.__sbLastPane)); } catch(x) {}
-              return;
-            }
             if (b.classList.contains('rc-bar__btn--keys') && !w.__sbSyncing) {
               var open = b.getAttribute('aria-pressed') !== 'true';
               try { w.localStorage.setItem('sb.keysOpen', open ? '1' : '0'); } catch(x) {}
@@ -354,6 +231,7 @@ object Js {
             // The phone's own copy scrolls while it has more to show; otherwise the laptop types the key (1.5.9).
             var tk = term();
             if (!tk) return;   // no terminal found: wmux sends its own key, as before
+            if (w.__sbPane && w.__sbPane.page(dir)) { e.preventDefault(); e.stopPropagation(); return; }   // the wrapped text (1.9.5)
             if (canScroll(tk, dir)) tk.scrollPages(dir);
             else if (w.__sbKey(dir) !== 'key') return;
             e.preventDefault(); e.stopPropagation();
@@ -468,6 +346,16 @@ object Js {
      *  pane; the page's pill says how it went, 1.5.9) or "none" (no pane open). */
     /** Where the page asks the app for a Page Up or Page Down (1.5.9); WmuxTab answers it and never lets it out. */
     const val SCROLL_PATH = "/__switchboard/scroll"
+    /** The same for any other key, the open pane's name, and the symbol font (1.9.5, assets/wmux-pane.js). */
+    const val KEY_PATH = "/__switchboard/key"
+    const val PANE_PATH = "/__switchboard/pane"
+    const val FONT_PATH = "/__switchboard/symbols.woff2"
+
+    /** The open pane as JSON: its id, its name and whether this device may type into it. */
+    const val PANE_STATE = "(window.__sbPane ? window.__sbPane.state() : '')"
+
+    fun pill(text: String, bad: Boolean): String =
+        (if (bad) "" else "window.__sbPane && window.__sbPane.follow();") + "(window.__sbPill && window.__sbPill(${quote(text)}, $bad))"
 
     fun wmuxScroll(dir: Int): String = "(window.__sbScroll ? window.__sbScroll(${if (dir < 0) -1 else 1}) : 'none')"
 

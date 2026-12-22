@@ -107,7 +107,7 @@ class LockClockTest {
 class JsTest {
     @Test fun quoteCannotBreakOut() {
         assertEquals("\"a\\\"b\\\\c\\n\\u003c/script>\\u0007\\u2028\"", Js.quote("a\"b\\c\n</script>\u0007\u2028"))
-        assertTrue(Js.composeAndSend("x'); evil(); ('").contains("(\"x'); evil(); ('\")"))
+        assertTrue(Js.pill("x'); evil(); ('", true).contains("(\"x'); evil(); ('\", true)"))
     }
 
     /** rt-001308af7ada: Needs-you card text as inbox_format.structure writes it renders like chat, and HTML stays text. */

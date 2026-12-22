@@ -51,8 +51,8 @@ class MainActivity : LockedActivity() {
     /** 1.8.3 (rt-7b29b5cd6c1b): every snackbar shows in this layer over the tabs, so it swipes away, and sits above the
      *  reply box on screen, never over it. */
     private lateinit var snackLayer: SnackLayer
-    /** The reply boxes built (Composer), so a snackbar can sit above the one on screen. */
-    private val boxes = java.util.WeakHashMap<Composer, Boolean>()
+    /** The reply boxes built (Composer, and the wmux tab's own), so a snackbar can sit above the one on screen. */
+    private val boxes = java.util.WeakHashMap<View, Boolean>()
     private lateinit var status: TextView
     private lateinit var header: View
     private lateinit var nav: NavigationBarView
@@ -704,6 +704,8 @@ class MainActivity : LockedActivity() {
         if (nav.visibility != want) nav.visibility = want
     }
 
+    fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
+
     fun select(n: Int) {
         if (tabs.isEmpty() || syncingNav) return
         if (nav.selectedItemId != n) {
@@ -916,7 +918,9 @@ class MainActivity : LockedActivity() {
     }
 
     /** A reply box built on this screen (Composer's init), so snackbars can keep clear of it. */
-    fun register(box: Composer) { boxes[box] = true }
+    fun register(box: Composer) = register(box.view)
+
+    fun register(box: View) { boxes[box] = true }
 
     /**
      * A snackbar that never covers a reply box (1.8.3, rt-7b29b5cd6c1b; Abhi, Sat Dec 19 2026 ~2:55 PM MYT: "I had an
@@ -961,7 +965,7 @@ class MainActivity : LockedActivity() {
     /** The highest reply box showing in this window, or null. */
     private fun boxOnScreen(): View? {
         val at = IntArray(2)
-        return boxes.keys.mapNotNull { it?.view }
+        return boxes.keys.toList().filterNotNull()
             .filter { it.isAttachedToWindow && it.isShown && it.height > 0 && it.rootView === window.decorView }
             .minByOrNull { it.getLocationInWindow(at); at[1] }
     }
