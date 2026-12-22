@@ -5,16 +5,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The four notification channels (Switchboard 2.0.0). */
+/** The five notification channels (Switchboard 2.0.0). */
 class PushChannelsTest {
     @Test fun theLaptopsWordPicksTheChannel() {
+        assertEquals(PushChannel.WAKE, PushChannel.of("wake", "default"))
         assertEquals(PushChannel.URGENT, PushChannel.of("urgent", "default"))
         assertEquals(PushChannel.NEEDS, PushChannel.of("needs_you", "default"))
         assertEquals(PushChannel.BRIEFINGS, PushChannel.of("briefings", "high"))
         assertEquals(PushChannel.QUIET, PushChannel.of("quiet", "high"))
     }
 
-    @Test fun anUnknownOrMissingWordGoesByPriorityAndNeverToUrgent() {
+    @Test fun anUnknownOrMissingWordGoesByPriorityAndNeverToUrgentOrWakeMe() {
         for (w in listOf("", "loud", "URGENT ")) {
             assertEquals(PushChannel.NEEDS, PushChannel.of(w, "high"))
             assertEquals(PushChannel.QUIET, PushChannel.of(w, "default"))
@@ -25,13 +26,29 @@ class PushChannelsTest {
     @Test fun idsAreNewAndFoldsAreApart() {
         val all = PushChannel.values().toList()
         assertTrue(all.none { it.id in PushChannel.OLD || it.id == InboxWatchService.CH_WATCH })
-        assertEquals(4, all.map { it.id }.toSet().size)
-        assertEquals(4, all.map { it.group }.toSet().size)
-        assertEquals(4, all.map { it.foldId }.toSet().size)
+        assertEquals(5, all.map { it.id }.toSet().size)
+        assertEquals(5, all.map { it.group }.toSet().size)
+        assertEquals(5, all.map { it.foldId }.toSet().size)
     }
 
-    @Test fun onlyUrgentAndNeedsYouPopUp() {
-        assertEquals(listOf(4, 4, 3, 2), PushChannel.values().map { it.importance })
+    @Test fun aTestSaysWhyItMayBeSilent() {
+        fun note(c: PushChannel = PushChannel.URGENT, allowed: Boolean = true, level: Int = 4, dnd: Boolean = false, silent: Boolean = false) =
+            PushChannel.testNote(c, allowed, level, dnd, silent)
+        assertEquals("", note())
+        assertTrue(note(allowed = false).startsWith("Notifications are off"))
+        assertTrue(note(level = 0).contains("is off in Android"))
+        assertTrue(note(level = 2).contains("silent in Android"))
+        assertTrue(note(dnd = true).startsWith("Do Not Disturb"))
+        assertTrue(note(silent = true).startsWith("The phone is on silent"))
+        assertTrue(note(PushChannel.WAKE, dnd = true).startsWith("Do Not Disturb"))
+        assertEquals("once he lets it through", "", PushChannel.testNote(PushChannel.WAKE, true, 4, true, false, passes = true))
+        assertTrue(PushChannel.wakeLine(true).startsWith("On.") && PushChannel.wakeLine(false).startsWith("Off."))
+        assertEquals("", note(PushChannel.QUIET, level = 2, dnd = true))
+    }
+
+    @Test fun onlyWakeMeUrgentAndNeedsYouPopUp() {
+        assertEquals(listOf(4, 4, 4, 3, 2), PushChannel.values().map { it.importance })
+        assertTrue(PushChannel.WAKE.asks)
         assertTrue(PushChannel.NEEDS.asks)
         assertFalse(PushChannel.BRIEFINGS.asks)
     }

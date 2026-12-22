@@ -32,13 +32,15 @@ class InboxWatchService : Service() {
         /** The Inbox badge while another tab is open (1.5.6, code review: it froze until the Inbox tab rendered). */
         @Volatile var onWaiting: ((Int) -> Unit)? = null
         const val CH_WATCH = "watch"
-        // 2.0.0: four channels in place of two (PushChannels.kt).
+        // 2.0.0: five channels in place of two (PushChannels.kt).
+        val CH_WAKE = PushChannel.WAKE.id
         val CH_URGENT = PushChannel.URGENT.id
         val CH_NEEDS = PushChannel.NEEDS.id
         val CH_BRIEFINGS = PushChannel.BRIEFINGS.id
         val CH_QUIET = PushChannel.QUIET.id
         private const val ONGOING_ID = 1
         private const val REACH_ID = 3
+        private const val TEST_ID = 4
         private const val WAIT_S = 50
         /** Guards the reach state in Prefs: the watch thread and app answers both update it (1.5.2). */
         private val REACH_LOCK = Any()
@@ -83,6 +85,27 @@ class InboxWatchService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, InboxWatchService::class.java))
+        }
+
+        /** Whether he let this channel through Do Not Disturb, in Android's settings. */
+        fun passesDnd(context: Context, c: PushChannel): Boolean =
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(c.id)?.canBypassDnd() == true
+
+        /** Settings' Test buzz: one real notification on that channel. Returns why it may be silent, or "". */
+        fun testBuzz(context: Context, c: PushChannel): String {
+            ensureChannels(context)
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val note = PushChannel.testNote(c, nm.areNotificationsEnabled(),
+                nm.getNotificationChannel(c.id)?.importance ?: c.importance,
+                nm.currentInterruptionFilter.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN },
+                context.getSystemService(android.media.AudioManager::class.java).ringerMode == android.media.AudioManager.RINGER_MODE_SILENT,
+                passesDnd(context, c))
+            try {
+                nm.cancel(TEST_ID)   // a second test sounds again
+                nm.notify(TEST_ID, Notification.Builder(context, c.id).setSmallIcon(R.drawable.ic_stat_switchboard)
+                    .setContentTitle(PushChannel.TEST_TITLE).setContentText(PushChannel.testBody(c)).setAutoCancel(true).build())
+            } catch (e: Exception) { return "Android didn't take the test. Check Notifications above." }
+            return note
         }
 
         fun ensureChannels(context: Context) {
@@ -365,7 +388,7 @@ class InboxWatchService : Service() {
         if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince
         if (after.warnedAt != before.warnedAt) prefs.reachWarnedAt = after.warnedAt
         when (a) {
-            is Reach.Action.Warn -> notifyPlain(CH_URGENT, REACH_ID, Reach.WARN_TITLE,
+            is Reach.Action.Warn -> notifyPlain(CH_WAKE, REACH_ID, Reach.WARN_TITLE,
                 if (serverDown) Reach.serverBody(a.minutes) else Reach.warnBody(a.minutes))
             Reach.Action.Back -> notifyPlain(CH_QUIET, REACH_ID, Reach.BACK_TITLE, Reach.BACK_BODY)
             Reach.Action.None -> {}

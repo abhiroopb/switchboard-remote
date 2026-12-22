@@ -108,6 +108,17 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <!-- 2.0.0: one whole message, and the drafts waiting for him. Both block screenshots. -->
+        <activity
+            android:name=".MailActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity
+            android:name=".DraftsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <!-- The camera writes a photo from the attach button here (cache/camera), read once and deleted. -->
         <provider
             android:name="androidx.core.content.FileProvider"

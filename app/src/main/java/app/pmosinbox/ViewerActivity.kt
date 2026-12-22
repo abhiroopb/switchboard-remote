@@ -48,6 +48,7 @@ object Opener {
         // A second tap on the same row while the laptop is still answering does nothing (rt-001308af7ada).
         if (!OpenerLogic.claim(inFlight, ref)) return
         Toast.makeText(activity, OpenerLogic.OPENING, Toast.LENGTH_SHORT).show()
+        val secure = activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
         Thread {
             var failure: Throwable? = null
             val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Throwable) { failure = e; null }
@@ -58,7 +59,8 @@ object Opener {
                     "note", "compare", "image", "pdf" -> activity.startActivity(Intent(activity, ViewerActivity::class.java)
                         .putExtra(ViewerActivity.EXTRA_PATH, got!!.optString("url"))
                         .putExtra(ViewerActivity.EXTRA_KIND, kind)
-                        .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name")))
+                        .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name"))
+                        .putExtra(ViewerActivity.EXTRA_SECURE, secure))
                     "browser" -> if (ref.startsWith("https://")) try {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ref)).addCategory(Intent.CATEGORY_BROWSABLE))
                     } catch (e: Exception) {
@@ -118,6 +120,8 @@ class ViewerActivity : LockedActivity() {
         const val EXTRA_NAME = "name"
         /** Draw a PDF here instead of handing it to the phone's PDF app. */
         const val EXTRA_IN_APP = "in_app"
+        /** Opened from an approval, a code or a message: no screenshots here either. */
+        const val EXTRA_SECURE = "secure"
     }
 
     private lateinit var api: Api
@@ -130,6 +134,7 @@ class ViewerActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra(EXTRA_SECURE, false)) MailActivity.blockScreenshots(this)
         onBackPressedDispatcher.addCallback(this, backInPage)
         api = Api(prefs)
         val pal = Palette(this)
@@ -160,6 +165,11 @@ class ViewerActivity : LockedActivity() {
             Ui.consumed(insets)
         }
         setContentView(root)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (intent.getBooleanExtra(EXTRA_SECURE, false)) MailActivity.blockScreenshots(this)
     }
 
     override fun onUnlockedContent() {

@@ -76,8 +76,15 @@ class TodayItem(val json: JSONObject) {
             covers = TodayApi.words(json.optJSONArray("covers")).toSet() + key,
             options = options.size,
             pictures = options.count { o -> CardMedia.forOption(media, o.optString("letter")).any { it.thumb.isNotEmpty() } },
-            approval = kind == "purchase" || options.firstOrNull()?.optString("label").orEmpty().startsWith("Approve"),
+            // The laptop says which cards are approvals. An older laptop doesn't, so the app reads the card.
+            approval = json.optBoolean("approval", kind == "purchase" ||
+                options.firstOrNull()?.optString("label").orEmpty().startsWith("Approve")),
             typed = typed, person = json.optString("person"))
+    }
+
+    /** What Clear and Done send: the item, and a stamp of exactly what he saw in it. */
+    fun clearBody(): JSONObject = JSONObject().put("id", key).apply {
+        json.optString("stamp").let { if (it.isNotEmpty()) put("stamp", it) }
     }
 
     /** Still on his list, on the page or in Later. */
