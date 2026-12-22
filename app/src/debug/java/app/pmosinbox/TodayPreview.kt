@@ -163,7 +163,7 @@ object TodayPreview {
     )
 
     private fun filed(key: String, emoji: String, title: String, did: String, text: String, vararg b: JSONObject) =
-        card(key, if (v == "moved") "handled" else "read", "nudge", emoji, title, "Nothing needed", text)
+        card(key, if (v == "moved") "handled" else if (key == "m:signin") "urgent" else "read", "nudge", emoji, title, "Nothing needed", text)
             .put("answer_with", "today").put("message", "msg:gmail:" + key.substring(2)).put("source", "Email")
             .put("did", JSONObject().put("what", did)).put("closed", JSONObject().put("why", "Nudges handled it."))
             .put("buttons", list(*b, btn("else", "Something else", "What should happen with this?")))

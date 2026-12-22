@@ -83,6 +83,9 @@ class TodayItem(val json: JSONObject) {
     val buttons: List<TodayLogic.Button> = TodayLogic.buttons(TodayApi.list(json.optJSONArray("buttons"))
         .map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) })
 
+    /** An account alert still waiting to hear whether it was him. */
+    val asksWho: Boolean = open && TodayLogic.asksWho(buttons)
+
     /** Its picture: the card's own emoji, else one for its kind. */
     val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }
 

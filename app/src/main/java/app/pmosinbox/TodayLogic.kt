@@ -132,6 +132,11 @@ object TodayLogic {
         return ok.filter { it.id != ELSE }.take(MOST_BUTTONS) + other.copy(asks = other.asks.ifBlank { "What should happen with this?" })
     }
 
+    /** The laptop asks whether an account change was his. Only one of these answers closes it: Done and Got it would say
+     *  "that was me" for him, so neither shows, and no answer is drawn as the likely one. */
+    fun asksWho(buttons: List<Button>): Boolean = buttons.any { it.id in WHO }
+    private val WHO = setOf("was-me", "not-me", "mine", "check")
+
     /** A handled row's line: what was done with it, in plain words, else how it closed, else why it was there. */
     fun handledLine(did: String, closed: String, why: String): String =
         listOf(did, closed, why).map { it.trim().trimEnd('.') }.firstOrNull { it.isNotEmpty() }.orEmpty()
@@ -218,7 +223,10 @@ object TodayLogic {
     fun linkLabel(label: String, url: String): String {
         val to = site(url)
         val name = label.trim().ifBlank { "Open" }
-        val same = name.equals(to, ignoreCase = true) || (name.contains("://") && !name.contains(' ') && site(name) == to)
+        // An address stands alone only when the site is the first thing in it: "https://bank.example@bad.example" is not.
+        val shown = name.substringAfter("://", "").lowercase()
+        val same = name.equals(to, ignoreCase = true) || (!name.contains(' ') && name.substringBefore("://").lowercase() in setOf("http", "https") &&
+            shown.startsWith(to) && (shown.length == to.length || shown[to.length] in "/?#"))
         return if (to.isEmpty() || same) name else "$name · $to"
     }
 

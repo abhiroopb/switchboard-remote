@@ -417,6 +417,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     class FromNotification(val action: String, val key: String, val letter: String, val version: String = "",
                            val tap: AnswerLogic.Tap? = null)
     private var wanted: FromNotification? = null
+    private val secretBoxes = HashSet<String>()
 
     fun fromNotification(n: FromNotification) {
         wanted = n
@@ -1357,6 +1358,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
         if (composerOn(item)) {
             val hint = item.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Answer in your own words"
+            CardAnswers.guardBox(host, item, composers, secretBoxes)
             val comp = composers.getOrPut(key) {
                 // A code or key he types is never kept on the phone (security review).
                 Composer(host, hint, if (CardAnswers.secret(item)) null else "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }

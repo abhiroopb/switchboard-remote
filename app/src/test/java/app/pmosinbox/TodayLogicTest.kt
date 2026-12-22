@@ -192,6 +192,14 @@ class TodayLogicTest {
         assertEquals("it had already joined at the end", "a2", v.at); assertEquals(2, v.total)
     }
 
+    @Test fun anAccountAlertAsksWhetherItWasHim() {
+        fun b(vararg id: String) = TodayLogic.buttons(id.map { TodayLogic.Button(it, "x") })
+        assertTrue(TodayLogic.asksWho(b("was-me", "not-me")))
+        assertTrue(TodayLogic.asksWho(b("mine", "check")))
+        assertFalse("a sender that failed the mail check", TodayLogic.asksWho(b("real")))
+        assertFalse(TodayLogic.asksWho(b()))
+    }
+
     // --- handled items ---
 
     @Test fun aHandledRowSaysWhatWasDone() {
@@ -252,6 +260,8 @@ class TodayLogicTest {
         assertEquals("not-bad.example.org · bad.example", TodayLogic.linkLabel("not-bad.example.org", "https://bad.example/"))
         assertEquals("https://bank.example/bad.example · bad.example", TodayLogic.linkLabel("https://bank.example/bad.example", "https://bad.example/"))
         assertEquals("https://bad.example/x", TodayLogic.linkLabel("https://bad.example/x", "https://bad.example/x"))
+        assertEquals("https://bank.example@bad.example/ · bad.example", TodayLogic.linkLabel("https://bank.example@bad.example/", "https://bad.example/"))
+        assertEquals("https://bad.example.org · bad.example", TodayLogic.linkLabel("https://bad.example.org", "https://bad.example/"))
     }
 
     @Test fun aLinkRowNamesTheSite() {

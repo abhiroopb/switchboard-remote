@@ -536,6 +536,12 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Got it on something that was only to read. It covers every report the card stands for, so it goes by the Today
      *  route. */
     fun gotIt(item: TodayItem) {
+        if (item.asksWho) {   // a swipe can't say whether it was him
+            draw()
+            sheet.open(item)
+            host.snack(frame, "This one needs an answer: was it you, or not?")
+            return
+        }
         answers.send(item.json, JSONObject().put("id", item.key), "Got it: ${item.title.take(80)}", TodayApi.CLEAR)
     }
 

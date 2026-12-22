@@ -48,6 +48,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val folds = HashSet<String>()
     /** Answers he took back since the last list, for One by one. */
     private val undone = HashSet<String>()
+    private val secretBoxes = HashSet<String>()
     private val acts = ActionSheet(host, object : ActionSheet.Where {
         override val anchor: View get() = tab.anchor
         override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
@@ -255,6 +256,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val foot = Ui.vbox(host, 18, 0).apply { setPadding(paddingLeft, Ui.dp(host, 8), paddingRight, Ui.dp(host, 4)) }
         words(i, tone, box)
         when {
+            i.asksWho && i.options.isEmpty() -> {
+                foot.addView(Ui.text(host, "Was this you?", 18f * scale, ink, bold = true))
+                sideButtons(i, tone, foot)
+                nextUp(foot)
+            }
             i.row.step -> stepButtons(i, tone, box, foot)
             i.row.tier == TodayLogic.Tier.HANDLED -> sideButtons(i, tone, foot)
             else -> readButtons(i, tone, box, foot)
@@ -523,7 +529,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** The whole message behind the item, on its own screen. */
     private fun openMessage(i: TodayItem) {
         try {
-            host.startActivity(Intent().setClassName(host, "app.pmosinbox.MailActivity").putExtra("key", i.message))
+            host.startActivity(Intent().setClassName(host, "app.pmosinbox.MailActivity").putExtra("key", i.message).putExtra("source", i.source))
         } catch (e: ActivityNotFoundException) {
             val url = i.json.optString("link")
             if (url.startsWith("https://")) host.openLink(url) else host.snack(tab.anchor, "The whole message isn't on the phone yet.")
@@ -534,6 +540,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     /** An answer where the card takes one. Everywhere else his words are an ask about this item, for a worker. */
     private fun composer(i: TodayItem): Composer {
+        CardAnswers.guardBox(host, i.json, composers, secretBoxes)
         val c = composers.getOrPut(i.key) {
             Composer(host, "", if (i.asksCode) null else (if (i.inbox) "inbox:" else "today:") + i.key, withImages = i.typed && !i.asksCode) { text, images -> typed(i.key, text, images) }
         }

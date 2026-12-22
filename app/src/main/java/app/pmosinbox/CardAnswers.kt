@@ -337,6 +337,15 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         const val CODE_AWAY = "The laptop is out of reach, and a code is never kept on the phone. Type it once the laptop is back."
         const val CODE_LOST = "The laptop didn't answer, and a code is never kept on the phone. Look at the card before you send it again."
 
+        /** A card that starts asking for a code gets a new box that keeps nothing, and what was kept for it goes. `boxes` are a
+         *  screen's boxes by card, `secrets` the cards that already have such a box. */
+        fun guardBox(host: MainActivity, item: JSONObject, boxes: MutableMap<String, Composer>, secrets: MutableSet<String>) {
+            val key = item.optString("key")
+            if (!secret(item) || !secrets.add(key)) return
+            boxes.remove(key)
+            for (k in listOf("inbox:$key", "today:$key")) host.prefs.setDraft(k, "")
+        }
+
         fun secret(item: JSONObject) = AnswerLogic.secret(item.optJSONObject("code")?.optString("format"))
 
         /** The tap being handled right now. Call it first, before anything slow. */
