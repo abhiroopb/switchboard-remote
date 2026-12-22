@@ -29,6 +29,17 @@ import java.time.ZoneId
  */
 class TodayTab(private val host: MainActivity) : Tab {
 
+    /** Today, Later and Handled are three faces of one page: one live list, one sheet, one set of answers. */
+    enum class Face(val title: String) { TODAY("Today"), LATER("Later"), HANDLED("Handled") }
+    private var face = Face.TODAY
+    private val laterLazy = lazy { LaterScreen(host, this) }
+    private val handledLazy = lazy { HandledScreen(host, this) }
+    /** The list version the Handled page was last asked for. */
+    private var handledFor = ""
+    private val stage = FrameLayout(host)
+    /** The Later or Handled page, while it is the one showing. */
+    private var other: View? = null
+
     private val pal = Palette(host)
     private val dark = TodayLook.dark(host)
     private val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
@@ -101,7 +112,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         bar.addView(Ui.iconButton(host, R.drawable.ic_settings, "Files, refresh and settings") { v -> host.menu(v) }.apply {
             iconTint = Ui.tint(quiet) })
         page.addView(bar)
-        val stage = FrameLayout(host)
         stage.addView(swipe, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         stage.addView(pin, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -128,7 +138,22 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private var showing = false
 
-    override fun shown() {
+    override fun shown() = show(Face.TODAY)
+
+    /** One of the three faces comes on screen. An item left open on another one closes, and its draft is kept. */
+    fun show(f: Face) {
+        if (f != face) {
+            sheet.close()
+            face = f
+            title.text = f.title
+            swipe.visibility = if (f == Face.TODAY) View.VISIBLE else View.GONE
+            other?.let { stage.removeView(it) }
+            other = when (f) { Face.TODAY -> null; Face.LATER -> laterLazy.value.view; Face.HANDLED -> handledLazy.value.view }
+            other?.let { stage.addView(it, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+            if (last != null || f == Face.LATER) draw()
+            follow()
+        }
+        if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.reload() }
         showing = true
         poller.stop()
         poller.start()
@@ -137,16 +162,27 @@ class TodayTab(private val host: MainActivity) : Tab {
         sheet.screen(true)
     }
 
-    override fun hidden() { showing = false; answers.hidden(); poller.stop() }
+    override fun hidden() {
+        showing = false
+        answers.hidden()
+        poller.stop()
+        if (handledLazy.isInitialized()) handledLazy.value.hidden()
+    }
     override fun textSizeChanged() { if (last != null) draw(); sheet.redraw() }
 
     override fun refresh() {
-        swipe.isRefreshing = true
-        swipe.removeCallbacks(spinCap)
-        swipe.postDelayed(spinCap, Tab.SPIN_CAP_MS)
+        spin(true)
+        frame.removeCallbacks(spinCap)
+        frame.postDelayed(spinCap, Tab.SPIN_CAP_MS)
         poller.now()
+        if (face == Face.HANDLED) handledLazy.value.reload()
     }
-    private val spinCap = Runnable { swipe.isRefreshing = false }
+    private val spinCap = Runnable { spin(false) }
+    /** The Handled page ends its own spinner, when its own answer comes. */
+    private fun spin(on: Boolean) {
+        swipe.isRefreshing = on && face == Face.TODAY
+        if (laterLazy.isInitialized()) laterLazy.value.view.isRefreshing = on && face == Face.LATER
+    }
     fun reload() = poller.now()
     fun destroy() { answers.destroy(); poller.stop(); sheet.close() }
     fun back(): Boolean = sheet.back()
@@ -179,7 +215,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private fun fresh(json: JSONObject) {
         problem = ""
-        swipe.isRefreshing = false
+        spin(false)
         listAt = System.currentTimeMillis()
         // "Nothing new": the list on screen stands, and it is live again.
         if (json.optBoolean("unchanged")) {
@@ -189,6 +225,11 @@ class TodayTab(private val host: MainActivity) : Tab {
             take(json)
             draw()
             save(json)
+            val v = json.optString("version")
+            if (face == Face.HANDLED && v != handledFor) {
+                if (handledFor.isNotEmpty()) handledLazy.value.reload()   // something closed, or came back, under it
+                handledFor = v
+            }
         }
         sheet.reached()
         wanted?.let { w -> wanted = null; act(w) }
@@ -237,12 +278,22 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     // --- drawing the page -------------------------------------------------------------------------------------------------
 
-    private val zone: ZoneId get() = ZoneId.systemDefault()
+    val zone: ZoneId get() = ZoneId.systemDefault()
+    /** The list has come at least once, saved or live. */
+    val loaded: Boolean get() = last != null
     private val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
     private fun draw() {
+        if (face == Face.LATER) laterLazy.value.draw()
+        if (face == Face.HANDLED) handledLazy.value.draw()
         val json = last ?: return
+        if (face != Face.TODAY) {   // the page itself is drawn, and its finish played, when he is back on it
+            drawState()
+            if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, live(TodayLogic.Tier.URGENT).size + live(TodayLogic.Tier.TODO).size)
+            sheet.follow()
+            return
+        }
         val y = scroller.scrollY
         val sections = TodayLogic.PAGE.map { it to live(it) }
         val left = sections.sumOf { it.second.size }
@@ -272,7 +323,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         sheet.follow()
     }
 
-    private fun gap() = TodayLook.wide().apply { bottomMargin = Ui.dp(host, 12) }
+    fun gap() = TodayLook.wide().apply { bottomMargin = Ui.dp(host, 12) }
 
     /** The line beside the title: a problem first, then what waits on the phone, then the next thing in his day. */
     private fun drawState() {
@@ -283,7 +334,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             held.isNotEmpty() -> "$held on the phone"
             problem.isNotEmpty() -> if (listAt > 0) "$problem List from ${TodayLogic.clock(listAt, zone, h24)}." else problem
             savedOnly -> "Refreshing the list from ${TodayLogic.clock(listAt, zone, h24)}"
-            next != null && at > System.currentTimeMillis() ->
+            face == Face.TODAY && next != null && at > System.currentTimeMillis() ->
                 "${next.optString("emoji")} ${next.optString("title")}, ${TodayLogic.clock(at, zone, h24)}".trim()
             else -> ""
         }
@@ -294,7 +345,30 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (held.isNotEmpty()) sub.setOnClickListener { OutboxSheet(host).show() } else { sub.setOnClickListener(null); sub.isClickable = false }
         sub.minHeight = if (held.isNotEmpty()) Ui.touch(host) else 0
         sub.gravity = Gravity.CENTER_VERTICAL
-        if (problem.isNotEmpty()) swipe.isRefreshing = false
+        if (problem.isNotEmpty()) spin(false)
+    }
+
+    fun notes(): List<View> = last?.let { notes(it) }.orEmpty()
+
+    /** A plain line on an empty page. */
+    fun plain(text: String): View = Ui.text(host, text, 16f * scale, quiet).apply {
+        setPadding(Ui.dp(host, 18), Ui.dp(host, 24), Ui.dp(host, 18), Ui.dp(host, 8)) }
+
+    /** Rows under a small heading, for Later (a month) and Handled (a day). A count of 0 shows none. */
+    fun group(name: String, count: Int, tone: TodayLook.Tone, rows: List<View>): View = Ui.vbox(host).apply {
+        addView(Ui.text(host, if (count > 0) "$name  $count" else name, 17f * scale, ink, bold = true).apply {
+            isAccessibilityHeading = true
+            if (count > 0) contentDescription = "$name, $count"
+            setPadding(Ui.dp(host, 18), Ui.dp(host, 10), Ui.dp(host, 18), Ui.dp(host, 6))
+        })
+        addView(Ui.vbox(host).apply {
+            setBackgroundColor(tone.body)
+            setPadding(Ui.dp(host, 18), 0, Ui.dp(host, 12), 0)
+            rows.forEachIndexed { i, r ->
+                if (i > 0) addView(View(host).apply { setBackgroundColor(tone.line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 1)))
+                addView(r, TodayLook.wide())
+            }
+        }, TodayLook.wide())
     }
 
     /** Answers that wait on the phone, were refused, or are still being checked. */
@@ -358,9 +432,9 @@ class TodayTab(private val host: MainActivity) : Tab {
         return box
     }
 
-    private fun rowView(item: TodayItem, tone: TodayLook.Tone): View {
+    /** One item. `act` is a button of its own (Handled); without it the button opens the item, as the row does. */
+    fun rowView(item: TodayItem, tone: TodayLook.Tone, under: String = line(item), act: View? = null): View {
         val r = item.row
-        val under = line(item)
         val row = Ui.hbox(host).apply {
             minimumHeight = Ui.dp(host, 74)
             setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8))
@@ -378,7 +452,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             if (under.isNotBlank()) addView(Ui.text(host, under, 16f * scale, quiet, maxLines = if (large) 4 else 2).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
         }
         // The row and its button open the same item, so a screen reader meets it once.
-        val button = TodayLook.button(host, TodayLogic.button(r), tone, filled = r.tier == TodayLogic.Tier.URGENT, sp = 16f * scale) { sheet.open(item) }
+        val button = act ?: TodayLook.button(host, TodayLogic.button(r), tone, filled = r.tier == TodayLogic.Tier.URGENT, sp = 16f * scale) { sheet.open(item) }
             .apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         row.addView(TodayLook.icon(host, item.emoji, TodayLook.shape(r.tier), tone.head))
         if (large) words.addView(button, TodayLook.wrap().apply { topMargin = Ui.dp(host, 8) })
@@ -386,7 +460,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (!large) row.addView(button, TodayLook.wrap())
         val pics = if (r.step) thumbs(item) else null
         val whole = if (pics == null) row else Ui.vbox(host).apply { addView(row, TodayLook.wide()); addView(pics, TodayLook.wide().apply { bottomMargin = Ui.dp(host, 10) }) }
-        if (r.step) return whole
+        if (r.step || r.tier == TodayLogic.Tier.HANDLED) return whole
         // Only to read: a swipe is Got it too, and a screen reader gets it as an action.
         ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
         val go = { gotIt(item) }
@@ -472,6 +546,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private fun top(v: View): Int { var y = 0; var p: View? = v; while (p != null && p !== list) { y += p.top; p = p.parent as? View }; return y }
 
     private fun follow() {
+        if (face != Face.TODAY) { pin.visibility = View.GONE; pinned = null; jump.visibility = View.GONE; return }
         val y = scroller.scrollY
         val at = heads.lastOrNull { top(it.first) < y }
         val end = at?.let { top(it.first) + ((it.first.parent as? View)?.height ?: 0) } ?: 0
@@ -638,6 +713,17 @@ class TodayTab(private val host: MainActivity) : Tab {
                 if (!host.prefs.paired) file.delete()   // a Forget between the check and the rename
             } catch (e: Exception) { }
         }
+    }
+
+    /** Later and Handled in the bottom bar. They stand on the one Today page, which is made only when one is opened. */
+    class FaceTab(private val today: () -> TodayTab, private val face: Face) : Tab {
+        override val view: View get() = today().view
+        override val fullBleed get() = true
+        override fun shown() = today().show(face)
+        override fun hidden() = today().hidden()
+        override fun refresh() = today().refresh()
+        override fun reconnect() = today().reload()
+        fun back(): Boolean = today().back()
     }
 
     companion object {

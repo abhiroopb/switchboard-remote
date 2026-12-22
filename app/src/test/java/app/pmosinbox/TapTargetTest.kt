@@ -39,7 +39,8 @@ class TapTargetTest {
     @Test fun cleanKeepsOnlyKnownShapes() {
         assertEquals("al:5", TapTarget.clean(" al:5 "))
         assertEquals("task:rt-0123456789ab", TapTarget.clean("task:rt-0123456789ab"))
-        for (bad in listOf("al:", "al:5x", "task:rt-XYZ", "task:rt-0123456789abc", "t:abc", null)) {
+        assertEquals("msg:gmail:0123456789abcdef", TapTarget.clean("msg:gmail:0123456789abcdef"))
+        for (bad in listOf("al:", "al:5x", "task:rt-XYZ", "task:rt-0123456789abc", "t:abc", "msg:gmail:xyz", "msg:sms:0123456789abcdef", null)) {
             assertEquals(bad.toString(), "", TapTarget.clean(bad))
         }
     }

@@ -1,0 +1,147 @@
+package app.pmosinbox
+
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONObject
+
+/**
+ * The Handled page (Switchboard 2.0.0, rt-7a982e06ed4a): everything closed in the last 30 days, newest first by day, each
+ * with what was done or why it closed, and a search over all of it. A row opens in the Today sheet. The one button on a
+ * row is the laptop's best fit when a tap alone does it (ActionSheet), else the row only opens.
+ *
+ * It asks GET /api/today/handled when it comes on screen, after an action, and when the Today list changes under it.
+ */
+class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
+
+    private val list = Ui.vbox(host)
+    private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
+    private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setOnRefreshListener { tab.refresh() } }
+    private val box = EditText(host).apply {
+        hint = "Search handled"
+        contentDescription = "Search handled"
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH
+        isSingleLine = true
+        minHeight = Ui.touch(host)
+        filters = arrayOf(android.text.InputFilter.LengthFilter(100))   // what the laptop reads
+    }
+    val view = Ui.vbox(host).apply {
+        addView(box, TodayLook.wide().apply { marginStart = Ui.dp(host, 18); marginEnd = Ui.dp(host, 18); bottomMargin = Ui.dp(host, 8) })
+        addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private var items: List<TodayItem> = emptyList()
+    private var total = 0
+    private var loaded = false
+    private var loading = false
+    private var problem = ""
+    private var search = ""
+    /** Only the newest request may fill the list: an older answer (another search, a page asked twice) is dropped. */
+    private var asked = 0
+    private val searchSoon = Runnable { find(box.text.toString().trim()) }
+
+    private val acts = ActionSheet(host, object : ActionSheet.Where {
+        override val anchor: View get() = tab.anchor
+        override val stale get() = false   // this list is always live
+        override fun changed() = draw()
+        override fun ask() { reload(); tab.ask() }
+    })
+
+    init {
+        box.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { box.removeCallbacks(searchSoon); box.postDelayed(searchSoon, 400) }
+        })
+        box.setOnEditorActionListener { _, _, _ -> box.removeCallbacks(searchSoon); searchSoon.run(); false }
+    }
+
+    fun hidden() { box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
+
+    /** The first page again, or as much as he had open. */
+    fun reload() = load(0, items.size.coerceIn(PAGE, MOST))
+
+    private fun find(words: String) {
+        if (words == search) return
+        search = words
+        loaded = false
+        items = emptyList()
+        draw()
+        load(0, PAGE)
+    }
+
+    private fun load(offset: Int, n: Int) {
+        val mine = ++asked
+        loading = true
+        val path = TodayApi.handled(offset, n, search)
+        Thread {
+            var why = ""
+            val json: JSONObject? = try { host.api.getJson(path) }
+                catch (e: Api.Unpaired) { why = "Not paired. Open Settings and pick Pair again."; null }
+                catch (e: Api.Failed) { why = e.body?.optString("message").orEmpty().ifBlank { "The laptop couldn't list these (HTTP ${e.code})." }; null }
+                catch (e: Exception) { why = "The laptop is out of reach."; null }
+            host.runOnUiThread {
+                if (mine != asked || host.isFinishing || host.isDestroyed) return@runOnUiThread
+                loading = false
+                swipe.isRefreshing = false
+                problem = why
+                if (json != null) {
+                    val got = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
+                    // Something closed between two pages moves the rest down by one, so the same item can come twice.
+                    items = if (offset == 0) got else (items + got).distinctBy { it.json.optString("id").ifEmpty { it.key } }
+                    total = json.optInt("total", items.size)
+                    loaded = true
+                }
+                draw()
+            }
+        }.start()
+        draw()
+    }
+
+    fun draw() {
+        val y = scroller.scrollY
+        val dark = TodayLook.dark(host)
+        val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)
+        box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f * host.prefs.textPercent / 100f)
+        list.removeAllViews()
+        if (problem.isNotEmpty()) {
+            list.addView(tab.plain(if (items.isEmpty()) problem else "$problem This list may be old."))
+            list.addView(pill("Try again", tone) { reload() }, pillPlace())
+        } else if (items.isEmpty()) list.addView(tab.plain(when {
+            !loaded -> "Loading…"
+            search.isNotEmpty() -> "Nothing handled in the last 30 days matches \"$search\"."
+            else -> "Nothing has been handled yet. What closes shows here for 30 days, with the reason."
+        }))
+        for ((name, rows) in ListGroups.days(items, System.currentTimeMillis(), tab.zone) { TodayApi.time(it.json.optJSONObject("closed")?.optString("at").orEmpty()) })
+            list.addView(tab.group(name, 0, tone, rows.map { row(it, tone) }), tab.gap())
+        if (items.isNotEmpty() && items.size < total)
+            list.addView(pill(if (loading) "Loading…" else "Show more", tone) { if (!loading) load(items.size, PAGE) }, pillPlace())
+        list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
+        scroller.post { scroller.scrollTo(0, y) }
+    }
+
+    private fun row(item: TodayItem, tone: TodayLook.Tone): View {
+        val main = TodayLogic.handledMain(item.buttons)
+        val button = main?.let { b -> acts.button(item, b, tone, 16f * host.prefs.textPercent / 100f) { tab.openItem(item) } }
+            ?.apply { contentDescription = "${main.label}: ${item.title}" }
+        return tab.rowView(item, tone, item.handledLine, button)
+    }
+
+    private fun pill(label: String, tone: TodayLook.Tone, go: () -> Unit) =
+        TodayLook.button(host, label, tone, filled = false, sp = 16f * host.prefs.textPercent / 100f) { go() }
+
+    private fun pillPlace() = TodayLook.wrap().apply { marginStart = Ui.dp(host, 18); topMargin = Ui.dp(host, 8) }
+
+    private companion object {
+        const val PAGE = 50
+        const val MOST = 100   // the most the laptop gives in one answer
+    }
+}
