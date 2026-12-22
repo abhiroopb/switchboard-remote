@@ -49,6 +49,7 @@ object MdView {
             isScrollbarFadingEnabled = false       // the bar shows only when there is more to the side
             isHorizontalFadingEdgeEnabled = true
             setFadingEdgeLength(Ui.dp(ctx, 24))
+            scrollBarSize = Ui.dp(ctx, 3)
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(grid, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }
@@ -57,6 +58,8 @@ object MdView {
             grid.fit(if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) resources.displayMetrics.widthPixels
                 else MeasureSpec.getSize(widthMeasureSpec))
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val under = if (grid.measuredWidth > measuredWidth) Ui.dp(context, 8) else 0   // the bar's own room, off the words
+            if (paddingBottom != under) { setPadding(0, 0, 0, under); super.onMeasure(widthMeasureSpec, heightMeasureSpec) }
         }
 
         override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {
