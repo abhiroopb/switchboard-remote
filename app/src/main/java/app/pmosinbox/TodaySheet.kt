@@ -31,6 +31,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val scale get() = host.prefs.textPercent / 100f
     private val large get() = scale * host.resources.configuration.fontScale > 1.3f
 
+    private val short get() = host.resources.configuration.screenHeightDp < 480
+    private var drawnShort = false
+
     /** The dimmed page behind, and the sheet over it. */
     val view: FrameLayout = object : FrameLayout(host) {
         // The buttons are in the same place on every item, so the second half of a double tap would answer the next one.
@@ -254,6 +257,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private var buttons: View? = null
     private var typing: () -> Boolean = { false }
     private fun makeRoom() {
+        if (item != null && short != drawnShort) { drawnShort = short; panel.post { redraw() } }   // turned on its side, or back
         val want = if (typing()) View.GONE else View.VISIBLE
         buttons?.let { if (it.visibility != want) it.visibility = want }
     }
@@ -286,17 +290,19 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             else -> readButtons(i, tone, box, foot)
         }
         folds(i, box)
-        // At large sizes the buttons scroll with the words, so they never fill the screen.
-        if (large && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
+        // At large sizes, and with the phone on its side, the buttons scroll with the words, so none is ever cut off.
+        val flows = large || short
+        drawnShort = short
+        if (flows && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
         scroll = ScrollView(host).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (!large && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
+        if (!flows && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
         val comp = composer(i)
         (comp.view.parent as? ViewGroup)?.removeView(comp.view)
         comp.view.setPadding(Ui.dp(host, SIDE - 16), Ui.dp(host, 4), Ui.dp(host, SIDE - 16), Ui.dp(host, 6))
         (comp.box.parent as? View)?.background = TodayLook.field(host)
-        buttons = foot.takeIf { !large && it.childCount > 0 }
+        buttons = foot.takeIf { !flows && it.childCount > 0 }
         comp.onText = { makeRoom() }
         typing = { host.typing && comp.box.hasFocus() && comp.box.text.isNotBlank() }
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())

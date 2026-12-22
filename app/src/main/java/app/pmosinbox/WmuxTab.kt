@@ -222,7 +222,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
     fun back(): Boolean {
         val w = web ?: return false
-        if (w.canGoBack()) { w.goBack(); return true }
+        if (w.canGoBack()) { failed = false; w.goBack(); return true }
         return false
     }
 
