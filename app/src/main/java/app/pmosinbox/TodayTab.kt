@@ -267,6 +267,30 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Everything answered, held or put off from here, by any key it goes by. */
     private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys + putOff
 
+    private var counting = false
+    private var countedFor = -1
+    private var countedAt = 0L
+
+    /** Another tab is open, and the watch service says `waiting` things wait. The badge keeps this page's own count, so it
+     *  never jumps when he comes back. Asked when that number moves, and once a minute at most otherwise. */
+    fun recount(waiting: Int) {
+        val now = SystemClock.elapsedRealtime()
+        if (showing || counting || (waiting == countedFor && now - countedAt < 60_000L)) return
+        counting = true
+        countedFor = waiting
+        countedAt = now
+        Thread {
+            val json = try { host.api.getJson(TodayApi.FEED, timeoutS = 20) } catch (e: Exception) { null }
+            host.runOnUiThread {
+                counting = false
+                val rows = json?.optJSONArray("items") ?: return@runOnUiThread
+                if (showing) return@runOnUiThread
+                val open = TodayApi.list(rows).map { TodayItem(it) }.filter { it.key.isNotEmpty() }.map { it.row }
+                host.setBadge(MainActivity.TAB_INBOX, listOf(TodayLogic.Tier.URGENT, TodayLogic.Tier.TODO).sumOf { TodayLogic.section(open, it, gone()).size })
+            }
+        }.start()
+    }
+
     /** What a section shows right now. */
     fun live(tier: TodayLogic.Tier): List<TodayItem> {
         val by = items.associateBy { it.key }

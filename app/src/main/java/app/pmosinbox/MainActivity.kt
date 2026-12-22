@@ -60,6 +60,7 @@ class MainActivity : LockedActivity() {
     private lateinit var nav: NavigationBarView
     private val tabs = mutableListOf<Tab>()
     private var current = -1
+    private var reopen = TAB_INBOX       // the tab to come back to when Android redraws the app (dark at sunset, a new text size)
     private var pendingIntent: Intent? = null
     private var setupShown = false
 
@@ -111,6 +112,7 @@ class MainActivity : LockedActivity() {
         (attachTo?.key ?: cameraKey)?.let { outState.putString(STATE_CAMERA_KEY, it) }
         outState.putBoolean(STATE_MIC_RATIONALE, micRationaleBefore)
         outState.putBoolean(STATE_SMS_RATIONALE, smsRationaleBefore)
+        if (isChangingConfigurations && current >= 0) outState.putInt(STATE_TAB, current)   // a fresh start opens Today
     }
 
     fun pickImage(to: Attachments) {
@@ -274,6 +276,7 @@ class MainActivity : LockedActivity() {
         // still open across a process death keeps its file, and its result is handed to the composer (rt-001308af7ada).
         micRationaleBefore = savedInstanceState?.getBoolean(STATE_MIC_RATIONALE) ?: false
         smsRationaleBefore = savedInstanceState?.getBoolean(STATE_SMS_RATIONALE) ?: false
+        reopen = savedInstanceState?.getInt(STATE_TAB, TAB_INBOX) ?: TAB_INBOX
         val shot = savedInstanceState?.getString(STATE_CAMERA_FILE)
         if (shot != null) {
             cameraFile = java.io.File(shot)
@@ -332,7 +335,7 @@ class MainActivity : LockedActivity() {
         // Back from Settings with the microphone allowed: a later refusal starts over, never a stale "for good".
         if (prefs.micDeniedForGood && micAllowed()) prefs.micDeniedForGood = false
         // 1.5.6: the Inbox badge follows the watch service's count while another tab is open.
-        InboxWatchService.onWaiting = { n -> runOnUiThread { if (current != TAB_INBOX) setBadge(TAB_INBOX, n) } }
+        InboxWatchService.onWaiting = { n -> runOnUiThread { if (prefs.todayPage && tabs.isNotEmpty()) today.recount(n) else if (current != TAB_INBOX) setBadge(TAB_INBOX, n) } }
     }
 
     override fun onPause() {
@@ -765,7 +768,9 @@ class MainActivity : LockedActivity() {
             if (setupShown || current < 0) {
                 setupShown = false
                 current = -1
-                select(TAB_INBOX)
+                val at = reopen
+                reopen = TAB_INBOX
+                select(if (at in tabs.indices && BarPlan.reachable(at, prefs.todayPage)) at else TAB_INBOX)
             } else {
                 tabs[current].shown()
             }
@@ -1161,6 +1166,7 @@ class MainActivity : LockedActivity() {
         private const val REQ_MIC = 8
         private const val REQ_SMS = 9
         private const val STATE_CAMERA_FILE = "camera_file"
+        private const val STATE_TAB = "tab"
         private const val STATE_CAMERA_KEY = "camera_key"
         private const val STATE_MIC_RATIONALE = "mic_rationale"
         private const val STATE_SMS_RATIONALE = "sms_rationale"

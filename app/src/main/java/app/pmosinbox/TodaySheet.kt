@@ -503,7 +503,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         o.optString("sentence"), item?.row?.approval == true)
     private fun spoken(o: JSONObject): String {
         val lean = o.optBoolean("lean")
-        return listOf(name(o), if (lean) "Recommended" else "", does(o), if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
+        return listOf(name(o), if (lean) "Recommended" else "", does(o), if (lean) o.optString("reason") else "").map { it.trim().trimEnd('.') }.filter { it.isNotBlank() }.joinToString(". ")
     }
     private fun reason(o: JSONObject) = if (!o.optBoolean("lean")) "" else o.optString("reason").trim().trimEnd('.')
 
