@@ -242,7 +242,8 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (json.optBoolean("unchanged")) {
             if (last != null && (savedOnly || was.isNotEmpty())) { savedOnly = false; settle(); sweepDrafts(); draw() } else drawState()
         } else {
-            savedOnly = false
+            // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
+            savedOnly = json.optBoolean("stale")
             take(json)
             draw()
             save(json)
@@ -253,7 +254,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             }
         }
         sheet.reached()
-        wanted?.let { w -> wanted = null; act(w) }
+        if (!savedOnly) wanted?.let { w -> wanted = null; act(w) }
     }
 
     /** The list fetched while the app lock was up (FirstScreen): newer than the saved one, and still only a saved one. */
