@@ -44,6 +44,9 @@ class Outbox private constructor(private val app: Context) {
     fun headerCount(): String = synchronized(this) { OutboxLogic.headerCount(items) }
 
     /** Hold a new send instead of trying it now (OutboxLogic.holdFirst). */
+    /** The laptop missed its last check, whatever waits here. */
+    fun unreachable(): Boolean = OutboxLogic.holdFirst(prefs.lastOkAt, prefs.reachFailSince, 0)
+
     fun holdFirst(): Boolean = OutboxLogic.holdFirst(prefs.lastOkAt, prefs.reachFailSince, waitingCount())
 
     /** Inbox card keys with an answer held here (or sent in the last minute, until the laptop's list moves the card),
@@ -63,11 +66,14 @@ class Outbox private constructor(private val app: Context) {
      * images, kept as files next to the list. Returns null when held, else the reason it could not be.
      */
     fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
-             card: String = ""): String? {
+             card: String = "", tap: AnswerLogic.Tap? = null): String? {
         val id = body.optString("client_id")
         if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
         if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
         synchronized(this) {
+            // Held after a Forget, it could go to the next laptop he pairs (security review). Read inside the lock:
+            // Forget unpairs first and clears under the same lock, so nothing slips in between.
+            if (!prefs.paired) return "Not paired. Open Settings and pick Pair again."
             if (items.any { it.id == id }) return null   // already held (a second tap)
             if (items.count { it.state != OutboxLogic.SENT } >= OutboxLogic.MAX_ITEMS)
                 return "${OutboxLogic.MAX_ITEMS} items are already held on the phone. Send or cancel some first."
@@ -81,7 +87,7 @@ class Outbox private constructor(private val app: Context) {
             val copy = JSONObject(body.toString())
             copy.remove("images")
             items.add(OutboxLogic.Item(id, kind, path, copy, title.take(160), field, System.currentTimeMillis(),
-                images = names, card = card))
+                images = names, card = card, tap = tap))
             save()
         }
         changed()
@@ -114,8 +120,10 @@ class Outbox private constructor(private val app: Context) {
         return true
     }
 
-    /** Forget and a revoke from the laptop: nothing held may go to a laptop this phone is no longer paired with. */
+    /** Forget, a revoke from the laptop, and a pairing with another one: nothing held may go to a laptop this phone is no
+     *  longer paired with. What he had typed on its cards goes too (2.0.0, security review). */
     fun clear() {
+        for (k in prefs.draftKeys("inbox:") + prefs.draftKeys("today:")) prefs.setDraft(k, "")
         synchronized(this) {
             items.clear()
             dir.listFiles()?.forEach { it.delete() }
@@ -166,7 +174,7 @@ class Outbox private constructor(private val app: Context) {
             if (item == null) { if (flagged) changed(); break }
             changed()
             val (code, json) = sendOne(item)
-            val said = NudgesLogic.outboxSaid(item.path, json.optString("text"), json.optString("error"))
+            val said = NudgesLogic.outboxSaid(item.path, TodayApi.said(json), json.optString("error"))
             val result = OutboxLogic.outcome(code, json.optString("state"), said, json.optString("id"), item.tries, item.path)
             val now = System.currentTimeMillis()
             synchronized(this) {
@@ -201,11 +209,14 @@ class Outbox private constructor(private val app: Context) {
         val api = Api(prefs)
         return try {
             val body = JSONObject(item.body.toString()).put("queued_at", item.createdAt)
-            if (item.images.isEmpty()) return api.postJson(item.path, body, timeoutS = 30)
+            // The tap time goes beside queued_at, unchanged. Its age is read right before each post, since the uploads
+            // before one can take minutes (2.0.0, security review).
+            fun send(b: JSONObject) = api.postJson(item.path, CardAnswers.timed(app, item.path, b, item.tap), timeoutS = 30)
+            if (item.images.isEmpty()) return send(body)
             val reuse = item.uploaded.size == item.images.size &&
                 System.currentTimeMillis() - item.uploadedAt < OutboxLogic.UPLOAD_REUSE_MS
             if (reuse) {
-                val (c, j) = api.postJson(item.path, JSONObject(body.toString()).put("images", JSONArray(item.uploaded)), timeoutS = 30)
+                val (c, j) = send(JSONObject(body.toString()).put("images", JSONArray(item.uploaded)))
                 if (!(c == 400 && j.optString("text").contains("no longer on the laptop"))) return c to j
             }
             val ids = mutableListOf<String>()
@@ -219,7 +230,7 @@ class Outbox private constructor(private val app: Context) {
                 ids.add(j.optString("id"))
             }
             synchronized(this) { item.uploaded = ids; item.uploadedAt = System.currentTimeMillis(); save() }
-            api.postJson(item.path, body.put("images", JSONArray(ids)), timeoutS = 30)
+            send(body.put("images", JSONArray(ids)))
         } catch (e: Api.Unpaired) {
             -1 to JSONObject()
         } catch (e: Exception) {
@@ -234,7 +245,7 @@ class Outbox private constructor(private val app: Context) {
                 .putExtra(MainActivity.EXTRA_OPEN_HELD, true)
                 .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val channel = if (attention) InboxWatchService.CH_ASKS else InboxWatchService.CH_DONE
+            val channel = if (attention) InboxWatchService.CH_NEEDS else InboxWatchService.CH_QUIET
             val n = Notification.Builder(app, channel)
                 .setSmallIcon(R.drawable.ic_stat_switchboard)
                 .setContentTitle(title)

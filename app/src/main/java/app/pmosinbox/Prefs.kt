@@ -53,6 +53,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("lock_timeout_min", 5)
         set(v) = sp.edit().putInt("lock_timeout_min", v).apply()
 
+    /** 2.0.0: the Today page in place of the 1.9.4 Inbox. Off brings the old one back. */
+    var todayPage: Boolean
+        get() = sp.getBoolean("today_page", true)
+        set(v) = sp.edit().putBoolean("today_page", v).apply()
+
     /** Text size for chat, worker reports and the viewer, in percent. */
     var textPercent: Int
         get() = sp.getInt("text_percent", 100)

@@ -72,6 +72,8 @@ object OutboxLogic {
         var resultId: String = "",
         var uploaded: List<String> = emptyList(),
         var uploadedAt: Long = 0L,
+        /** When he tapped (2.0.0): never changed by holding, editing or sending again. Null for what carries none. */
+        val tap: AnswerLogic.Tap? = null,
     ) : Line {
         val text: String get() = if (textField.isEmpty()) "" else body.optString(textField)
         val editable: Boolean get() = textField.isNotEmpty() && state == QUEUED
@@ -82,6 +84,7 @@ object OutboxLogic {
             .put("tries", tries).put("next_try_at", nextTryAt).put("done_at", doneAt).put("images", JSONArray(images))
             .put("card", card).put("result_id", resultId)
             .put("uploaded", JSONArray(uploaded)).put("uploaded_at", uploadedAt)
+            .put("tap", tap?.text().orEmpty())
 
         companion object {
             /** An item read back from the phone's file; null when it is not one this app wrote. */
@@ -97,7 +100,8 @@ object OutboxLogic {
                     j.optString("note"), j.optInt("tries"), j.optLong("next_try_at"), j.optLong("done_at"),
                     images.take(MAX_IMAGES), j.optString("card"), j.optString("result_id"),
                     strings(j.optJSONArray("uploaded")).filter { UPLOAD_ID.matches(it) }.take(MAX_IMAGES),
-                    j.optLong("uploaded_at"))
+                    j.optLong("uploaded_at"),
+                    AnswerLogic.Tap.parse(j.optString("tap")))
             }
         }
     }
@@ -108,6 +112,9 @@ object OutboxLogic {
         // 1.9.0: a Wrong mark in the Nudges tab. The same mark twice is the same state on the laptop, so a resend is
         // harmless. His yes to labels and archive is never held: it is for the run on screen (NudgesLogic.askBlocked).
         NudgesLogic.WRONG,
+        // 2.0.0: Got it and his typed words on a Today item, and Undo of Got it. Other buttons are never held (ActionSheet).
+        // The laptop has to keep their client ids (QUEUEABLE in inbox_server.py), as for every route here.
+        TodayApi.CLEAR, TodayApi.ACTION, TodayApi.BACK,
         // 1.9.1: his own words on one nudge. The laptop keeps the same words once, so a resend is harmless.
         NudgesLogic.ANSWER)
     private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")

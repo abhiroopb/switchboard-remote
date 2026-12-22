@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -75,25 +74,24 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var problem = ""
     private var section = "needs"
 
-    /** An answer sent from this device, shown until the laptop's own answer row takes over. */
-    private class Pending(val line: String, val clientId: String) {
-        var held = false
-        var checking = false
-        var accepted = false
-        fun text() = when {
-            held -> line
-            checking -> "Sent. Checking it reached the laptop…"
-            accepted -> line.replaceFirst("Sending", "Sent").replaceFirst("Closing", "Sent: closing")
-            else -> line
+    /** Sending, Undo, retries, held answers and pictures, shared with the Today page (2.0.0, CardAnswers). */
+    private val answers = CardAnswers(host, object : CardAnswers.Screen {
+        override val anchor: View get() = frame
+        override val savedOnly get() = fromCache
+        override fun redraw() { last?.let { render(it) } }
+        override fun leave(key: String) {
+            if (selected == key) selected = null
+            if (pageKey == key) closePage()
         }
-    }
-    private val pending = LinkedHashMap<String, Pending>()
-    /** Client ids (and job ids) of answers this device sent, so their Delivered line shows for a minute. */
-    private val mine = HashMap<String, Long>()
+        override fun ask() = poller.now()
+        override fun elsewhere(item: JSONObject) = answeredElsewhere(item)
+        override fun refused(key: String) = dropWhole(key)
+    })
+    private val pending get() = answers.pending
+    private val mine get() = answers.mine
     /** Cards swiped or put off here, hidden until the laptop's list moves them. */
     private val hiddenHere = HashSet<String>()
     private var lastOkAt = 0L
-    private var jobClients: Set<String> = emptySet()
     private var stale = false
     private var sheet: BottomSheetDialog? = null
     /** The open question page on the phone, and the composer kept per question (draft text and images). */
@@ -123,6 +121,8 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var savedVersion = ""
     /** Cards fetched whole (1.8.2) when opened from the lite list, by key; each keeps its own version. */
     private val whole = HashMap<String, JSONObject>()
+    /** What each card said in the list when its whole copy was asked for (2.0.0, AnswerLogic.face). */
+    private val wholeFace = HashMap<String, String>()
     private val wholeFailed = HashSet<String>()
     private val fetching = HashSet<String>()
 
@@ -209,7 +209,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
         // 1.8.2: the saved list draws in the init block at the end of this class, once every field exists.
         // 1.8.4: a held answer that goes, is cancelled or is refused redraws the list (its card comes back or leaves).
-        host.onOutbox { last?.let { render(it) }; if (host.outbox.heldCards().values.any { it.state == OutboxLogic.SENT }) poller.now() }
+        host.onOutbox { answers.outboxMoved(); last?.let { render(it) }; if (host.outbox.heldCards().values.any { it.state == OutboxLogic.SENT }) poller.now() }
     }
 
     /** The saved list, or null. A file that is damaged or too old is deleted (security review: never kept for ever). */
@@ -279,9 +279,11 @@ class InboxTab(private val host: MainActivity) : Tab {
     override fun shown() {
         poller.stop()
         poller.start()   // always the live list on open, in one request: a list kept from before is never trusted
+        answers.shown()
     }
 
     override fun hidden() {
+        answers.hidden()
         poller.stop()
         sheet?.dismiss()
     }
@@ -297,7 +299,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         reload()
     }
     private val spinCap = Runnable { swipe.isRefreshing = false }
-    fun destroy() = poller.stop()
+    fun destroy() { answers.destroy(); poller.stop() }
 
     /** Back closes the open question page first, then leaves Read for Done (1.9.1), or a list opened from Other for
      *  Other (1.9.2). */
@@ -339,6 +341,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         sweepDrafts(json)
         val keys = allItems(json).map { it.optString("key") }.toSet()
         whole.keys.retainAll(keys)
+        wholeFace.keys.retainAll(keys)
         wholeFailed.retainAll(keys)
         if (sameAsSaved) undim(json) else render(json)
         save(json)
@@ -411,8 +414,10 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** A tap on the ongoing notification's Open, Later 3h or Choose (1.4). It runs only after the app is unlocked
      *  (MainActivity routes it), against the live list, and a pick takes the same 4 s Undo as one made in the app. */
-    class FromNotification(val action: String, val key: String, val letter: String)
+    class FromNotification(val action: String, val key: String, val letter: String, val version: String = "",
+                           val tap: AnswerLogic.Tap? = null)
     private var wanted: FromNotification? = null
+    private val secretBoxes = HashSet<String>()
 
     fun fromNotification(n: FromNotification) {
         wanted = n
@@ -433,11 +438,24 @@ class InboxTab(private val host: MainActivity) : Tab {
             host.snack(frame, TapTarget.goneLine(if (pushed.isEmpty()) "" else pushed))
             return
         }
+        if (n.action == "later" || n.action == "choose") {
+            // 2.0.0 (rt-0d82fab782af): the pick counts from the tap on the notification. One that waited (a locked
+            // phone, no signal), names an older card or was already answered opens the card and sends nothing.
+            // One that was never stamped has no known age, so it sends nothing either.
+            val age = n.tap?.let { AnswerLogic.ageMs(it, android.os.SystemClock.elapsedRealtime(), CardAnswers.boot(host)) }
+            val pick = AnswerLogic.pick(age, n.version, item.optString("version"), answers.waiting(key))
+            if (pick != AnswerLogic.Pick.SEND) {
+                if (pick != AnswerLogic.Pick.WAITING) open(item)
+                host.snack(frame, AnswerLogic.pickLine(pick))
+                return
+            }
+        }
         when (n.action) {
             "later" -> swipeAct(item, "later")
             "choose" -> {
                 val o = options(item).firstOrNull { it.optString("letter") == n.letter }
-                if (o == null) { host.snack(frame, "That option changed. Look again."); open(item) } else sendOption(item, o)
+                if (o == null) { host.snack(frame, "That option changed. Look again."); open(item) }
+                else n.tap?.let { sendOption(item, o, it) }
             }
             else -> open(item)
         }
@@ -455,10 +473,10 @@ class InboxTab(private val host: MainActivity) : Tab {
         // Read is left out: a card marked read moves there, and its local line must end (code review, rt-f60e87695a0f).
         val allKeys = arr(json, "asks", "steps", "done", "dismissed", "todos", "do_later").map { it.optString("key") }.toSet()
         val jobs = json.optJSONArray("answers") ?: JSONArray()
-        jobClients = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("client_id") }.filter { it.isNotEmpty() }.toSet()
+        answers.jobClients = (0 until jobs.length()).map { jobs.getJSONObject(it).optString("client_id") }.filter { it.isNotEmpty() }.toSet()
         // A local line stays until the laptop's own answer row takes over (same client id, or the ask's key) or the
         // ask has gone; a line still in its Undo window or checking a lost reply stays.
-        pending.entries.retainAll { (k, p) -> p.held || (p.clientId !in jobClients && (p.checking || k in allKeys)) }
+        answers.settle(allKeys)
 
         // One section per card (1.5.6, rt-6fba775f0425): the laptop enforces it; a card id that still comes twice
         // shows once, in the first section that has it (Needs you, Done, Dismissed, To-do).
@@ -991,17 +1009,15 @@ class InboxTab(private val host: MainActivity) : Tab {
         row.setOnClickListener { sendOption(item, o) }
         // 1.9.3 (rt-4b4b0b517dfa): the option's pictures as thumbnails right under it, outside the row, so a tap on a
         // picture opens it full size and never sends the option.
-        val pics = if (compact) emptyList() else CardMedia.forOption(CardMedia.parse(item), o.optString("letter"))
-        if (pics.isEmpty()) return row
+        val pics = (if (compact) null else answers.optionPictures(item, o.optString("letter"), pal, scale)) ?: return row
         return Ui.vbox(host).apply {
             addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(CardMedia.strip(host, pal, pics, scale))
+            addView(pics)
         }
     }
 
     /** The card's own pictures (no option letter), as thumbnails (1.9.3, rt-4b4b0b517dfa); null when it has none. */
-    private fun cardPictures(item: JSONObject): View? =
-        CardMedia.cardLevel(CardMedia.parse(item)).takeIf { it.isNotEmpty() }?.let { CardMedia.strip(host, pal, it, scale) }
+    private fun cardPictures(item: JSONObject): View? = answers.cardPictures(item, pal, scale)
 
     /**
      * The More link under a cut option text (1.8.3, see [MoreLink]): flush with the text's left edge, one line high,
@@ -1161,15 +1177,19 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** The card to draw on its open page: the whole copy fetched for this version, else the list's (maybe cut) one. */
     private fun wholeOf(item: JSONObject): JSONObject =
-        whole[item.optString("key")]?.takeIf { it.optString("version") == item.optString("version") } ?: item
+        whole[item.optString("key")]?.takeIf { wholeStands(item) } ?: item
+
+    private fun wholeStands(item: JSONObject): Boolean = item.optString("key").let { k ->
+        AnswerLogic.wholeStands(whole[k]?.optString("version"), item.optString("version"), wholeFace[k], CardAnswers.face(item)) }
 
     /** A cut card ("lite": true) opened: fetch it whole once; its page redraws when it lands, the draft kept. */
     private fun fetchWhole(item: JSONObject) {
         val key = item.optString("key")
         val version = item.optString("version")
         if (key.isEmpty() || key in fetching || key in wholeFailed ||
-            !InboxCache.needsWhole(item.optBoolean("lite"), whole[key]?.optString("version"), version)) return
+            !InboxCache.needsWhole(item.optBoolean("lite"), version.takeIf { wholeStands(item) }, version)) return
         fetching.add(key)
+        wholeFace[key] = CardAnswers.face(item)
         Thread {
             val card = try {
                 host.api.getJson(InboxCache.cardPath(key), timeoutS = 20).optJSONObject("card")
@@ -1338,8 +1358,10 @@ class InboxTab(private val host: MainActivity) : Tab {
 
         if (composerOn(item)) {
             val hint = item.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Answer in your own words"
+            CardAnswers.guardBox(host, item, composers, secretBoxes)
             val comp = composers.getOrPut(key) {
-                Composer(host, hint, "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
+                // A code or key he types is never kept on the phone (security review).
+                Composer(host, hint, if (CardAnswers.secret(item)) null else "inbox:$key") { text, images -> sendText(current(key) ?: item, text, images) }
             }
             (comp.view.parent as? ViewGroup)?.removeView(comp.view)
             // The ticked chip is the owner's own choice on an answered card, else the lean, else the default
@@ -1432,10 +1454,10 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     // --- sending -------------------------------------------------------------------------------------------------
 
-    private fun sendOption(item: JSONObject, o: JSONObject) {
+    private fun sendOption(item: JSONObject, o: JSONObject, tap: AnswerLogic.Tap = CardAnswers.now(host)) {
         val label = o.optString("label").ifBlank { o.optString("letter") }
         val line = if (item.optString("kind") == "reminder") "$label…" else "Sending to ${item.optString("workstream_name")}: $label"
-        send(item, JSONObject().put("letter", o.optString("letter")), line, "/api/inbox/answer")
+        send(item, JSONObject().put("letter", o.optString("letter")), line, "/api/inbox/answer", tap = tap)
     }
 
     private fun sendText(item: JSONObject, text: String, images: List<Attachments.Item>) {
@@ -1581,161 +1603,27 @@ class InboxTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    /**
-     * Sends an answer or action. The card leaves at once and its line shows with Undo for 4 seconds (the safety net
-     * that replaced the confirm dialogs); then images upload and the POST goes, retried with the same client id
-     * while the reply is lost.
-     */
+    /** Sends an answer or action through CardAnswers: 4 seconds of Undo, then the post, its retries or the queue. */
     private fun send(item: JSONObject, body: JSONObject, line: String, path: String, images: List<Attachments.Item> = emptyList(),
-                     restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null) {
-        // 1.8.2: never act on a saved list while the live one is coming. The composer already emptied its box, so the
-        // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
-        // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
-        if (fromCache && !host.outbox.holdFirst()) { restore?.invoke(); host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
-        val key = item.optString("key")
-        val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
-        body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
-        frame.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.KEYBOARD_TAP)
-        val mark = Pending(line, clientId).apply { held = true }
-        pending[key] = mark
-        mine[clientId] = System.currentTimeMillis()
-        if (selected == key) selected = null
-        if (pageKey == key) closePage()
-        last?.let { render(it) }
-        val fire = Runnable {
-            mark.held = false
-            last?.let { render(it) }
-            post(item, body, path, mark, images, restore, accepted)
-        }
-        handler.postDelayed(fire, UNDO_MS)
-        host.snackAction(frame, line, "Undo", UNDO_MS.toInt()) {
-            if (!mark.held) { host.snack(frame, "Already sent."); return@snackAction }
-            handler.removeCallbacks(fire)
-            if (pending[key] === mark) pending.remove(key)
-            mine.remove(clientId)
-            restore?.invoke()
-            last?.let { render(it) }
-        }
+                     tap: AnswerLogic.Tap = CardAnswers.now(host), restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null) {
+        answers.send(item, body, line, path, images, tap, restore, accepted)
     }
 
-    private fun post(item: JSONObject, body: JSONObject, path: String, mark: Pending, images: List<Attachments.Item>,
-                     restore: (() -> Unit)?, accepted: (() -> Unit)?) {
+    /** Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so. */
+    private fun answeredElsewhere(item: JSONObject) {
         val key = item.optString("key")
-        // 1.8.4 (rt-24fa529a1991): the laptop missed its last check, or something already waits: held now, in order.
-        if (host.outbox.holdFirst()) { holdAnswer(item, body, mark, path, images, restore, accepted); return }
-        Thread {
-            if (images.isNotEmpty()) {
-                // Images go up first; the answer then names them by id. A failed upload gives back the draft and images.
-                val ids = try {
-                    Attachments(host) {}.upload(images)
-                } catch (e: java.io.IOException) {
-                    host.runOnUiThread { holdAnswer(item, body, mark, path, images, restore, accepted) }   // 1.8.4
-                    return@Thread
-                } catch (e: Exception) {
-                    host.runOnUiThread {
-                        if (pending[key] === mark) pending.remove(key)
-                        restore?.invoke()
-                        last?.let { render(it) }
-                        host.snack(frame, when (e) {
-                            is Api.Unpaired -> "Not paired. Open Settings and pick Pair again."
-                            is Api.Failed -> e.message ?: "The image did not upload."
-                            else -> "Not sent: cannot reach the laptop. Is Tailscale on?"
-                        })
-                    }
-                    return@Thread
-                }
-                body.put("images", JSONArray(ids))
-            }
-            // A reply that never came may still have been accepted: ask again with the same client id, which the
-            // laptop answers with the first job (never a second send). Only a definite answer ends the loop.
-            val waits = longArrayOf(2_000, 5_000, 10_000, 20_000)
-            var code = 0
-            var json = JSONObject()
-            var why = ""
-            var lost = false   // once a reply went missing, an error page (a restart, Tailscale serve) is unknown too
-            for (attempt in 0..waits.size) {
-                try {
-                    val (c, j) = host.api.postJson(path, body, timeoutS = 20)
-                    code = c; json = j
-                } catch (e: Api.Unpaired) {
-                    code = -1; why = "Not paired. Open Settings and pick Pair again."
-                } catch (e: Exception) {
-                    code = 0
-                }
-                if (code == 0) lost = true
-                val unknown = code == 0 || (lost && code >= 500)
-                // 1.8.4: no answer at all: held on the phone with this client id, which the laptop keeps for 7 days, so
-                // an answer that did get through is never sent twice. The queue does the retrying from here.
-                if (code == 0) break
-                if (!unknown || attempt == waits.size) break
-                host.runOnUiThread { mark.checking = true; last?.let { render(it) } }
-                try { Thread.sleep(waits[attempt]) } catch (e: InterruptedException) { }
-            }
-            host.runOnUiThread {
-                mark.checking = false
-                when {
-                    code in 200..299 -> {
-                        accepted?.invoke()
-                        mark.accepted = true
-                        json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
-                        last?.let { render(it) }
-                    }
-                    // The laptop's own answer row already showed up: that is the outcome, no extra line.
-                    mark.clientId in jobClients -> accepted?.invoke()
-                    // Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so.
-                    // A to-do that changed or was closed elsewhere: the laptop's own words, no answer page (1.5.6).
-                    code == 409 && item.optString("kind") == "todo" -> {
-                        if (pending[key] === mark) pending.remove(key)
-                        last?.let { render(it) }
-                        host.snack(frame, json.optString("text").ifBlank { "That to-do changed or is already done." })
-                    }
-                    code == 409 -> {
-                        if (pending[key] === mark) pending.remove(key)
-                        restore?.invoke()
-                        last?.let { render(it) }
-                        pageNotes[key] = ANSWERED
-                        detailFor = null
-                        open(item)
-                        pageNotes[key] = ANSWERED   // open() on the phone clears the old page's note first
-                        pageBanner?.takeIf { pageBannerKey == key }?.apply { text = ANSWERED; visibility = View.VISIBLE }
-                    }
-                    code == 0 || (lost && code >= 500) -> {
-                        body.remove("images")   // the queue uploads its own copies when it sends
-                        holdAnswer(item, body, mark, path, images, restore, accepted)
-                    }
-                    else -> {
-                        if (pending[key] === mark) pending.remove(key)
-                        restore?.invoke()
-                        last?.let { render(it) }
-                        host.snack(frame, json.optString("text").ifBlank { why.ifBlank { "Not sent (HTTP $code)." } })
-                    }
-                }
-                poller.now()
-            }
-        }.start()
+        pageNotes[key] = ANSWERED
+        detailFor = null
+        open(item)
+        pageNotes[key] = ANSWERED   // open() on the phone clears the old page's note first
+        pageBanner?.takeIf { pageBannerKey == key }?.apply { text = ANSWERED; visibility = View.VISIBLE }
     }
 
-    /**
-     * 1.8.4 (rt-24fa529a1991): keep an answer or button on the phone until the laptop answers. The card leaves the
-     * list with a "Held on the phone" line in its place; the laptop checks the card's version when it arrives, so an
-     * answer to a card that changed or closed meanwhile is refused and shows as "Not sent", never applied to the
-     * newer card. Main thread. When it cannot be held, the words go back to the box, as before.
-     */
-    private fun holdAnswer(item: JSONObject, body: JSONObject, mark: Pending, path: String, images: List<Attachments.Item>,
-                           restore: (() -> Unit)?, accepted: (() -> Unit)?) {
-        val key = item.optString("key")
-        if (pending[key] === mark) pending.remove(key)
-        val field = if (body.has("text")) "text" else ""
-        val title = OutboxLogic.titleFor(mark.line, item.optString("title").ifBlank { item.optString("summary") })
-        val why = host.outbox.hold("answer", path, body, title, field, images.map { it.jpeg }, card = key)
-        if (why == null) {
-            accepted?.invoke()
-            host.snack(frame, HELD)
-        } else {
-            restore?.invoke()
-            host.snack(frame, why)
-        }
-        last?.let { render(it) }
+    /** A refused answer may have changed what its card says without a new version, so its whole copy is fetched again. */
+    private fun dropWhole(key: String) {
+        whole.remove(key)
+        wholeFailed.remove(key)
+        if (detailKey == key) detailFor = null
     }
 
     /** The open question left the list: the page stays, with a line saying so. */
@@ -2362,8 +2250,6 @@ class InboxTab(private val host: MainActivity) : Tab {
         const val FYI_TITLE = "Done, nothing to read"
         const val SETTLED = "This settled while you were typing: the worker went on with its default. Your answer will still reach it."
         const val ANSWERED = "This was answered elsewhere. Nothing was sent."
-        /** How long a send waits with Undo before it goes. */
-        const val UNDO_MS = 4_000L
         /** The header band on both tablet panes: the list's section switch and the detail pane's title row. */
         const val HEADER_DP = 56
     }

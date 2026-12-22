@@ -249,7 +249,12 @@ class MainActivity : LockedActivity() {
         }
     }
 
-    private val inbox by lazy { InboxTab(this) }
+    private val inboxLazy = lazy { InboxTab(this) }
+    private val inbox by inboxLazy
+    /** 2.0.0: the Today page, in the Inbox's place while New Today page is on. Only the one in use is ever made. */
+    private val todayLazy = lazy { TodayTab(this) }
+    private val today by todayLazy
+    private val first: Tab get() = if (prefs.todayPage) today else inbox
     /** 1.9.0 (nudges task 9, rt-24f8c2241fca): the Nudges tab, Backlog only. */
     private val nudges by lazy { NudgesTab(this) }
     private val cos by lazy { CosTab(this) }
@@ -278,13 +283,13 @@ class MainActivity : LockedActivity() {
         outbox.listen(outboxChanged)
         preloadScanner()
         // A recreated activity (a theme or font change) must not replay the intent it was first started with.
-        if (savedInstanceState == null) pendingIntent = intent
+        if (savedInstanceState == null) pendingIntent = NotificationPick.arrived(this, intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingIntent = intent
+        pendingIntent = NotificationPick.arrived(this, intent)
         // onNewIntent runs before onStart: back from the background the lock check has not run yet, so the intent
         // waits for onUnlockedContent.
         if (started && !isLocked) consumeIntent()
@@ -401,7 +406,8 @@ class MainActivity : LockedActivity() {
     private fun reconnectFeed() {
         when (val tab = tabs.getOrNull(current)) {
             null, wmux -> {}
-            inbox -> inbox.reload()
+            is TodayTab -> tab.reload()
+            is InboxTab -> tab.reload()
             else -> tab.reconnect()
         }
     }
@@ -411,7 +417,8 @@ class MainActivity : LockedActivity() {
         outbox.unlisten(outboxChanged)
         dictation.cancel()   // a closing screen sends nothing to the laptop
         readAloud.shutdown()
-        inbox.destroy()
+        if (inboxLazy.isInitialized()) inbox.destroy()
+        if (todayLazy.isInitialized()) today.destroy()
         wmux.destroy()
         super.onDestroy()
     }
@@ -420,8 +427,9 @@ class MainActivity : LockedActivity() {
      *  Back through the dispatcher, so the old onBackPressed override never ran and Back left the app. */
     private val backInTab = object : androidx.activity.OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-            val handled = when (tabs.getOrNull(current)) {
-                inbox -> inbox.back()
+            val handled = when (val tab = tabs.getOrNull(current)) {
+                is TodayTab -> tab.back()
+                is InboxTab -> tab.back()
                 nudges -> nudges.back()
                 workers -> workers.back()
                 wmux -> wmux.back()
@@ -465,9 +473,9 @@ class MainActivity : LockedActivity() {
             // exported activity with these extras, but it cannot know the per-install nonce. Without it, the Inbox opens.
             val ours = i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce
             val key = if (ours) i.getStringExtra(EXTRA_INBOX_KEY).orEmpty() else ""
-            if (key.isNotBlank()) inbox.fromNotification(InboxTab.FromNotification(
-                i.getStringExtra(EXTRA_INBOX_ACTION) ?: "open", key, i.getStringExtra(EXTRA_INBOX_LETTER).orEmpty()))
-            else inbox.reload()
+            val tab = tabs[TAB_INBOX]
+            if (tab is TodayTab) { if (key.isNotBlank()) tab.fromNotification(NotificationPick.of(i)) else tab.reload() }
+            else if (key.isNotBlank()) inbox.fromNotification(NotificationPick.of(i)) else inbox.reload()
             return true
         }
         return false
@@ -677,7 +685,12 @@ class MainActivity : LockedActivity() {
 
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
-            if (tabs.isEmpty()) tabs.addAll(listOf(inbox, nudges, cos, workers, wmux))   // in TAB_ order
+            if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux))   // in TAB_ order
+            else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
+                tabs[TAB_INBOX].hidden()
+                tabs[TAB_INBOX] = first
+                if (current == TAB_INBOX) { current = -1; select(TAB_INBOX) }
+            }
             navWanted = true
             applyNav()
             if (setupShown || current < 0) {

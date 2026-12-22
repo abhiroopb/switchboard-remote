@@ -1,0 +1,100 @@
+package app.pmosinbox
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The Today page's side of the laptop (Switchboard 2.0.0, rt-624f8eaf02a3): the routes today_api.py serves, and one item
+ * as the page reads it. An item is an Inbox card with a few fields on top (one_list.py), so its answers go out by the
+ * Inbox's own routes with the Inbox's own key, and an answer in either view closes both.
+ */
+object TodayApi {
+    const val FEED = "/api/today?lite=1&details=1&brief=1"
+    const val ACTION = "/api/today/action"
+    const val CLEAR = "/api/today/clear"
+    const val BACK = "/api/today/back"
+    /** The last list, on the phone, for the next open. */
+    const val FILE = "today-cache.json"
+
+    fun item(key: String): String = "/api/today/item?details=1&brief=1&key=" + enc(key)
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    /** What the laptop said, whichever name it used for the words. */
+    fun said(json: JSONObject): String = json.optString("text").ifBlank { json.optString("message") }
+
+    fun list(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
+    fun words(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }.filter { it.isNotEmpty() }
+
+    fun time(iso: String): Long = WorkersLogic.instant(iso)?.toEpochMilli() ?: 0L
+}
+
+/** One item of the list. */
+class TodayItem(val json: JSONObject) {
+    val key: String = json.optString("key")
+    val version: String = json.optString("version")
+    val kind: String = json.optString("kind")
+    val brief: BriefCard.Brief? = BriefCard.parse(json.optJSONObject("brief"))
+    val options: List<JSONObject> = TodayApi.list(json.optJSONArray("options"))
+    val actions: List<JSONObject> = TodayApi.list(json.optJSONArray("actions"))
+    val links: List<JSONObject> = TodayApi.list(json.optJSONArray("links")).filter { it.optString("url").isNotBlank() }
+    val earlier: List<String> = TodayApi.list(json.optJSONArray("earlier")).map { it.optString("title") }.filter { it.isNotBlank() }
+    /** The message behind it, for the full text ("" when there is none), and what it is called ("Email"). */
+    val message: String = json.optString("message")
+    val source: String = json.optString("source").ifBlank { "Message" }
+    val lite: Boolean = json.optBoolean("lite")
+    /** True when the Inbox's own routes take its answer. */
+    val inbox: Boolean = json.optString("answer_with", "inbox") != "today"
+    val media: List<CardMedia.Media> = CardMedia.parse(json)
+
+    /** The morning or evening briefing: opening it is what finishes it. */
+    val briefing: Boolean = key.startsWith("quiet:briefing:")
+
+    val title: String = (brief?.title.orEmpty().ifBlank { json.optString("title") }.ifBlank { json.optString("situation") }
+        .ifBlank { json.optString("ask") }).replace("**", "").trim()
+
+    /** A card that asks for a code or key. Its box shows only while the laptop takes one, and what he types there is
+     *  never kept, queued or passed on as ordinary words (security review). A "device" card only shows him a code. */
+    val asksCode: Boolean = AnswerLogic.secret(json.optJSONObject("code")?.optString("format"))
+
+    /** What the briefing may do comes from the laptop: without buttons of its own it has none. */
+    val hasButtons: Boolean = (json.optJSONArray("buttons")?.length() ?: 0) > 0
+
+    /** Typed words are an answer to this card. Everywhere else they are an ask about it (Something else). */
+    val typed: Boolean = inbox && json.optString("tier") != "handled" && (json.optJSONObject("composer")?.optBoolean("enabled") ?: false)
+
+    /** A handled item's line on its row and in the sheet (ActionSheet, HandledScreen). */
+    val handledLine: String = TodayLogic.handledLine(json.optJSONObject("did")?.optString("what").orEmpty(),
+        json.optJSONObject("closed")?.optString("why").orEmpty(), json.optString("why"))
+
+    val row: TodayLogic.Row = TodayLogic.Tier.of(json.optString("tier")).let { tier ->
+        TodayLogic.Row(key, tier, title, json.optString("why"),
+            needsYou = json.optBoolean("needs_you", tier != TodayLogic.Tier.READ && tier != TodayLogic.Tier.HANDLED),
+            dueAt = TodayApi.time(json.optString("due_at")),
+            covers = TodayApi.words(json.optJSONArray("covers")).toSet() + key,
+            options = options.size,
+            pictures = options.count { o -> CardMedia.forOption(media, o.optString("letter")).any { it.thumb.isNotEmpty() } },
+            approval = kind == "purchase" || options.firstOrNull()?.optString("label").orEmpty().startsWith("Approve"),
+            typed = typed, person = json.optString("person"))
+    }
+
+    /** Still on his list, on the page or in Later. */
+    val open: Boolean = row.tier in TodayLogic.PAGE || row.tier == TodayLogic.Tier.LATER
+
+    val buttons: List<TodayLogic.Button> = TodayLogic.buttons(TodayApi.list(json.optJSONArray("buttons"))
+        .map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) })
+
+    /** An account alert still waiting to hear whether it was him. */
+    val asksWho: Boolean = open && TodayLogic.asksWho(buttons)
+
+    /** Its picture: the card's own emoji, else one for its kind. */
+    val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }
+
+    /** A code, an approval or someone's message: kept out of screenshots while it is open. */
+    val private: Boolean = row.approval || message.isNotEmpty() || json.optJSONObject("code") != null
+
+    companion object {
+        private val EMOJI = mapOf("shipping" to "📦", "order" to "🛍️", "receipt" to "🧾", "bill" to "🧾", "newsletter" to "🗞️",
+            "calendar" to "📅", "travel" to "🧳", "trip" to "🧳", "message" to "✉️", "todo" to "☑️", "report" to "📄",
+            "nudges-did" to "📬", "purchase" to "🛒", "question" to "💬", "alert" to "🔔")
+    }
+}

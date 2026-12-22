@@ -18,6 +18,12 @@ class TapTargetTest {
         assertEquals("al:1797143473921", TapTarget.pick(cards, "al:1797143473921"))
     }
 
+    @Test fun aBriefingPushOpensTheBriefing() {
+        assertEquals("quiet:briefing:2030-06-11:am", TapTarget.clean("quiet:briefing:2030-06-11:am"))
+        assertEquals("", TapTarget.clean("quiet:briefing:../x"))
+        assertEquals("", TapTarget.clean("quiet:nudges:2030-06-11"))
+    }
+
     @Test fun taskOpensTheAskBeforeTheReport() {
         assertEquals("q:rt-0123456789ab:q2", TapTarget.pick(cards, "task:rt-0123456789ab"))
         assertEquals("d:task:rt-aaaaaaaaaaaa", TapTarget.pick(cards, "task:rt-aaaaaaaaaaaa"))
