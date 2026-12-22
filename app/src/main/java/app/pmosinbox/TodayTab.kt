@@ -476,9 +476,9 @@ class TodayTab(private val host: MainActivity) : Tab {
         val pics = if (r.step) thumbs(item) else null
         val padH = Ui.dp(host, 14)
         val row = Ui.hbox(host).apply {
-            if (large) gravity = Gravity.TOP   // its picture stays beside the name
+            if (large || act != null) gravity = Gravity.TOP   // its picture stays beside the name
             minimumHeight = Ui.dp(host, 72)
-            setPadding(padH, Ui.dp(host, 12), padH, Ui.dp(host, 12))
+            setPadding(padH, Ui.dp(host, 12), padH, Ui.dp(host, if (act != null) 2 else 12))
             isClickable = true
             isFocusable = true
             contentDescription = TodayLogic.spoken(r, under)
@@ -502,8 +502,9 @@ class TodayTab(private val host: MainActivity) : Tab {
             setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         }, TodayLook.wrap().apply { topMargin = Ui.dp(host, 10) })
         row.addView(words, TodayLook.fill())
-        if (act != null) words.addView(act, TodayLook.wrap().apply { topMargin = Ui.dp(host, 10) })
-        if (!r.step) row.addView(end) else if (!large) row.addView(end, TodayLook.verbSize(host, scale))
+        if (act != null) words.addView(act, TodayLook.wrap())
+        if (!r.step) row.addView(end, LinearLayout.LayoutParams(end.layoutParams).apply { if (act != null) topMargin = Ui.dp(host, 11) })   // level with the picture
+        else if (!large) row.addView(end, TodayLook.verbSize(host, scale))
         val whole = if (pics == null) row else Ui.vbox(host).apply {
             background = ground
             addView(row, TodayLook.wide())

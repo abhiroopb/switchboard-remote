@@ -140,7 +140,17 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     private fun row(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
         val main = TodayLogic.handledMain(item.buttons)
         val button = main?.let { b -> acts.button(item, b, TodayLook.side(TodayLook.dark(host)), 15f * host.prefs.textPercent / 100f) { tab.openItem(item) } }
-            ?.apply { contentDescription = "${main.label}: ${item.title}" }
+            ?.apply {
+                contentDescription = "${main.label}: ${item.title}"
+                // Teal words level with the title: a filled button on every row would shout on a page that is only a record.
+                (this as? android.widget.TextView)?.apply {
+                    setTextColor(TodayLook.skin(TodayLook.dark(host)).accent)
+                    gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                    setPadding(0, 0, Ui.dp(host, 12), 0)
+                    background = null
+                    TodayLook.ripple(this)
+                }
+            }
         return tab.rowView(item, tone, on, item.handledLine, button)
     }
 

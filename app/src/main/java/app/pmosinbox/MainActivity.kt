@@ -55,6 +55,8 @@ class MainActivity : LockedActivity() {
     private val boxes = java.util.WeakHashMap<View, Boolean>()
     private lateinit var status: TextView
     private lateinit var header: View
+    private lateinit var headerMark: View
+    private lateinit var headerName: android.widget.TextView
     private lateinit var nav: NavigationBarView
     private val tabs = mutableListOf<Tab>()
     private var current = -1
@@ -546,14 +548,15 @@ class MainActivity : LockedActivity() {
         // 1.5.7 (rt-32c7f3a31907; Abhi, Dec 11 2026: "Theres a lot at the top and bottom here which minimizes what I
         // can view on the page itself. Cut out the extra stuff or combine into a single row"): one slim row, the name
         // and the laptop's state on one line. The wmux tab hides it and keeps only wmux's own pane bar.
-        val bar = Ui.hbox(this).apply { setPadding(dp(14), 0, dp(2), 0); minimumHeight = dp(44) }
-        bar.addView(ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null },
-            LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
-        bar.addView(Ui.text(this, getString(R.string.app_name), 17f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
-        status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply {
+        val bar = Ui.hbox(this).apply { setPadding(dp(20), 0, dp(8), 0); minimumHeight = dp(52) }
+        headerMark = ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null }
+        bar.addView(headerMark, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        headerName = Ui.text(this, getString(R.string.app_name), 17f, pal.ink, bold = true, maxLines = 1).apply { isAccessibilityHeading = true }
+        bar.addView(headerName)
+        status = Ui.text(this, "", 13f, pal.muted, maxLines = 1).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(10), dp(4), 0, 0)
         }
         bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // 1.9.x (MenuPlan.HEADER_BUTTONS): Files and a gear for Settings, no menu. Refresh is a pull down, or a tap
@@ -797,6 +800,7 @@ class MainActivity : LockedActivity() {
         if (tabs.isEmpty() || syncingNav) return
         light(n)
         header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
+        nameHeader(n)
         if (n == current) { tabs[n].shown(); return }
         if (current >= 0) tabs[current].hidden()
         current = n
@@ -804,6 +808,15 @@ class MainActivity : LockedActivity() {
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
+    }
+
+    /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
+    private fun nameHeader(tab: Int) {
+        val name = if (!prefs.todayPage) "" else when (tab) { TAB_COS -> "CoS"; TAB_WORKERS -> "Workers"; TAB_NUDGES -> "Nudges"; else -> "" }
+        headerMark.visibility = if (name.isEmpty()) View.VISIBLE else View.GONE
+        headerName.text = name.ifEmpty { getString(R.string.app_name) }
+        headerName.textSize = if (name.isEmpty()) 17f else 24f
+        headerName.typeface = TodayLook.face(this, if (name.isEmpty()) 600 else 700)
     }
 
     /** The place in the bar for a tab: its own, or More. */
@@ -818,7 +831,7 @@ class MainActivity : LockedActivity() {
         if (current >= 0) tabs[current].hidden()
         current = -1
         setupShown = true
-        if (::header.isInitialized) header.visibility = View.VISIBLE
+        if (::header.isInitialized) { header.visibility = View.VISIBLE; nameHeader(-1) }
         navWanted = false
         applyNav()
         content.removeAllViews()
