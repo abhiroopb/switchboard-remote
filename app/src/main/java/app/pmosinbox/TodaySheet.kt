@@ -270,7 +270,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
         val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
         val y = scroll?.scrollY?.takeIf { panel.tag == i.key } ?: 0
-        val focused = composers[i.key]?.box?.hasFocus() == true
+        val before = composers[i.key]
+        val focused = before?.box?.hasFocus() == true
         panel.removeAllViews()
         panel.tag = i.key
         panel.background = TodayLook.part(host, skin.sheet, 28f, 0f)
@@ -309,7 +310,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         typing = { host.typing && comp.box.hasFocus() }       // from the first tap, or a long approval pushes the box under the keyboard
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
         scroll?.let { s -> s.post { s.scrollTo(0, y) } }
-        if (focused) keyboard(comp)
+        if (focused && comp === before) keyboard(comp)   // never the rest of a code into an ordinary box
     }
 
     private fun top(i: TodayItem, tone: TodayLook.Tone): View {
