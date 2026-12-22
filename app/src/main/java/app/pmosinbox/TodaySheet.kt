@@ -6,7 +6,6 @@ import android.content.Intent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -136,8 +135,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
      *  every draw and every return to the tab, since the app lock's own rule can clear the flag on older phones. */
     private fun guard(on: Boolean) {
         if (Api.preview != null) return
-        if (on) host.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else if (secure) { host.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE); host.applyRecents() }
+        if (on || secure) host.secureContent(on)
         secure = on
     }
 
@@ -269,7 +267,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun build() {
         val i = full(item ?: return)
-        guard(i.private || item?.private == true)
+        guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
         val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
         val y = scroll?.scrollY?.takeIf { panel.tag == i.key } ?: 0
         val focused = composers[i.key]?.box?.hasFocus() == true

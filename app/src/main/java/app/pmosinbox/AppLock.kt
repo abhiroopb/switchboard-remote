@@ -143,10 +143,22 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     /** Hide what the app shows from the recents screen while the lock is on. Android 13+ keeps screenshots working;
      *  older versions use FLAG_SECURE, which also blocks screenshots. */
     fun applyRecents() {
+        // An open code, approval or email keeps its own block, whatever the lock's setting (security review).
         val on = prefs.lockEnabled
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on)
         else if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else if (!contentSecure) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** What is open on this screen must stay out of screenshots (TodaySheet, InboxTab). */
+    var contentSecure = false
+        private set
+
+    fun secureContent(on: Boolean) {
+        val was = contentSecure
+        contentSecure = on
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else if (was) { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE); applyRecents() }
     }
 
     fun deviceSecure(): Boolean = getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true

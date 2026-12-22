@@ -1053,13 +1053,13 @@ class MainActivity : LockedActivity() {
                 if (!prefs.paired) {
                     // 1.8.4: what waits on the phone was written for the laptop it was paired with; a re-pair to the
                     // same laptop sends it, a pairing with another one never does.
-                    if (prefs.host != null && prefs.host != link.host) outbox.clear()
+                    if (prefs.host != link.host) outbox.clear()   // after Forget too: a send that failed late can put its words back
                     prefs.host = link.host
                     prefs.port = link.port
                     prefs.lastEventId = -1
                     prefs.lastOkAt = 0
                     InboxCache.clearSaved(filesDir)   // 1.8.2: a new pairing never draws another laptop's lists
-                    forgetMemory()
+                    forgetMemory(this)
                 }
                 prefs.inboxCookie = cookie
                 if (isFinishing || isDestroyed) {   // paired, but the screen is gone: store it, show it next open
@@ -1151,14 +1151,6 @@ class MainActivity : LockedActivity() {
         if (first && tabs.isNotEmpty()) recreate() else showHome()
     }
 
-    /** What the app keeps in memory or in the shade from one laptop. */
-    private fun forgetMemory() {
-        ModesUi.forget()
-        SlashList.forget()
-        SendActivity.forget()
-        getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
-    }
-
     private fun forget() {
         track(MaterialAlertDialogBuilder(this)
             .setTitle("Forget this laptop?")
@@ -1174,7 +1166,7 @@ class MainActivity : LockedActivity() {
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
                 firstScreen.drop()
-                forgetMemory()
+                forgetMemory(this)
                 // 1.8.2: the saved Inbox, CoS and Workers lists go with the pairing.
                 InboxCache.clearSaved(filesDir)
                 outbox.clear()   // 1.8.4: and anything held on the phone (the dialog says so)
@@ -1211,6 +1203,14 @@ class MainActivity : LockedActivity() {
     }
 
     companion object {
+        /** What the app keeps in memory or in the shade from one laptop: Forget, a new pairing, and a revoke. Main thread. */
+        fun forgetMemory(c: android.content.Context) {
+            ModesUi.forget()
+            SlashList.forget()
+            SendActivity.forget()
+            c.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+        }
+
         private const val TODAY_AGAIN_MS = 30 * 60_000L
         const val EXTRA_OPEN_INBOX = "open_inbox"
         const val EXTRA_INBOX_KEY = "inbox_key"

@@ -341,7 +341,11 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
          *  screen's boxes by card, `secrets` the cards that already have such a box. */
         fun guardBox(host: MainActivity, item: JSONObject, boxes: MutableMap<String, Composer>, secrets: MutableSet<String>) {
             val key = item.optString("key")
-            if (!secret(item) || !secrets.add(key)) return
+            if (!secret(item)) {
+                if (secrets.remove(key)) boxes.remove(key)   // it no longer asks for a code: what he typed for it goes too
+                return
+            }
+            if (!secrets.add(key)) return
             boxes.remove(key)
             for (k in listOf("inbox:$key", "today:$key")) host.prefs.setDraft(k, "")
         }

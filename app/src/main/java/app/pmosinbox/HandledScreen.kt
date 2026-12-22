@@ -109,7 +109,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     items = if (offset == 0) got else (items + got).distinctBy { it.json.optString("id").ifEmpty { it.key } }
                     total = json.optInt("total", items.size)
                     loaded = true
-                    old = false
+                    if (offset == 0) old = false   // a later page says nothing about the rows above it
                 }
                 draw()
             }
