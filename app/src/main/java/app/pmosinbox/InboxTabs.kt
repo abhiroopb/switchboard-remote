@@ -30,8 +30,26 @@ object InboxTabs {
 
     val ORDER = listOf(ACTION, READ, COMING, LATER, OTHER)
 
+    /** 1.9.3 (rt-ef5d52d82608; Abhi, Mon Dec 21 2026 9:47 AM MYT: "I need you to come up with an alternative design.
+     *  The tabs don't fit"): three tabs that share the row's width, the same control as Nudges' Today and Done.
+     *  Later holds every to-do not yet in Action, Do later's cards and what waits on others; To read keeps Upkeep,
+     *  Closed for you and the history as folds under the reports. */
+    const val LATER_ALL = "later"
+    val ORDER3 = listOf(ACTION, READ, LATER_ALL)
+
+    /** The tabs this list draws: three when the laptop sends them (`overview.tabs3`), else the five of 1.9.2. */
+    fun order(three: Boolean): List<String> = if (three) ORDER3 else ORDER
+
+    /** True when the laptop sends the three tabs (asked for with `tabs3=1`; a laptop without them sends five). */
+    fun isTabs3(overviewTabs3: Boolean, sectionIds: List<String>): Boolean = overviewTabs3 && LATER_ALL in sectionIds
+
+    /** Later's folds under this week's cards, in order (the laptop's `groups` names their keys). Waiting on others
+     *  shows plain rows: nothing there is his to do. */
+    val LATER_FOLDS = listOf("after", "nodate", "saved", "waiting")
+
     /** The tab names when the laptop sends none. */
-    val LABELS = mapOf(ACTION to "Action", READ to "To read", COMING to "Coming up", LATER to "Do later", OTHER to "Other")
+    val LABELS = mapOf(ACTION to "Action", READ to "To read", COMING to "Coming up", LATER to "Do later", OTHER to "Other",
+        LATER_ALL to "Later")
 
     /** One tab's label on its chip: the count after the name, or under it at large text sizes. `due` (Do later only)
      *  is how many parked to-dos are overdue or P0: a parked deadline never goes quiet (skeptic review). */
@@ -41,10 +59,10 @@ object InboxTabs {
     }
 
     /** What TalkBack says for a tab chip ("Action, 3 cards, tab 1 of 5"). */
-    fun spoken(name: String, count: Int, index: Int = -1, due: Int = 0): String {
+    fun spoken(name: String, count: Int, index: Int = -1, due: Int = 0, of: Int = ORDER.size): String {
         val what = when (count) { 0 -> "nothing here"; 1 -> "1 card"; else -> "$count cards" }
         val late = if (due > 0) ", $due due" else ""
-        val pos = if (index >= 0) ", tab ${index + 1} of ${ORDER.size}" else ""
+        val pos = if (index >= 0) ", tab ${index + 1} of $of" else ""
         return "$name, $what$late$pos"
     }
 
@@ -55,14 +73,29 @@ object InboxTabs {
     fun isTabs(overviewTabs: Boolean, sectionIds: List<String>): Boolean = overviewTabs && LATER in sectionIds
 
     /** The tab a sub-list belongs to: Back and the chip row's highlight follow it. */
-    fun parentOf(section: String): String = when (section) {
-        READ_LIST, TODO_LIST -> OTHER
-        in ORDER -> section
+    fun parentOf(section: String, three: Boolean = false): String = when {
+        three && section == READ_LIST -> READ
+        three && section == TODO_LIST -> LATER_ALL
+        section == READ_LIST || section == TODO_LIST -> OTHER
+        section in order(three) -> section
         else -> ACTION
     }
 
-    /** The tab to show: the one asked for, or Action (the app opens there, and an unknown id lands there too). */
-    fun settle(section: String): String = if (section in ORDER || section == READ_LIST || section == TODO_LIST) section else ACTION
+    /** The tab to show: the one asked for, or Action (the app opens there, and an unknown id lands there too). A tab
+     *  the other layout has lands on its nearest: Coming up, Do later and Other in Later or To read, and back. */
+    fun settle(section: String, three: Boolean = false): String = when {
+        section == READ_LIST -> section
+        three && section == TODO_LIST -> LATER_ALL
+        section == TODO_LIST -> section
+        section in order(three) -> section
+        three && (section == COMING || section == LATER) -> LATER_ALL
+        three && section == OTHER -> READ
+        !three && section == LATER_ALL -> COMING
+        else -> ACTION
+    }
+
+    /** Where a list opened from a fold goes back to, by name. */
+    fun backTo(three: Boolean): String = if (three) "Back to To read" else "Back to Other"
 
     /** The line that shows at once while an answer goes: what the button does, in his words. */
     fun sendLine(action: String, label: String, title: String, kind: String, who: String): String {
@@ -115,6 +148,7 @@ object InboxTabs {
         COMING -> "Nothing due this week" to "Your to-dos due in the next seven days show here. Add one below."
         LATER -> "Nothing saved for later" to "Tap Do later on any card to keep it here. No reminders."
         OTHER -> "Nothing else" to "Upkeep, workers and history show here."
+        LATER_ALL -> "Nothing for later" to "Your to-dos not due yet, cards you set aside and what waits on others show here. Add one below."
         READ_LIST -> "Nothing read lately" to "What you marked done stays here for two days."
         TODO_LIST -> "Nothing on your to-do list" to "Your own steps show here: book, buy, sign, restart. Add one below."
         else -> "Nothing waits on you" to "New asks show up here and as a notification."

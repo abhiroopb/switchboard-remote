@@ -44,11 +44,12 @@ class CosTab(private val host: MainActivity) : Tab {
         "Message CoS", "cos", null, readKey = "cos") { _, text, images -> doSend(text, images) }
     override val view: View get() = chat.view
 
-    /** 1.9.x (rt-9f6ebaaf85f8): the mode CoS runs on, a chip above the composer; a tap opens the mode sheet. */
+    /** 1.9.x (rt-9f6ebaaf85f8): the mode CoS runs on; a tap opens the mode sheet. 1.9.3 (rt-ef5d52d82608): it sits
+     *  at the end of the status line ("CoS · Idle · Smart ▾"), so it takes no row above the composer. */
     private val modeChip = ModesUi.CosChip(host) { chat.view }
 
     init {
-        chat.composer.view.addView(modeChip.row, 0)
+        chat.setStatusEnd(modeChip.inline)
         chat.onFeed = { json ->
             modeChip.update(json.optJSONObject("mode"))
             reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray())

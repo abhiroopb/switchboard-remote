@@ -57,6 +57,13 @@ class ChatView(
 ) {
     private val pal = Palette(host)
     private val status = TextView(host)
+    private val statusRow = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+    /** A view at the end of the status line (1.9.3: CoS's mode, "Smart ▾"). */
+    fun setStatusEnd(v: View) {
+        (v.parent as? ViewGroup)?.removeView(v)
+        statusRow.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
     private val olderRow = Ui.text(host, "", 13f, pal.muted).apply {
         gravity = Gravity.CENTER
         setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8))
@@ -153,7 +160,9 @@ class ChatView(
             text = "$name · Connecting…"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        root.addView(status)
+        // 1.9.3: the status line is a row, so a tab can put something at its end (CoS's mode).
+        statusRow.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(statusRow)
         content.addView(olderRow)
         content.addView(list)
         content.addView(tail)

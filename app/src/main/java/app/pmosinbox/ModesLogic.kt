@@ -50,6 +50,16 @@ object ModesLogic {
         else -> "Mode: $label"
     }
 
+    /** The mode on CoS's status line (1.9.3, rt-ef5d52d82608; Abhi, Mon Dec 21 2026 9:52 AM MYT: "Can you put the
+     *  selector somewhere else or maybe hide it. It's taking up space"): the mode's name and a caret that says it
+     *  opens, "" when the laptop names none. */
+    fun inline(label: String, switching: Boolean, nextLabel: String = ""): String = when {
+        label.isBlank() -> ""
+        switching -> "$label, switching"
+        nextLabel.isNotBlank() && nextLabel != label -> "$label ▾ ($nextLabel next)"
+        else -> "$label ▾"
+    }
+
     /** The New worker Mode field's first row: what runs when he picks nothing. */
     fun inherit(modes: List<Mode>, workstreamMode: String, defaultMode: String, autoWorkstream: Boolean): String {
         val own = modes.firstOrNull { it.name == workstreamMode && it.offered }

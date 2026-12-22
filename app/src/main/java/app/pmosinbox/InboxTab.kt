@@ -145,7 +145,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** 1.9.2 (rt-ae8edcee21a6): the five top tabs, in a row that scrolls sideways (five chips need about 500dp). */
     private val tabToggle = MaterialButtonToggleGroup(host).apply { isSingleSelection = true; isSelectionRequired = true }
-    private val tabChips = InboxTabs.ORDER.associateWith { id -> seg(InboxTabs.LABELS.getValue(id), id).apply {
+    private val tabChips = (InboxTabs.ORDER + InboxTabs.LATER_ALL).associateWith { id -> seg(InboxTabs.LABELS.getValue(id), id).apply {
         // A chip keeps its natural width so its name and count are never cut; the row scrolls instead.
         maxLines = if (largeText) 2 else 1
         setPaddingRelative(Ui.dp(host, 14), 0, Ui.dp(host, 14), 0)
@@ -162,6 +162,10 @@ class InboxTab(private val host: MainActivity) : Tab {
     private val openGroups = HashSet<String>()
     /** The laptop sends the Inbox as tabs (1.9.2): set on every render. */
     private var tabsMode = false
+    /** The laptop sends three tabs (1.9.3, rt-ef5d52d82608): Action, To read and Later share the row's width. */
+    private var tabs3 = false
+    /** The layout the chip row was last laid out for, so a poll never lays it out again. */
+    private var chipsFor: Boolean? = null
     /** The tab the chip row last scrolled to. */
     private var scrolledTo = ""
 
@@ -178,7 +182,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             b.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             if (largeText) b.maxLines = 2   // after addView: the toggle group sets every button to one line (segText)
         }
-        for (id in InboxTabs.ORDER) tabToggle.addView(tabChips.getValue(id))
+        for (id in InboxTabs.ORDER + InboxTabs.LATER_ALL) tabToggle.addView(tabChips.getValue(id))
         for (b in tabChips.values) {
             b.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             b.maxLines = if (largeText) 2 else 1
@@ -300,7 +304,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     fun back(): Boolean {
         if (page != null) { closePage(); return true }
         if (tabsMode && (section == InboxTabs.READ_LIST || section == InboxTabs.TODO_LIST)) {
-            section = InboxTabs.OTHER; selected = null; last?.let { render(it) }; return true
+            section = InboxTabs.parentOf(section, tabs3); selected = null; last?.let { render(it) }; return true
         }
         if (section == "read") { section = homeOrDone(); selected = null; last?.let { render(it) }; return true }
         return false
@@ -497,11 +501,19 @@ class InboxTab(private val host: MainActivity) : Tab {
         // the top and distribute across all of them"). A laptop that sends `overview.tabs` places every card; an older
         // laptop gets the segments it always had.
         val ov = json.optJSONObject("overview")
-        tabsMode = v8 && ov != null && InboxTabs.isTabs(ov.optBoolean("tabs"), sectionIds(ov))
+        tabs3 = v8 && ov != null && InboxTabs.isTabs3(ov.optBoolean("tabs3"), sectionIds(ov))
+        tabsMode = tabs3 || (v8 && ov != null && InboxTabs.isTabs(ov.optBoolean("tabs"), sectionIds(ov)))
+        if (tabsMode) layoutChips(tabs3)
         toggle.visibility = if (tabsMode) View.GONE else View.VISIBLE
         tabRow.visibility = if (tabsMode) View.VISIBLE else View.GONE
         val pool = needs + done + todos + doLater
-        val tabCards: Map<String, List<JSONObject>> = if (tabsMode) mapOf(
+        val tabCards: Map<String, List<JSONObject>> = if (tabs3) mapOf(
+            InboxTabs.ACTION to sectionItems(ov!!, InboxTabs.ACTION, pool),
+            InboxTabs.READ to sectionItems(ov, InboxTabs.READ, pool),
+            InboxTabs.LATER_ALL to sectionItems(ov, InboxTabs.LATER_ALL, pool),
+            InboxTabs.READ_LIST to read,
+            InboxTabs.TODO_LIST to todos,
+        ) else if (tabsMode) mapOf(
             InboxTabs.ACTION to sectionItems(ov!!, InboxTabs.ACTION, pool),
             InboxTabs.READ to sectionItems(ov, InboxTabs.READ, pool),
             InboxTabs.COMING to sectionItems(ov, InboxTabs.COMING, pool),
@@ -512,7 +524,32 @@ class InboxTab(private val host: MainActivity) : Tab {
             // here and never gets a "moved" line (code review).
             InboxTabs.OTHER to (sectionItems(ov, InboxTabs.OTHER, pool) + dismissed + read),
         ) else emptyMap()
-        if (tabsMode) {
+        if (tabs3) {
+            section = InboxTabs.settle(section, three = true)
+            if (section == InboxTabs.READ_LIST && read.isEmpty()) section = InboxTabs.READ
+            val laterSec = ovSection(ov!!, InboxTabs.LATER_ALL)
+            val byKey = pool.associateBy { it.optString("key") }
+            // Later counts the cards still here: this week's, After this week, No date and Saved (waiting is not his).
+            val folded = InboxTabs.LATER_FOLDS.filter { it != "waiting" }.flatMap { groupKeys(laterSec, it) }
+            val laterN = tabCards.getValue(InboxTabs.LATER_ALL).size + folded.count { it in byKey }
+            val counts = mapOf(
+                InboxTabs.ACTION to tabCards.getValue(InboxTabs.ACTION).count(waitsHere),
+                InboxTabs.READ to tabCards.getValue(InboxTabs.READ).size,
+                InboxTabs.LATER_ALL to laterN)
+            val due = groupKeys(laterSec, "saved").mapNotNull { byKey[it] }.count { it.optString("kind") == "todo" &&
+                (it.optBoolean("overdue") || it.optString("priority") == "P0") }
+            InboxTabs.ORDER3.forEachIndexed { i, id ->
+                val name = ovSection(ov, InboxTabs.ovId(id))?.optString("tab")?.ifBlank { null } ?: InboxTabs.LABELS.getValue(id)
+                val n = counts.getValue(id)
+                val d = if (id == InboxTabs.LATER_ALL) due else 0
+                tabChips.getValue(id).apply {
+                    text = InboxTabs.chip(name, n, largeText, d)
+                    contentDescription = InboxTabs.spoken(name, n, i, d, of = InboxTabs.ORDER3.size)
+                }
+            }
+            tabToggle.check(tabChips.getValue(InboxTabs.parentOf(section, three = true)).id)
+            todoComposer.setVisible(section == InboxTabs.LATER_ALL || section == InboxTabs.TODO_LIST)
+        } else if (tabsMode) {
             section = InboxTabs.settle(section)
             if (section == InboxTabs.READ_LIST && read.isEmpty()) section = InboxTabs.OTHER
             val counts = mapOf(
@@ -547,7 +584,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             segDone.visibility = View.VISIBLE
             segTodo.text = segText("To-do", todos.size)
             segTodo.visibility = if (withTodos) View.VISIBLE else View.GONE
-            if (section in InboxTabs.ORDER || section == InboxTabs.READ_LIST || section == InboxTabs.TODO_LIST) section = "needs"
+            if (section in InboxTabs.ORDER || section == InboxTabs.LATER_ALL || section == InboxTabs.READ_LIST ||
+                section == InboxTabs.TODO_LIST) section = "needs"
             if (section == "todo" && !withTodos) section = "needs"
             segDismissed.text = segText("Dismissed", dismissed.size)
             segDismissed.visibility = if (dismissed.isNotEmpty() || section == "dismissed") View.VISIBLE else View.GONE
@@ -1694,13 +1732,16 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (tabsMode && ov != null) {
             val id = cardId(key)
             val byKey = allItems(json).associateBy { it.optString("key") }
-            for (tab in InboxTabs.ORDER) {
+            val same = { k: String -> (byKey[k]?.optString("card_id")?.ifBlank { null } ?: cardId(k)) == id }
+            for (tab in InboxTabs.order(tabs3)) {
                 val sec = ovSection(ov, InboxTabs.ovId(tab)) ?: continue
-                if (keysOf(sec).any { k -> (byKey[k]?.optString("card_id")?.ifBlank { null } ?: cardId(k)) == id })
-                    return sec.optString("tab").ifBlank { InboxTabs.tabName(tab) }
+                val inFolds = tab == InboxTabs.LATER_ALL && InboxTabs.LATER_FOLDS.any { g -> groupKeys(sec, g).any(same) }
+                if (keysOf(sec).any(same) || inFolds) return sec.optString("tab").ifBlank { InboxTabs.tabName(tab) }
             }
-            if (arr(json, "dismissed").any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id }) return "Other, under Dismissed"
-            if (arr(json, "read").any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id }) return "Other, under Read"
+            val home = if (tabs3) "To read" else "Other"
+            if (tabs3 && ovSection(ov, InboxTabs.OTHER)?.let { keysOf(it).any(same) } == true) return "To read, under Upkeep"
+            if (arr(json, "dismissed").any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id }) return "$home, under Dismissed"
+            if (arr(json, "read").any { it.optString("card_id").ifBlank { cardId(it.optString("key")) } == id }) return "$home, under Read"
             return null
         }
         val names = listOf("asks" to "Needs you", "steps" to "Needs you", "done" to "Done", "read" to "Read",
@@ -1727,9 +1768,41 @@ class InboxTab(private val host: MainActivity) : Tab {
     // 1.9.1's stacked sections (summary row with jumps, section headers, one folded Everything else card) went with
     // it: each section is its own tab now.
 
-    private fun homeOrDone() = if (tabsMode) InboxTabs.OTHER else "done"
+    private fun homeOrDone() = if (tabs3) InboxTabs.READ else if (tabsMode) InboxTabs.OTHER else "done"
 
-    private fun backLabel() = if (tabsMode) "Back to Other" else "Back to Done"
+    private fun backLabel() = if (tabsMode) InboxTabs.backTo(tabs3) else "Back to Done"
+
+    /** One of Later's folds: the keys the laptop names under it (`groups`). */
+    private fun groupKeys(sec: JSONObject?, id: String): List<String> =
+        sec?.optJSONObject("groups")?.optJSONArray(id)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+
+    /** The chip row for the layout the laptop sends: three chips share the width and never scroll (1.9.3, Abhi: "The
+     *  tabs don't fit"), 48dp tall like Nudges' control; five keep 1.9.2's sideways row. */
+    private fun layoutChips(three: Boolean) {
+        if (chipsFor == three) return
+        chipsFor = three
+        tabRow.isFillViewport = three
+        tabToggle.layoutParams = android.widget.FrameLayout.LayoutParams(
+            if (three) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT)
+        val shownIds = InboxTabs.order(three)
+        for ((id, b) in tabChips) {
+            b.visibility = if (id in shownIds) View.VISIBLE else View.GONE
+            b.layoutParams = if (three) LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                else LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            b.minHeight = Ui.dp(host, if (three) 48 else 40)
+            b.setPaddingRelative(Ui.dp(host, if (three) 4 else 14), 0, Ui.dp(host, if (three) 4 else 14), 0)
+            b.maxLines = if (largeText) 2 else 1
+            // Three chips at a third of the width each: the label shrinks a little before it would be cut.
+            if (three) androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(b, 10, 14, 1,
+                android.util.TypedValue.COMPLEX_UNIT_SP)
+            else {
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeWithDefaults(b,
+                    androidx.core.widget.TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
+                b.textSize = 14f   // back to 1.9.2 size after the three-chip autosize (code review)
+            }
+        }
+    }
 
     private fun sectionIds(ov: JSONObject): List<String> =
         ov.optJSONArray("sections")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("id") } } ?: emptyList()
@@ -1767,6 +1840,13 @@ class InboxTab(private val host: MainActivity) : Tab {
             InboxTabs.OTHER -> { otherTab(ov, pool, dismissed, read); return }
             InboxTabs.READ_LIST, InboxTabs.TODO_LIST -> list.addView(backRow())
         }
+        if (tabs3 && section == InboxTabs.READ) {
+            // His reports first, then Upkeep, Closed for you and the history as folds (1.9.3).
+            shown.forEach { list.addView(card(it).apply { alpha = dim }) }
+            otherTab(ov, pool, dismissed, read, under = shown.isNotEmpty())
+            return
+        }
+        if (tabs3 && section == InboxTabs.LATER_ALL) { laterTab(ov, shown, pool); return }
         if (shown.isEmpty()) { list.addView(empty()); return }
         when (section) {
             InboxTabs.ACTION -> {
@@ -1795,7 +1875,63 @@ class InboxTab(private val host: MainActivity) : Tab {
         isClickable = true
         isFocusable = true
         contentDescription = backLabel()
-        setOnClickListener { section = InboxTabs.OTHER; selected = null; last?.let { render(it) } }
+        setOnClickListener { section = InboxTabs.parentOf(section, tabs3); selected = null; last?.let { render(it) } }
+    }
+
+    /** Later (1.9.3): this week's to-dos as cards, soonest first, then folds that open to their cards in place: After
+     *  this week, No date and Saved for later with their buttons, Waiting on others as plain rows (nothing there is
+     *  his to do). Abhi, Mon Dec 21 2026: "Some of the other expanded tabs don't seem to be doing anything when I
+     *  click on them". */
+    private fun laterTab(ov: JSONObject, shown: List<JSONObject>, pool: List<JSONObject>) {
+        val dim = if (stale || fromCache) 0.55f else 1f
+        val sec = ovSection(ov, InboxTabs.LATER_ALL)
+        val byKey = pool.associateBy { it.optString("key") }
+        val folds = InboxTabs.LATER_FOLDS.mapNotNull { id ->
+            val items = groupKeys(sec, id).mapNotNull { byKey[it] }
+            val ln = sec?.optJSONArray("lines")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+                ?.firstOrNull { it.optString("id") == id }
+            if (items.isEmpty() || ln == null) null else Triple(id, ln, items)
+        }
+        if (shown.isEmpty() && folds.isEmpty()) { list.addView(empty()); return }
+        if (shown.isNotEmpty()) {
+            list.addView(subHeader("This week", shown.size))
+            shown.forEach { list.addView(card(it).apply { alpha = dim }) }
+        }
+        for ((id, ln, items) in folds) {
+            val open = "later:$id" in openGroups
+            list.addView(foldHead("later:$id", ln.optString("lead"), items.size, ln.optString("text"), open, dim))
+            if (!open) continue
+            if (id == "waiting") {
+                val box = Ui.vbox(host, 16, 4)
+                items.forEach { box.addView(miniLine(it)) }
+                list.addView(Ui.card(host, pal).apply { addView(box); alpha = dim })
+            } else items.forEach { list.addView(card(it).apply { alpha = dim }) }
+        }
+    }
+
+    /** A fold's header card: its name and count, a line under it, the chevron on the right that turns when it is open,
+     *  48dp tall, read out as expanded or collapsed. */
+    private fun foldHead(key: String, title: String, n: Int, line: String, open: Boolean, dim: Float): View {
+        val c = Ui.card(host, pal)
+        val head = Ui.hbox(host).apply {
+            minimumHeight = Ui.dp(host, 48)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(host, 16), Ui.dp(host, 4), Ui.dp(host, 12), Ui.dp(host, 4))
+            addView(Ui.vbox(host).apply {
+                setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6))
+                addView(Ui.text(host, "$title · $n", 16f * scale, pal.ink, bold = true))
+                if (line.isNotBlank()) addView(Ui.text(host, mdText(line), 13f * scale, pal.muted, maxLines = 2))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(chevron(pal.muted).apply { rotation = if (open) 90f else 0f })
+            isClickable = true
+            isFocusable = true
+            isAccessibilityHeading = true
+            contentDescription = "$title, $n. $line"
+            ViewCompat.setStateDescription(this, if (open) "Expanded" else "Collapsed")   // API 29 too (code review)
+            setOnClickListener { if (!openGroups.remove(key)) openGroups.add(key); last?.let { render(it) } }
+        }
+        c.addView(head)
+        return FrameLayout(host).apply { setPadding(0, Ui.dp(host, 5), 0, Ui.dp(host, 5)); addView(c); alpha = dim }
     }
 
     private fun chevron(tint: Int): View = android.widget.ImageView(host).apply {
@@ -1864,7 +2000,8 @@ class InboxTab(private val host: MainActivity) : Tab {
     /** Other (1.9.2): one folded card per group, each with its count and one line, in the laptop's order: Upkeep (Done
      *  for all), Workers, Waiting on others, Later to-dos, Closed for you (Reopen), Answers sent, then history that is
      *  not part of the tab's count: Dismissed and Read. Open, a group lists its cards, each opening to its page. */
-    private fun otherTab(ov: JSONObject, pool: List<JSONObject>, dismissed: List<JSONObject>, read: List<JSONObject>) {
+    private fun otherTab(ov: JSONObject, pool: List<JSONObject>, dismissed: List<JSONObject>, read: List<JSONObject>,
+                         under: Boolean = false) {
         val sec = ovSection(ov, InboxTabs.OTHER)
         val dim = if (stale || fromCache) 0.55f else 1f
         val byKey = pool.associateBy { it.optString("key") }
@@ -1886,8 +2023,10 @@ class InboxTab(private val host: MainActivity) : Tab {
             }
         }
         val groups = InboxTabs.otherGroups(lines, dismissed.size, read.size)
-        if (groups.isEmpty()) { list.addView(empty()); return }
-        list.addView(quietLine("Nothing here needs you. Open a group to see it."))
+        if (groups.isEmpty()) { if (!under) list.addView(empty()); return }
+        // Under To read's reports (1.9.3) the folds follow the cards with no line of their own.
+        if (!tabs3) list.addView(quietLine("Nothing here needs you. Open a group to see it."))
+        else if (!under) list.addView(empty())
         for (g in groups) {
             val open = g.id in openGroups
             val c = Ui.card(host, pal)
@@ -1905,7 +2044,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                 isFocusable = true
                 isAccessibilityHeading = true
                 contentDescription = "${g.title}, ${g.count}. ${g.line}"
-                stateDescription = if (open) "Expanded" else "Collapsed"
+                ViewCompat.setStateDescription(this, if (open) "Expanded" else "Collapsed")   // API 29 too (code review)
                 setOnClickListener { if (!openGroups.remove(g.id)) openGroups.add(g.id); last?.let { render(it) } }
             }
             box.addView(head)
@@ -1933,7 +2072,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                     "read" -> box.addView(navLine("Open Read · ${read.size}", R.drawable.ic_done_all) {
                         section = InboxTabs.READ_LIST; selected = null; last?.let { render(it) } })
                 }
-                if (g.id == "later" || g.id == "waiting") box.addView(navLine("All your to-dos", R.drawable.ic_schedule) {
+                if (!tabs3 && (g.id == "later" || g.id == "waiting")) box.addView(navLine("All your to-dos", R.drawable.ic_schedule) {
                     section = InboxTabs.TODO_LIST; selected = null; last?.let { render(it) } })
             }
             c.addView(box)
@@ -2178,7 +2317,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             isClickable = true
             isFocusable = true
             contentDescription = text
-            stateDescription = if (open) "Open" else "Folded"
+            ViewCompat.setStateDescription(this, if (open) "Open" else "Folded")   // API 29 too (code review)
             setOnClickListener { defaultedOpen = !defaultedOpen; last?.let { render(it) } }
         }
     }
