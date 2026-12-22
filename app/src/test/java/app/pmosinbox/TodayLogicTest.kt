@@ -1,0 +1,222 @@
+package app.pmosinbox
+
+import app.pmosinbox.TodayLogic.Button
+import app.pmosinbox.TodayLogic.Finish
+import app.pmosinbox.TodayLogic.Row
+import app.pmosinbox.TodayLogic.Tier
+import app.pmosinbox.TodayLogic.Walk
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/** The Today page's rules (Switchboard 2.0.0), on invented items. */
+class TodayLogicTest {
+    private val zone = ZoneId.of("Asia/Kuala_Lumpur")
+    private fun at(day: Int, hour: Int, min: Int = 0, month: Int = 6) =
+        ZonedDateTime.of(2030, month, day, hour, min, 0, 0, zone).toInstant().toEpochMilli()
+    private val now = at(11, 14, 26)   // a Tuesday
+
+    // --- sections ---
+
+    @Test fun anUnknownTierIsSeenAndNeverUrgent() {
+        assertEquals(Tier.TODO, Tier.of("brand-new"))
+        assertEquals(Tier.TODO, Tier.of(""))
+        for (t in Tier.values()) assertEquals(t, Tier.of(t.id))
+    }
+
+    @Test fun aSectionKeepsTheLaptopsOrderAndDropsWhatWentHere() {
+        val rows = listOf(Row("a", Tier.TODO), Row("b", Tier.READ), Row("c", Tier.TODO, covers = setOf("c", "old:1")), Row("d", Tier.TODO))
+        assertEquals(listOf("a", "c", "d"), TodayLogic.section(rows, Tier.TODO, emptySet()).map { it.key })
+        assertEquals(listOf("c", "d"), TodayLogic.section(rows, Tier.TODO, setOf("a")).map { it.key })
+        assertEquals("answered in the old Inbox under a card it covers", listOf("a", "d"),
+            TodayLogic.section(rows, Tier.TODO, setOf("old:1")).map { it.key })
+    }
+
+    @Test fun theBriefingSitsUnderUrgentOrOnTop() {
+        assertEquals(0, TodayLogic.stripAfter(0))
+        assertEquals(1, TodayLogic.stripAfter(3))
+    }
+
+    // --- his step, or only reading ---
+
+    @Test fun onlyHisStepsAreSteps() {
+        assertTrue(Row("a", Tier.URGENT).step)
+        assertTrue(Row("a", Tier.TODO).step)
+        assertFalse(Row("a", Tier.READ).step)
+        assertFalse(Row("a", Tier.HANDLED).step)
+        assertFalse(Row("a", Tier.TODO, needsYou = false).step)
+    }
+
+    @Test fun doneIsNeverOfferedOnAReadCard() {
+        for (id in listOf("done", "do_it", "not_needed", "do_later", "snooze", "dismiss")) {
+            assertTrue(id, TodayLogic.fits(id, step = true))
+            assertFalse(id, TodayLogic.fits(id, step = false))
+        }
+        assertFalse("Got it takes its place", TodayLogic.fits("mark_read", step = true))
+    }
+
+    @Test fun aRowSaysWhatWaitsInside() {
+        assertEquals("Open", TodayLogic.button(Row("a", Tier.READ, options = 3)))
+        assertEquals("Review", TodayLogic.button(Row("a", Tier.TODO, options = 2, approval = true)))
+        assertEquals("Pick", TodayLogic.button(Row("a", Tier.TODO, options = 3, typed = true)))
+        assertEquals("Answer", TodayLogic.button(Row("a", Tier.URGENT, person = "Kiran Doshi")))
+        assertEquals("Answer", TodayLogic.button(Row("a", Tier.TODO, typed = true)))
+        assertEquals("Open", TodayLogic.button(Row("a", Tier.TODO)))
+    }
+
+    @Test fun theScreenReaderHearsWhetherItIsHisStep() {
+        assertEquals("Which logo. 3 pictures. Your step.", TodayLogic.spoken(Row("a", Tier.TODO, "Which logo"), "3 pictures"))
+        assertEquals("Three quiet cafes. You asked for this. Nothing to do, only to read.",
+            TodayLogic.spoken(Row("a", Tier.READ, "Three quiet cafes."), "You asked for this."))
+    }
+
+    // --- due words ---
+
+    @Test fun dueWords() {
+        fun w(due: Long) = TodayLogic.dueWords(due, now, zone)
+        assertEquals("", w(0))
+        assertEquals("Overdue", w(at(11, 14)))
+        assertEquals("By 4 PM", w(at(11, 16)))
+        assertEquals("By 3:30 PM", w(at(11, 15, 30)))
+        assertEquals("Due today", w(at(11, 23, 59)))
+        assertEquals("Due tomorrow", w(at(12, 23, 59)))
+        assertEquals("Tomorrow by 9 AM", w(at(12, 9)))
+        assertEquals("Due Thursday", w(at(13, 23, 59)))
+        assertEquals("Due Monday", w(at(17, 12)))
+        assertEquals("a week out names the date", "Due Jun 18", w(at(18, 12)))
+        assertEquals("By 16:00", TodayLogic.dueWords(at(11, 16), now, zone, h24 = true))
+    }
+
+    @Test fun theLineUnderATitle() {
+        assertEquals("By 4 PM", TodayLogic.line(Row("a", Tier.TODO, why = "A person waits.", dueAt = at(11, 16), pictures = 3), now, zone))
+        assertEquals("3 pictures", TodayLogic.line(Row("a", Tier.TODO, why = "A worker waits.", pictures = 3), now, zone))
+        assertEquals("You asked for this", TodayLogic.line(Row("a", Tier.READ, why = "You asked for this.", dueAt = at(11, 16)), now, zone))
+    }
+
+    // --- buttons from the laptop ---
+
+    @Test fun somethingElseIsAlwaysThereAndLast() {
+        assertEquals(listOf("else"), TodayLogic.buttons(emptyList()).map { it.id })
+        val b = TodayLogic.buttons(listOf(Button("else", "Something else", "What now?"), Button("inbox", "Move it to my inbox")))
+        assertEquals(listOf("inbox", "else"), b.map { it.id })
+        assertEquals("What now?", b.last().asks)
+    }
+
+    @Test fun atMostThreeAndOnlyKnownShapes() {
+        val sent = listOf(Button("todo", "Make a to-do"), Button("rm -rf", "Bad id"), Button("remind", " "), Button("todo", "Again"),
+            Button("track", "Find out where it is"), Button("reply", "x".repeat(90)), Button("change", "Ask for a change"))
+        val b = TodayLogic.buttons(sent)
+        assertEquals(listOf("todo", "track", "reply", "else"), b.map { it.id })
+        assertEquals("Make a to-do", b[0].label)
+        assertEquals(48, b[2].label.length)
+    }
+
+    @Test fun onlyTheRecommendedOptionIsFilled() {
+        assertEquals(1, TodayLogic.filled(listOf(false, true, false), listOf(true, false, false)))
+        assertEquals(0, TodayLogic.filled(listOf(false, false), listOf(true, false)))
+        assertEquals("nothing looks chosen for him", -1, TodayLogic.filled(listOf(false, false), listOf(false, false)))
+    }
+
+    // --- one by one ---
+
+    @Test fun walksInOrderAndCounts() {
+        val w = Walk(listOf("a", "b", "c"))
+        assertEquals("a", w.at); assertEquals("1 of 3", w.place); assertEquals("b", w.following)
+        w.finish("a")
+        assertEquals("b", w.at); assertEquals("2 of 3", w.place); assertEquals("c", w.following)
+        w.finish("b")
+        assertEquals("3 of 3", w.place); assertNull("the last one", w.following)
+        w.finish("c")
+        assertNull(w.at); assertEquals(0, w.left); assertEquals(3, w.finished)
+    }
+
+    @Test fun aSkippedOneComesRoundAgain() {
+        val w = Walk(listOf("a", "b", "c"))
+        w.skip()
+        assertEquals("b", w.at)
+        w.finish("b"); w.finish("c")
+        assertEquals("a", w.at)
+        w.skip()
+        assertEquals("the only one left stays", "a", w.at)
+    }
+
+    @Test fun undoBringsTheItemBackInFront() {
+        val w = Walk(listOf("a", "b", "c"))
+        w.sync(listOf("b", "c"))
+        assertEquals("b", w.at)
+        w.sync(listOf("a", "b", "c"))
+        assertEquals("a", w.at); assertEquals("1 of 3", w.place)
+    }
+
+    @Test fun newStepsJoinAtTheEndAndAnsweredOnesLeave() {
+        val w = Walk(listOf("a", "b"), start = "b")
+        w.sync(listOf("new", "a", "b"))
+        assertEquals("what he is on never moves", "b", w.at); assertEquals("2 of 3", w.place)
+        w.sync(listOf("new", "a"))
+        assertEquals("new", w.at)
+        w.sync(emptyList())
+        assertNull(w.at)
+        w.sync(listOf("z"))
+        assertEquals("z", w.at)
+    }
+
+    @Test fun anEmptyWalkHasNoPlace() {
+        val w = Walk(emptyList())
+        assertNull(w.at); assertEquals("", w.place); assertNull(w.following)
+        w.skip()
+        assertNull(w.at)
+    }
+
+    // --- the clear page ---
+
+    @Test fun itCelebratesOnceAndOnlyWithMotionOn() {
+        assertEquals(Finish.CELEBRATE, TodayLogic.finish(had = 1, left = 0, live = true, motion = true))
+        assertEquals("the phone's animations are off", Finish.STILL, TodayLogic.finish(had = 1, left = 0, live = true, motion = false))
+        assertEquals("opened on a clear page", Finish.STILL, TodayLogic.finish(had = 0, left = 0, live = true, motion = true))
+        assertEquals(Finish.NONE, TodayLogic.finish(had = 3, left = 2, live = true, motion = true))
+        assertEquals("a saved list never says clear", Finish.NONE, TodayLogic.finish(had = 1, left = 0, live = false, motion = true))
+    }
+
+    @Test fun nextUp() {
+        assertEquals("Next up: Call with Ana at 3:30 PM.", TodayLogic.nextLine("Call with Ana", at(11, 15, 30), now, zone))
+        assertEquals("Next up: Breakfast at 9 AM tomorrow.", TodayLogic.nextLine("Breakfast.", at(12, 9), now, zone))
+        assertEquals("Next up: Ferry at 9 AM on Friday.", TodayLogic.nextLine("Ferry", at(14, 9), now, zone))
+        assertEquals("Nothing waits for you.", TodayLogic.nextLine("", at(12, 9), now, zone))
+        assertEquals("a past one is not next", "Nothing waits for you.", TodayLogic.nextLine("Call", at(11, 9), now, zone))
+    }
+
+    @Test fun eveningByName() {
+        assertTrue(TodayLogic.evening("Evening briefing"))
+        assertFalse(TodayLogic.evening("Morning briefing"))
+    }
+
+    // --- colors ---
+
+    private fun lum(c: Int): Double {
+        fun f(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4) }
+        return 0.2126 * f(c shr 16 and 255) + 0.7152 * f(c shr 8 and 255) + 0.0722 * f(c and 255)
+    }
+    private fun contrast(a: Int, b: Int): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
+
+    @Test fun everyWordReadsOnItsBackground() {
+        for (dark in listOf(true, false)) {
+            val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
+            val quiet = if (dark) TodayLook.QUIET_DARK else TodayLook.QUIET_LIGHT
+            for ((name, t) in Tier.values().map { it.id to TodayLook.tone(it, dark) } + ("brief" to TodayLook.brief(dark))) {
+                assertTrue("$name head, dark=$dark", contrast(t.onHead, t.head) >= 4.5)
+                assertTrue("$name word, dark=$dark", contrast(t.word, t.body) >= 4.5)
+                assertTrue("$name title, dark=$dark", contrast(ink, t.body) >= 7.0)
+                assertTrue("$name line, dark=$dark", contrast(quiet, t.body) >= 4.5)
+            }
+        }
+    }
+
+    @Test fun thePageSectionsHaveTheirOwnShapes() {
+        val shapes = TodayLogic.PAGE.map { TodayLook.shape(it) }
+        assertEquals(shapes.size, shapes.toSet().size)
+    }
+}

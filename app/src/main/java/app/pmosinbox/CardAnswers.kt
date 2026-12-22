@@ -130,6 +130,12 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
     /** A tap on this card already waits here, or its answer waits on the phone. */
     fun waiting(key: String): Boolean = key in pending || key in host.outbox.heldCards()
 
+    /** Drops the lines of answers taken more than a minute ago, for a list that carries no answer rows of its own. */
+    fun forgetTaken() {
+        val now = SystemClock.uptimeMillis()
+        pending.values.removeAll { it.accepted && it.takenAt > 0 && now - it.takenAt > 60_000 }
+    }
+
     /** The queue changed: a held answer the laptop refused may have changed its card. */
     fun outboxMoved() {
         for (i in host.outbox.all()) if (i.card.isNotEmpty() && i.state == OutboxLogic.NOT_SENT && refusedHeld.add(i.id)) screen.refused(i.card)
@@ -141,7 +147,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
      * while the reply is lost. `tap` is when he tapped, read here unless the tap came from a notification.
      */
     fun send(item: JSONObject, body: JSONObject, line: String, path: String, images: List<Attachments.Item> = emptyList(),
-             tap: AnswerLogic.Tap = now(host), restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null): Boolean {
+             tap: AnswerLogic.Tap = now(host), restore: (() -> Unit)? = null, accepted: (() -> Unit)? = null,
+             said: ((JSONObject) -> Unit)? = null): Boolean {
         // 1.8.2: never act on a saved list while the live one is coming. The composer already emptied its box, so the
         // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
         // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
@@ -161,7 +168,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
             mark.held = false
             mark.undo = null
             redrawAll()
-            post(item, body, path, mark, images, tap, restore, accepted)
+            post(item, body, path, mark, images, tap, restore, accepted, said)
         }
         mark.undo = {
             Shared.handler.removeCallbacks(fire)
@@ -184,8 +191,10 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
     }
 
     private fun post(item: JSONObject, body: JSONObject, path: String, mark: Pending, images: List<Attachments.Item>,
-                     tap: AnswerLogic.Tap, restore: (() -> Unit)?, accepted: (() -> Unit)?) {
+                     tap: AnswerLogic.Tap, restore: (() -> Unit)?, accepted: (() -> Unit)?, said: ((JSONObject) -> Unit)?) {
         val key = item.optString("key")
+        // A to-do and a Today route answer a conflict in their own words, with no "answered elsewhere" page.
+        val ownWords = item.optString("kind") == "todo" || path.startsWith("/api/today/")
         // 1.8.4 (rt-24fa529a1991): the laptop missed its last check, or something already waits: held now, in order.
         if (host.outbox.holdFirst()) { hold(item, body, mark, path, images, tap, restore, accepted); return }
         fun giveBack() {
@@ -240,13 +249,14 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
             }
             Shared.handler.post {
                 mark.checking = false
-                when (AnswerLogic.outcome(code, lost, mark.clientId in jobClients, item.optString("kind") == "todo")) {
+                when (AnswerLogic.outcome(code, lost, mark.clientId in jobClients, ownWords)) {
                     AnswerLogic.Outcome.TAKEN -> {
                         accepted?.invoke()
                         mark.accepted = true
                         mark.takenAt = SystemClock.uptimeMillis()
                         json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
                         redrawAll()
+                        said?.invoke(json)
                     }
                     // The laptop's own answer row already showed up: that is the outcome, no extra line.
                     AnswerLogic.Outcome.SEEN -> accepted?.invoke()
@@ -254,7 +264,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                     AnswerLogic.Outcome.TODO_CHANGED -> {
                         if (pending[key] === mark) pending.remove(key)
                         redrawAll()
-                        say(json.optString("text").ifBlank { "That to-do changed or is already done." })
+                        say(TodayApi.said(json).ifBlank { "That to-do changed or is already done." })
                     }
                     // Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so.
                     AnswerLogic.Outcome.ELSEWHERE -> { giveBack(); up()?.screen?.elsewhere(item) }
@@ -265,7 +275,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                     AnswerLogic.Outcome.REFUSED -> {
                         Shared.live.toList().forEach { it.screen.refused(key) }
                         giveBack()
-                        say(json.optString("text").ifBlank { why.ifBlank { "Not sent (HTTP $code)." } })
+                        say(TodayApi.said(json).ifBlank { why.ifBlank { "Not sent (HTTP $code)." } })
                     }
                 }
                 up()?.screen?.ask()

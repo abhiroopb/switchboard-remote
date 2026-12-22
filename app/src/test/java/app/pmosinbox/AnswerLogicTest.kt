@@ -75,13 +75,14 @@ class AnswerLogicTest {
     @Test fun aFreshPickGoes() {
         assertEquals(Pick.SEND, AnswerLogic.pick(0L, "v1", "v1", waiting = false))
         assertEquals("just inside two minutes", Pick.SEND, AnswerLogic.pick(120_000L, "v1", "v1", waiting = false))
-        assertEquals("a notification that named no version", Pick.SEND, AnswerLogic.pick(1_000L, "", "v1", waiting = false))
     }
 
     @Test fun anOldChangedOrAnsweredPickNeverGoes() {
         assertEquals(Pick.OLD, AnswerLogic.pick(120_001L, "v1", "v1", waiting = false))
         assertEquals("the age is not known", Pick.OLD, AnswerLogic.pick(null, "v1", "v1", waiting = false))
         assertEquals(Pick.CHANGED, AnswerLogic.pick(1_000L, "v1", "v2", waiting = false))
+        assertEquals("a notification that named no version", Pick.CHANGED, AnswerLogic.pick(1_000L, "", "v1", waiting = false))
+        assertEquals("no version on either side", Pick.CHANGED, AnswerLogic.pick(1_000L, "", "", waiting = false))
         assertEquals(Pick.WAITING, AnswerLogic.pick(1_000L, "v1", "v1", waiting = true))
         assertEquals("waiting comes first", Pick.WAITING, AnswerLogic.pick(null, "v1", "v2", waiting = true))
     }

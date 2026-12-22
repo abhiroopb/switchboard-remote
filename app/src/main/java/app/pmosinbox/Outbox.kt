@@ -166,7 +166,7 @@ class Outbox private constructor(private val app: Context) {
             if (item == null) { if (flagged) changed(); break }
             changed()
             val (code, json) = sendOne(item)
-            val said = NudgesLogic.outboxSaid(item.path, json.optString("text"), json.optString("error"))
+            val said = NudgesLogic.outboxSaid(item.path, TodayApi.said(json), json.optString("error"))
             val result = OutboxLogic.outcome(code, json.optString("state"), said, json.optString("id"), item.tries, item.path)
             val now = System.currentTimeMillis()
             synchronized(this) {
@@ -200,13 +200,15 @@ class Outbox private constructor(private val app: Context) {
     private fun sendOne(item: OutboxLogic.Item): Pair<Int, JSONObject> {
         val api = Api(prefs)
         return try {
-            // The tap time goes beside queued_at, unchanged, with the tap's age at this very try (2.0.0).
-            val body = CardAnswers.timed(app, item.path, JSONObject(item.body.toString()).put("queued_at", item.createdAt), item.tap)
-            if (item.images.isEmpty()) return api.postJson(item.path, body, timeoutS = 30)
+            val body = JSONObject(item.body.toString()).put("queued_at", item.createdAt)
+            // The tap time goes beside queued_at, unchanged. Its age is read right before each post, since the uploads
+            // before one can take minutes (2.0.0, security review).
+            fun send(b: JSONObject) = api.postJson(item.path, CardAnswers.timed(app, item.path, b, item.tap), timeoutS = 30)
+            if (item.images.isEmpty()) return send(body)
             val reuse = item.uploaded.size == item.images.size &&
                 System.currentTimeMillis() - item.uploadedAt < OutboxLogic.UPLOAD_REUSE_MS
             if (reuse) {
-                val (c, j) = api.postJson(item.path, JSONObject(body.toString()).put("images", JSONArray(item.uploaded)), timeoutS = 30)
+                val (c, j) = send(JSONObject(body.toString()).put("images", JSONArray(item.uploaded)))
                 if (!(c == 400 && j.optString("text").contains("no longer on the laptop"))) return c to j
             }
             val ids = mutableListOf<String>()
@@ -220,7 +222,7 @@ class Outbox private constructor(private val app: Context) {
                 ids.add(j.optString("id"))
             }
             synchronized(this) { item.uploaded = ids; item.uploadedAt = System.currentTimeMillis(); save() }
-            api.postJson(item.path, body.put("images", JSONArray(ids)), timeoutS = 30)
+            send(body.put("images", JSONArray(ids)))
         } catch (e: Api.Unpaired) {
             -1 to JSONObject()
         } catch (e: Exception) {

@@ -60,7 +60,7 @@ object InboxCache {
     /** Every list saved on this device (Inbox, CoS and Workers, with a save in flight), for Forget, a revoke on the
      *  laptop and a new pairing (security review: an old laptop's list must never draw after any of them). */
     // Each .tmp before its list: a save renaming one into place mid-clear then finds its list deleted after it.
-    val SAVED = listOf("$FILE.tmp", FILE, "cos-cache.json.tmp", "cos-cache.json", "$WORKERS_FILE.tmp", WORKERS_FILE)
+    val SAVED = listOf("$FILE.tmp", FILE, "${TodayApi.FILE}.tmp", TodayApi.FILE, "cos-cache.json.tmp", "cos-cache.json", "$WORKERS_FILE.tmp", WORKERS_FILE)
 
     fun clearSaved(dir: java.io.File) {
         for (name in SAVED) java.io.File(dir, name).delete()

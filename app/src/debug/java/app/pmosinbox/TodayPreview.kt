@@ -1,0 +1,145 @@
+package app.pmosinbox
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/**
+ * Invented items for the Today page (debug builds only), in the shape today_api.py serves, so the page can be built and
+ * checked without a laptop. Every name, shop and message is made up. It keeps state: an answer or Got it takes the item
+ * away, and Undo brings it back.
+ *
+ * files/today-variant picks what the page shows: "calm" (nothing urgent), "clear" (nothing at all), "last" (one item
+ * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late).
+ */
+object TodayPreview {
+    private val gone = HashSet<String>()
+    private var version = 1
+
+    private fun variant(app: Context): String =
+        try { java.io.File(app.filesDir, "today-variant").readText().trim() } catch (e: Exception) { "" }
+
+    @Synchronized fun get(app: Context, path: String): JSONObject {
+        val v = variant(app)
+        if (v == "offline") throw java.net.ConnectException("preview: no laptop")
+        if (path.startsWith("/api/today/item")) {
+            val key = java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8")
+            val card = all().firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
+            return JSONObject().put("ok", true).put("card", card.apply { remove("lite"); put("details", LONG) })
+        }
+        val left = all().filter { i ->
+            val tier = i.optString("tier")
+            i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"; else -> true }
+        }
+        val out = JSONObject().put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
+            .put("items", JSONArray(left))
+            .put("next", JSONObject().put("title", "Call with Ana Ribeiro").put("emoji", "📞").put("at", ZonedDateTime.now().plusMinutes(64).toInstant().toString()))
+        if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
+        if (v == "refused") out.put("answers", JSONArray().put(JSONObject().put("id", "j9").put("state", "failed")
+            .put("text", "Your yes to the desk lamp came more than 30 minutes after the tap, so nothing was bought.")))
+        return out
+    }
+
+    @Synchronized fun post(app: Context, path: String, body: JSONObject): Pair<Int, JSONObject> {
+        if (variant(app) == "offline") throw java.net.ConnectException("preview: no laptop")
+        val id = body.optString("id")
+        return when (path) {
+            TodayApi.CLEAR -> { take(id); 200 to JSONObject().put("ok", true).put("message", "Cleared.") }
+            TodayApi.BACK -> { gone.remove(id); version++; 200 to JSONObject().put("ok", true).put("message", "It is back on the page.") }
+            else -> 200 to when (body.optString("action")) {
+                "inbox" -> JSONObject().put("message", "It is in your inbox again.").put("undo", "archive-again").put("undo_label", "File it again")
+                "archive-again" -> JSONObject().put("message", "Filed in Orders again.")
+                "todo" -> JSONObject().put("message", "Made a to-do: check the parcel.").put("undo", "todo-undo").put("undo_label", "Remove it")
+                "else" -> JSONObject().put("message", "A worker has it: ${body.optString("text").take(60)}")
+                else -> JSONObject().put("message", "Done.")
+            }.put("ok", true)
+        }
+    }
+
+    /** An answer sent by the Inbox's own routes, or a card put off. */
+    @Synchronized fun answered(app: Context, path: String, body: JSONObject): Pair<Int, JSONObject> {
+        val key = body.optString("key")
+        if (variant(app) == "offline") throw java.net.ConnectException("preview: no laptop")
+        if (variant(app) == "expired") return 400 to JSONObject().put("state", "expired")
+            .put("error", "That tap is more than 30 minutes old, so nothing was sent. Look at the card and tap again.")
+        if (path == "/api/inbox/swipe") {
+            if (body.optString("action") == "undo") { gone.remove(key); version++ } else take(key)
+            return 200 to JSONObject().put("state", body.optString("action"))
+        }
+        take(key)
+        return 202 to JSONObject().put("state", "accepted").put("id", "j" + System.nanoTime())
+    }
+
+    /** The key names one of the items here, not one of the old Inbox preview's. */
+    fun owns(body: JSONObject): Boolean = all().any { it.optString("key") == body.optString("key") }
+
+    private fun take(key: String) { if (gone.add(key)) version++ }
+
+    private const val BRIEFING = "quiet:briefing:morning"
+    private const val LONG = "Checked on the laptop this morning.\n\n- Three sources agree\n- One price was a day old, so it was read again\n\nNothing else is open on this."
+
+    private fun at(days: Long, hour: Int, min: Int = 0): String =
+        ZonedDateTime.now(ZoneId.systemDefault()).plusDays(days).withHour(hour).withMinute(min).withSecond(if (min == 59) 59 else 0).toInstant().toString()
+
+    private fun list(vararg o: JSONObject) = JSONArray(o.toList())
+    private fun btn(id: String, label: String, asks: String = "") = JSONObject().put("id", id).put("label", label).put("asks", asks)
+    private fun act(id: String, label: String, body: String) = JSONObject().put("id", id).put("label", label).put("body", body).put("style", "outlined")
+    private fun opt(letter: String, label: String, does: String, lean: Boolean = false, reason: String = "") =
+        JSONObject().put("letter", letter).put("label", label).put("outcome", does).put("body", does).put("lean", lean).put("default", false).put("reason", reason)
+
+    private fun pic(letter: String, label: String) = JSONObject().put("option", letter).put("label", label)
+        .put("url", "/view?ref=preview%2Flogo-$letter.png").put("thumb", "/file?ref=preview%2Flogo-$letter.png")
+
+    private fun card(key: String, tier: String, kind: String, emoji: String, title: String, why: String, summary: String,
+                     vararg happened: String, next: String = "") = JSONObject()
+        .put("key", key).put("version", "v1").put("tier", tier).put("kind", kind).put("emoji", emoji).put("title", title).put("why", why)
+        .put("workstream_name", "Trip Planning").put("needs_you", tier != "read").put("answer_with", if (key.startsWith("d:") || key.startsWith("n:")) "today" else "inbox")
+        .put("covers", JSONArray().put(key)).put("lite", true)
+        .put("brief", JSONObject().put("title", title).put("summary", summary).put("happened", JSONArray(happened.toList())).put("next", next))
+        .put("composer", JSONObject().put("enabled", kind == "question").put("hint", "Say or type what to do"))
+
+    private fun briefing() = card(BRIEFING, "read", "briefing", "", "Morning briefing", "", "3 things today, and rain after 5 PM.",
+        "Call with Ana Ribeiro this afternoon", "The parcel with the desk lamp is due", "Rain from 5 PM, so take the umbrella").put("lite", false)
+
+    private fun all(): List<JSONObject> = listOf(
+        card("n:dinner", "urgent", "nudge", "💬", "Kiran Doshi asks if dinner on Thursday still works", "A person is waiting",
+            "Kiran needs a head count for the table by this afternoon.", "Kiran wrote this morning", "The table is held for four", next = "Tell Kiran yes or no.")
+            .put("person", "Kiran Doshi").put("due_at", at(0, 23, 30)).put("type", "message").put("message", "msg:gmail:preview1").put("source", "Email")
+            .put("actions", list(act("done", "Done", "Takes it off your list."), act("do_it", "Draft a reply", "A worker writes a draft for you to read.")))
+            .put("buttons", list(btn("todo", "Make a to-do"), btn("remind", "Remind me tonight"), btn("else", "Something else", "What should happen with this?"))),
+        card("a:lamp", "urgent", "purchase", "🛒", "Buy the desk lamp for $38.40", "Waits on your yes",
+            "The lamp you picked is in stock at Alder and Pine.", "Price checked 10 minutes ago", "Arrives Friday")
+            .put("due_at", at(0, 23, 45))
+            .put("options", list(opt("a", "Approve $38.40", "Buys this lamp at this price only.", lean = true, reason = "It is the one you picked, and the price matches"),
+                opt("b", "Not now", "Nothing is bought, and the cart is kept."))),
+        card("q:logo", "todo", "question", "🎨", "Which picture should lead the garden page?", "A worker waits",
+            "All three are ready. The page goes up once you pick.")
+            .put("options", list(opt("a", "Hill at noon", "Uses the wide hill."), opt("b", "Sun over trees", "Uses the sun.", lean = true, reason = "It still reads at phone size"),
+                opt("c", "Shade", "Uses the darker one.")))
+            .put("media", list(pic("a", "Hill"), pic("b", "Sun"), pic("c", "Shade"))),
+        card("q:train", "todo", "question", "🚆", "Pick the Saturday train to Port Alder", "A worker waits",
+            "Both have two seats together and can be refunded until Friday.", "Fares were checked this morning", "Two seats are held until 6 PM")
+            .put("due_at", at(1, 18))
+            .put("options", list(opt("a", "The 9:40 AM", "Books it. You arrive at 12:05 PM.", lean = true, reason = "It is cheaper and leaves time for lunch"),
+                opt("b", "The 11:10 AM", "Books it. You arrive at 1:30 PM.")))
+            .put("actions", list(act("do_later", "Later", "Back in Do later."))),
+        card("t:card", "todo", "todo", "☑️", "Renew the library card at the front desk", "Your own to-do", "Bring a photo ID. It takes five minutes.")
+            .put("due_at", at(2, 23, 59)).put("actions", list(act("done", "Done", "Marks the to-do done."), act("do_later", "Do later", "Puts it in Later.")))
+            .put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
+        card("d:train", "read", "report", "☕", "Three quiet cafes near the Port Alder station", "You asked for this", "All three open by 7 AM and have seats with sockets.",
+            "Fern and Kettle is the closest", "Low Tide has the best reviews", "Number Nine is the quietest after 9 AM")
+            .put("links", list(JSONObject().put("label", "Open the note").put("url", "/view?ref=preview%2Fcafes.md"),
+                JSONObject().put("label", "Map").put("url", "/view?ref=preview%2Fmap.md").put("blocked", "The file moved, so it can't open here.")))
+            .put("earlier", list(JSONObject().put("key", "d:old").put("title", "Station lockers and prices")))
+            .put("buttons", list(btn("change", "Ask for a change", "What should be different?"), btn("todo", "Make a to-do"), btn("else", "Something else", "What should happen with this?"))),
+        card("n:parcel", "read", "nudge", "📦", "Your parcel from Alder and Pine shipped", "Arrives Friday", "Nothing to sign for.")
+            .put("type", "shipping").put("message", "msg:gmail:preview2").put("source", "Email").put("did", JSONObject().put("what", "Filed in Orders"))
+            .put("buttons", list(btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is"), btn("else", "Something else", "What should happen with this?"))),
+        card("n:day", "read", "nudges-did", "📬", "Nudges filed 6 emails", "Since this morning", "Four receipts and two newsletters.")
+            .put("buttons", list(btn("else", "Something else", "What should happen with these?"))),
+        card("d:garden", "read", "report", "🌱", "The watering plan for the rainy week is ready", "Finished overnight", "The back beds skip two days, and the timer is already set.")
+            .put("buttons", list(btn("change", "Ask for a change", "What should be different?"), btn("else", "Something else", "What should happen with this?"))),
+    )
+}

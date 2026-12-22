@@ -42,12 +42,13 @@ object AnswerLogic {
     /** What to do with a pick that came from a notification. */
     enum class Pick { SEND, OLD, CHANGED, WAITING }
 
-    /** `version` is the card's version the notification was made from ("" when it named none), `live` the card's now,
-     *  and `waiting` whether an answer to this card already waits on the phone. A tap whose age is unknown is old. */
+    /** `version` is the card's version the notification was made from, `live` the card's now, and `waiting` whether an
+     *  answer to this card already waits on the phone. Only a pick known to be fresh, for the card as it is now, goes:
+     *  one with no known age is old, and one that names no version counts as changed. */
     fun pick(ageMs: Long?, version: String, live: String, waiting: Boolean): Pick = when {
         waiting -> Pick.WAITING
         ageMs == null || ageMs > PICK_MAX_MS -> Pick.OLD
-        version.isNotEmpty() && version != live -> Pick.CHANGED
+        version.isEmpty() || version != live -> Pick.CHANGED
         else -> Pick.SEND
     }
 

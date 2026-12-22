@@ -440,8 +440,9 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (n.action == "later" || n.action == "choose") {
             // 2.0.0 (rt-0d82fab782af): the pick counts from the tap on the notification. One that waited (a locked
             // phone, no signal), names an older card or was already answered opens the card and sends nothing.
+            // One that was never stamped has no known age, so it sends nothing either.
             val age = n.tap?.let { AnswerLogic.ageMs(it, android.os.SystemClock.elapsedRealtime(), CardAnswers.boot(host)) }
-            val pick = AnswerLogic.pick(if (n.tap == null) 0L else age, n.version, item.optString("version"), answers.waiting(key))
+            val pick = AnswerLogic.pick(age, n.version, item.optString("version"), answers.waiting(key))
             if (pick != AnswerLogic.Pick.SEND) {
                 if (pick != AnswerLogic.Pick.WAITING) open(item)
                 host.snack(frame, AnswerLogic.pickLine(pick))
@@ -452,7 +453,8 @@ class InboxTab(private val host: MainActivity) : Tab {
             "later" -> swipeAct(item, "later")
             "choose" -> {
                 val o = options(item).firstOrNull { it.optString("letter") == n.letter }
-                if (o == null) { host.snack(frame, "That option changed. Look again."); open(item) } else sendOption(item, o, n.tap ?: CardAnswers.now(host))
+                if (o == null) { host.snack(frame, "That option changed. Look again."); open(item) }
+                else n.tap?.let { sendOption(item, o, it) }
             }
             else -> open(item)
         }

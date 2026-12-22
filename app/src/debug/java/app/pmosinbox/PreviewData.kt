@@ -26,6 +26,7 @@ object PreviewData {
         Api.preview = object : Api.Preview {
             override fun get(path: String): JSONObject = when {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
+                path.startsWith("/api/today") -> TodayPreview.get(app, path)     // 2.0.0 Today page
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
                 path.startsWith("/api/cos") -> cos().put("mode", previewCosMode())
@@ -55,6 +56,8 @@ object PreviewData {
                 return when {
                     path.startsWith("/api/nudges/") -> NudgesPreview.post(app, path, body)
                     path == "/api/cos/send" -> 200 to JSONObject().put("state", "accepted").put("id", "p" + System.nanoTime())
+                    path.startsWith("/api/today/") -> TodayPreview.post(app, path, body)
+                    path.startsWith("/api/inbox/") && TodayPreview.owns(body) -> TodayPreview.answered(app, path, body)
                     path == "/api/inbox/swipe" -> 200 to JSONObject().put("state", body.optString("action"))
                     path.startsWith("/api/inbox/") -> 202 to JSONObject().put("state", "accepted").put("id", "j1")
                     path == "/api/session/send" -> 202 to JSONObject().put("state", "accepted").put("id", "s1")
