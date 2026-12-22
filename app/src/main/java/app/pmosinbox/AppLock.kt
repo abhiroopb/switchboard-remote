@@ -191,7 +191,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         box.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             textSize = 26f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = TodayLook.face(context, 600)
             setTextColor(pal.ink)
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)

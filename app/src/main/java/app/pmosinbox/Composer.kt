@@ -59,6 +59,17 @@ class Composer(
     }
     val box = EditText(host)
     val view: LinearLayout = Ui.vbox(host)
+    /** Hears each change of the words. */
+    var onText: (() -> Unit)? = null
+    private lateinit var sendButton: com.google.android.material.button.MaterialButton
+
+    /** Send takes its color once there is something to send (2.0.0). Before that it is a quiet part of the box. */
+    private fun lightSend() {
+        onText?.invoke()
+        if (!::sendButton.isInitialized) return
+        val ready = box.text.isNotBlank() || !attach.isEmpty
+        TodayLook.send(sendButton, ready)
+    }
 
     init {
         box.apply {
@@ -69,6 +80,7 @@ class Composer(
             maxLines = 6
             minLines = 1
             textSize = 16f
+            typeface = TodayLook.face(host, 400)
             minHeight = Ui.touch(host)
             setTextColor(pal.ink)
             setHintTextColor(pal.muted)
@@ -78,13 +90,14 @@ class Composer(
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
                     if (draftKey != null) host.prefs.setDraft(draftKey, s?.toString() ?: "")
+                    lightSend()
                 }
             })
         }
         // 1.5.7 (rt-32c7f3a31907): attach, field and mic in one pill, a round send beside it.
         val leading = if (withImages) listOf<View>(attach.button().apply { iconTint = Ui.tint(pal.muted) }) else emptyList()
-        val bar = Ui.pillRow(host, box, leading, listOf(host.dictation.micButton(box)),
-            Ui.iconButton(host, R.drawable.ic_send, "Send") { send() })
+        sendButton = Ui.iconButton(host, R.drawable.ic_send, "Send") { send() }
+        val bar = Ui.pillRow(host, box, leading, listOf(host.dictation.micButton(box)), sendButton)
         stripHolder.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         attach.key = draftKey
         if (withImages) host.adopt(attach)   // a camera photo from before a process death lands here (rt-001308af7ada)
@@ -160,6 +173,7 @@ class Composer(
     private fun showStrip() {
         stripHolder.removeAllViews()
         stripHolder.addView(attach.strip())
+        lightSend()
     }
 
     private fun send() {

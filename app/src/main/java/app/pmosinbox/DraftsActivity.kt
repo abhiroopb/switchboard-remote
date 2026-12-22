@@ -115,14 +115,14 @@ class DraftsActivity : LockedActivity() {
             return
         }
         drafts.forEach { d -> list.addView(card(d), full(8)) }
-        if (line.isNotBlank()) list.addView(muted(line))
+        if (line.isNotBlank()) list.addView(muted(line).apply { setPadding(dp(4), dp(14), dp(4), dp(16)) })
     }
 
     private fun card(d: DraftLogic.Draft): View {
         val open = d.id == openId
         val card = Ui.card(this, pal)
         val col = Ui.vbox(this, 16, 14)
-        col.addView(Ui.text(this, d.title, 16f, pal.ink, bold = true, maxLines = if (open) 0 else 2))
+        col.addView(Ui.text(this, d.title, if (open) 18f else 16.5f, pal.ink, bold = true, maxLines = if (open) 0 else 2))
         val at = if (d.at == 0L) "" else FilesLogic.shortTime(java.time.Instant.ofEpochMilli(d.at).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
             .toString(), System.currentTimeMillis(), java.util.TimeZone.getDefault())
         col.addView(muted(listOf(DraftLogic.under(d), at).filter { it.isNotBlank() }.joinToString(" · ")))
@@ -149,13 +149,13 @@ class DraftsActivity : LockedActivity() {
         val send = Ui.hbox(this)
         sendSlot?.fill(this, d, send)
         if (send.childCount > 0) col.addView(send, full(12))
-        val row = Ui.FlowRow(this, dp(8), end = false)
+        val row = TodayLook.Grid(this, dp(8))
         if (DraftLogic.canChange(d)) {
-            row.addView(Ui.button(this, "Change", "tonal", compact = true) { startTyping("change", d.body) })
-            row.addView(Ui.button(this, "Ask for a rewrite", "outlined", compact = true) { startTyping("ask", "") })
+            row.addView(second("Change") { startTyping("change", d.body) })
+            row.addView(second("Ask for a rewrite") { startTyping("ask", "") })
         }
-        row.addView(Ui.button(this, "Drop", "text", compact = true) { drop(d) })
-        col.addView(row, full(12))
+        row.addView(second("Drop") { drop(d) })
+        col.addView(row, full(if (send.childCount > 0) 8 else 16))
     }
 
     private fun editor(d: DraftLogic.Draft): View {
@@ -174,7 +174,7 @@ class DraftsActivity : LockedActivity() {
             textSize = 16f
             minLines = if (typing == "change") 6 else 2
             gravity = Gravity.TOP
-            background = pal.rounded(pal.cardHigh, Ui.dpf(context, 12f))
+            background = TodayLook.field(context)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -183,18 +183,20 @@ class DraftsActivity : LockedActivity() {
             })
         }
         col.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val row = Ui.FlowRow(this, dp(8), end = false)
         val label = if (typing == "change") "Save the draft" else "Ask a worker"
-        row.addView(Ui.button(this, label, "filled", compact = true) {
+        val dark = TodayLook.dark(this)
+        col.addView(TodayLook.button(this, label, TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f, minDp = 56) {
             val words = typed.trim()
             if (words.isEmpty()) say("Type it first.")
             else post(if (typing == "change") DraftLogic.change(d, words) else DraftLogic.ask(d, words)) { typing = ""; typed = ""; back.isEnabled = false }
-        })
-        row.addView(Ui.button(this, "Cancel", "text", compact = true) { stopTyping() })
-        col.addView(row, full(8))
+        }, full(12))
+        col.addView(second("Cancel") { stopTyping() }, full(8))
         field.post { field.requestFocus() }
         return col
     }
+
+    private fun second(label: String, onClick: (View) -> Unit) =
+        TodayLook.button(this, label, TodayLook.side(TodayLook.dark(this)), filled = false, sp = 15f, onClick = onClick)
 
     private fun startTyping(what: String, text: String) { typing = what; typed = text; back.isEnabled = true; draw() }
 
@@ -235,7 +237,7 @@ class DraftsActivity : LockedActivity() {
         }.show()
     }
 
-    private fun muted(text: String): View = Ui.text(this, text, 13f, pal.muted).apply { setPadding(0, dp(4), 0, 0) }
+    private fun muted(text: String): View = Ui.text(this, text, 14.5f, pal.muted).apply { setPadding(0, dp(4), 0, 0) }
     private fun full(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         .apply { topMargin = dp(top) }
 

@@ -22,7 +22,10 @@ class MoreSheet(private val host: MainActivity) {
         val pal = Palette(host)
         val scale = host.prefs.textPercent / 100f
         val sheet = BottomSheetDialog(host)
+        val skin = TodayLook.skin(TodayLook.dark(host))
         val list = Ui.vbox(host, 0, 8)
+        list.addView(View(host).apply { background = TodayLook.round(host, skin.quiet and 0x00FFFFFF or (0x99 shl 24), 2f) },
+            LinearLayout.LayoutParams(Ui.dp(host, 32), Ui.dp(host, 4)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(host, 2); bottomMargin = Ui.dp(host, 4) })
         list.addView(Ui.text(host, "More", 22f * scale, pal.ink, bold = true).apply {
             isAccessibilityHeading = true
             setPadding(Ui.dp(host, 20), Ui.dp(host, 12), Ui.dp(host, 20), Ui.dp(host, 8))
@@ -37,10 +40,14 @@ class MoreSheet(private val host: MainActivity) {
             contentDescription = "${r.label}. ${r.under}"
             androidx.core.view.ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
             setOnClickListener { sheet.dismiss(); r.go() }
-            addView(ImageView(host).apply { setImageResource(r.icon); imageTintList = Ui.tint(pal.muted) },
-                LinearLayout.LayoutParams(Ui.dp(host, 24), Ui.dp(host, 24)))
+            addView(ImageView(host).apply {
+                setImageResource(r.icon)
+                imageTintList = Ui.tint(pal.ink)
+                scaleType = ImageView.ScaleType.CENTER
+                background = TodayLook.round(host, skin.high, skin.small)
+            }, LinearLayout.LayoutParams(Ui.dp(host, 44), Ui.dp(host, 44)))
             addView(Ui.vbox(host).apply {
-                setPadding(Ui.dp(host, 16), 0, 0, 0)
+                setPadding(Ui.dp(host, 14), 0, 0, 0)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 addView(Ui.text(host, r.label, 17f * scale, pal.ink, bold = true))
                 addView(Ui.text(host, r.under, 14f * scale, pal.muted))

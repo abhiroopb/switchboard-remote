@@ -47,13 +47,15 @@ class FilesActivity : LockedActivity() {
         root.addView(bar)
 
         val field = Ui.hbox(this).apply {
-            background = pal.rounded(pal.cardHigh, Ui.dpf(context, 24f))
+            background = TodayLook.field(context)
             setPadding(dp(14), 0, dp(6), 0)
         }
         field.addView(ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(pal.muted); contentDescription = null },
             LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+        val clear = Ui.iconButton(this, R.drawable.ic_close, "Clear search") { search.setText("") }.apply { visibility = View.INVISIBLE }
         search = EditText(this).apply {
             hint = "Search notes by name or title"
+            textSize = 16f
             background = null
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -64,6 +66,7 @@ class FilesActivity : LockedActivity() {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
+                    clear.visibility = if (s.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
                     removeCallbacks(searchSoon)
                     postDelayed(searchSoon, 350)
                 }
@@ -71,7 +74,7 @@ class FilesActivity : LockedActivity() {
             setOnEditorActionListener { _, _, _ -> removeCallbacks(searchSoon); load(); true }
         }
         field.addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        field.addView(Ui.iconButton(this, R.drawable.ic_close, "Clear search") { search.setText("") })
+        field.addView(clear)
         root.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
 
@@ -142,22 +145,16 @@ class FilesActivity : LockedActivity() {
         if (results.length() > 0) list.addView(group(results, showWorkstream = true))
     }
 
-    private fun header(text: String): View = Ui.text(this, text, 14f, pal.muted, bold = true).apply {
+    private fun header(text: String): View = Ui.text(this, text, 16f, pal.ink, bold = true).apply {
         isAccessibilityHeading = true
-        setPadding(dp(4), dp(18), dp(4), dp(8))
+        setPadding(dp(4), dp(24), dp(4), dp(10))
     }
 
     private fun message(text: String): View = Ui.text(this, text, 15f, pal.muted).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
 
     private fun group(items: JSONArray, showWorkstream: Boolean): View {
-        val card = Ui.card(this, pal).apply { isClickable = false; isFocusable = false }
-        val col = Ui.vbox(this)
-        for (n in 0 until items.length()) {
-            if (n > 0) col.addView(View(this).apply { setBackgroundColor(pal.line) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) })
-            col.addView(row(items.getJSONObject(n), showWorkstream))
-        }
-        card.addView(col)
+        val card = Ui.group(this)
+        for (n in 0 until items.length()) card.addView(row(items.getJSONObject(n), showWorkstream))
         return card
     }
 
@@ -175,11 +172,11 @@ class FilesActivity : LockedActivity() {
             setOnClickListener { Opener.open(this@FilesActivity, api, prefs, ref) }
         }
         val kind = when (item.optString("kind")) { "compare" -> "Images · "; "pdf" -> "PDF · "; "image" -> "Image · "; else -> "" }
-        box.addView(Ui.text(this, item.optString("title").ifBlank { item.optString("name") }, 16f, pal.ink, maxLines = 2))
+        box.addView(Ui.text(this, item.optString("title").ifBlank { item.optString("name") }, 16f, pal.ink, bold = true, maxLines = 2))
         val ws = if (showWorkstream) listOf(item.optString("emoji"), item.optString("workstream_name"))
             .filter { it.isNotBlank() }.joinToString(" ") else ""
         val meta = listOf(kind + when_(item.optString("modified")), ws).filter { it.isNotBlank() }.joinToString(" · ")
-        box.addView(Ui.text(this, meta, 13f, pal.muted, maxLines = 1).apply { setPadding(0, dp(2), 0, 0) })
+        box.addView(Ui.text(this, meta, 14f, pal.muted, maxLines = 1).apply { setPadding(0, dp(2), 0, 0) })
         return box
     }
 

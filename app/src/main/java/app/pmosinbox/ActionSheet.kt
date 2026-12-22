@@ -7,8 +7,8 @@ import org.json.JSONObject
 /**
  * The buttons that fit one item, and what happens when he taps one (Switchboard 2.0.0, part 10, rt-624f8eaf02a3). Abhi,
  * Tue Dec 22 2026: "You'll need to be smart about what buttons to use as we can't anticipate all use cases". The laptop
- * picks two or three from its fixed set and names them; this shows them, asks for words when one needs them, and always
- * ends with Something else. The Today sheet and the Handled screen both use it, so a button means the same in either.
+ * picks two or three from its fixed set and names them; this shows them and asks for words when one needs them.
+ * Something else is the box under them. The Today sheet and the Handled screen both use it, so a button means the same in either.
  *
  * Nothing here sends to another person, and no button is made from what an email says.
  */
@@ -25,17 +25,15 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         fun ask()
     }
 
-    /** One of the laptop's buttons, outlined. `ask` is called when it needs his words first. */
+    /** One of the laptop's buttons. `ask` is called when it needs his words first. */
     fun button(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone, sp: Float, filled: Boolean = false, minDp: Int = 48,
                ask: (TodayLogic.Button) -> Unit): View =
         TodayLook.button(host, b.label, tone, filled = filled, sp = sp, minDp = minDp) {
             if (b.asks.isNotEmpty()) ask(b) else run(i, b, "")
         }.apply { alpha = if (tag(i, b) in busy) 0.5f else 1f }
 
-    /** Buttons side by side, wrapped onto as many lines as they need. */
-    fun flow(views: List<View>): View = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply {
-        for (v in views) addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
+    /** Second buttons in the one grid: two equal halves to a line. */
+    fun flow(views: List<View>): View = TodayLook.Grid(host, Ui.dp(host, 8)).apply { for (v in views) addView(v) }
 
     private fun tag(i: TodayItem, b: TodayLogic.Button) = "${i.key} ${b.id}"
 

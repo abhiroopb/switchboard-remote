@@ -59,7 +59,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
     private val tablet = Ui.twoPane(host)
     private val frame = FrameLayout(host)
     private val swipe = SwipeRefreshLayout(host)
-    private val list = Ui.vbox(host, 12, 4)
+    private val list = Ui.vbox(host, 16, 4)
     private val note = Ui.text(host, "", 13f, pal.muted)
     private val detailPane = FrameLayout(host)
     override val view: View get() = frame
@@ -196,19 +196,19 @@ class WorkersTab(private val host: MainActivity) : Tab {
     private val segFinished = seg("Finished", "finished")
     private val segQueue = seg("Queue", "queue")
     private val header = Ui.hbox(host).apply {
-        val side = Ui.dp(host, if (tablet) 16 else 12)
+        val side = Ui.dp(host, 16)
         setPadding(side, Ui.dp(host, 8), side, Ui.dp(host, 4))
         visibility = View.GONE
     }
 
     init {
         val col = Ui.vbox(host)
-        note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
+        note.setPadding(Ui.dp(host, 20), Ui.dp(host, 8), Ui.dp(host, 20), Ui.dp(host, 4))
         note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         // The first /api/workers answer took 15 to 25 s on the Tab (rt-001308af7ada): say so instead of a blank tab.
         note.text = LOADING
         col.addView(note)
-        list.setPadding(Ui.dp(host, 12), Ui.dp(host, 4), Ui.dp(host, 12), Ui.dp(host, 96))   // room for the + button
+        list.setPadding(Ui.dp(host, 16), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 96))   // room for the + button
         col.addView(list)
         swipe.addView(ScrollView(host).apply { addView(col) })
         swipe.setOnRefreshListener { poller.now() }
@@ -283,6 +283,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
     private fun seg(label: String, id: String): MaterialButton =
         MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             this.id = View.generateViewId()
+            TodayLook.segment(this)
             text = label
             isAllCaps = false
             textSize = 14f
@@ -399,11 +400,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
         top.addView(Ui.text(host, who(o), 13f * scale, pal.muted, bold = true, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (right != null) top.addView(right)
-        top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, o) }.apply { iconTint = Ui.tint(pal.muted) })
+        Ui.corner(top, Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, o) })
         return top
     }
 
-    private fun mainLine(text: String, lines: Int = 2) = Ui.text(host, text, 16f * scale, pal.ink, maxLines = lines).apply {
+    private fun mainLine(text: String, lines: Int = 2) = Ui.text(host, text, 16f * scale, pal.ink, bold = true, maxLines = lines).apply {
         setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f)
     }
 
@@ -411,7 +412,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         Ui.text(host, text, size * scale, color, maxLines = lines).apply { setPadding(0, Ui.dp(host, 4), 0, 0) }
 
     private fun idLine(o: JSONObject) = Ui.text(host, o.optString("id"), 11f * scale, pal.muted, maxLines = 1).apply {
-        setPadding(0, Ui.dp(host, 6), 0, 0); alpha = 0.7f
+        setPadding(0, Ui.dp(host, 6), 0, 0)
     }
 
     private fun runningCard(r: JSONObject, now: java.time.Instant): MaterialCardView {
@@ -873,7 +874,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
+    private fun section(text: String) = Ui.text(host, text, 16f * scale, pal.ink, bold = true).apply {
         setPadding(0, Ui.dp(host, 18), 0, Ui.dp(host, 4))
         isAccessibilityHeading = true
     }

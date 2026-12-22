@@ -25,13 +25,26 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     private val pal = Palette(host)
     private val dark = TodayLook.dark(host)
-    private val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
-    private val quiet = if (dark) TodayLook.QUIET_DARK else TodayLook.QUIET_LIGHT
+    private val skin = TodayLook.skin(dark)
+    private val ink = skin.ink
+    private val quiet = skin.quiet
     private val scale get() = host.prefs.textPercent / 100f
     private val large get() = scale * host.resources.configuration.fontScale > 1.3f
 
+    private val short get() = host.resources.configuration.screenHeightDp < 480
+    private var drawnShort = false
+
     /** The dimmed page behind, and the sheet over it. */
-    val view = FrameLayout(host).apply { visibility = View.GONE }
+    val view: FrameLayout = object : FrameLayout(host) {
+        // The buttons are in the same place on every item, so the second half of a double tap would answer the next one.
+        override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) deaf = android.os.SystemClock.uptimeMillis() < settled
+            return deaf || super.dispatchTouchEvent(e)
+        }
+    }.apply { visibility = View.GONE }
+    private var deaf = false
+    private var settled = 0L
+    private fun settle() { settled = android.os.SystemClock.uptimeMillis() + SETTLE_MS }
     private val panel = Ui.vbox(host)
 
     private var item: TodayItem? = null
@@ -64,13 +77,17 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     init {
         view.addView(View(host).apply {
-            setBackgroundColor(0xB8050908.toInt())
+            setBackgroundColor(TodayLook.SCRIM)
             setOnClickListener { close() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         panel.isClickable = true   // a tap on the sheet never reaches the page behind it
         ViewCompat.setAccessibilityPaneTitle(panel, "Item")
-        view.addView(Ui.column(panel, 640), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        // As tall as what it holds, up to the top of the page, so a short item leaves no empty middle.
+        view.viewTreeObserver.addOnGlobalLayoutListener { makeRoom() }
+        view.addView(Ui.MaxWidth(host, Ui.dp(host, 640)).apply {
+            addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             .apply { topMargin = Ui.dp(host, 28) })
     }
 
@@ -85,9 +102,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun show(i: TodayItem, rise: Boolean = false) {
-        if (item?.key != i.key) { park(); asking = parked.remove(i.key)?.let { i.key to it }; wholeFailed.remove(i.key) }
+        if (item?.key != i.key) { settle(); park(); asking = parked.remove(i.key)?.let { i.key to it }; wholeFailed.remove(i.key) }
         item = i
         view.visibility = View.VISIBLE
+        host.sheetUp(true)
         (tab.pageBehind).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         build()
         fetchWhole(i)
@@ -106,6 +124,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         asking = null
         guard(false)
         view.visibility = View.GONE
+        host.sheetUp(false)
         panel.removeAllViews()
         tab.pageBehind.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         (host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(view.windowToken, 0)
@@ -123,7 +142,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     /** The tab is back on screen, or has left it. */
-    fun screen(on: Boolean) = guard(on && item?.private == true)
+    fun screen(on: Boolean) { guard(on && item?.private == true); host.sheetUp(on && item != null) }
 
     /** Answered from here (or put off): the next one, or back to the page. */
     fun answered(key: String) {
@@ -189,6 +208,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val focused = old?.box?.hasFocus() == true
         val ask = asking?.takeIf { it.first == cur.key }?.second?.let { a -> now.buttons.firstOrNull { it.id == a.id } }
         old?.box?.setText("")
+        settle()
         item = now
         asking = ask?.let { now.key to it }
         notes[now.key] = "Something new came in on this. Read it before you answer."
@@ -233,6 +253,15 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         }.start()
     }
 
+    /** While he types, Send is the one thing to press: the buttons step aside until the keyboard goes. */
+    private var buttons: View? = null
+    private var typing: () -> Boolean = { false }
+    private fun makeRoom() {
+        if (item != null && short != drawnShort) { drawnShort = short; panel.post { redraw() } }   // turned on its side, or back
+        val want = if (typing()) View.GONE else View.VISIBLE
+        buttons?.let { if (it.visibility != want) it.visibility = want }
+    }
+
     // --- drawing ----------------------------------------------------------------------------------------------------------------
 
     private fun build() {
@@ -243,21 +272,16 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val focused = composers[i.key]?.box?.hasFocus() == true
         panel.removeAllViews()
         panel.tag = i.key
-        val r = Ui.dpf(host, 30f)
-        // The section's color along the top edge, then the sheet.
-        panel.background = android.graphics.drawable.LayerDrawable(arrayOf(
-            android.graphics.drawable.GradientDrawable().apply { setColor(tone.head); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) },
-            android.graphics.drawable.GradientDrawable().apply { setColor(if (dark) 0xFF16201E.toInt() else pal.bg); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) },
-        )).apply { setLayerInset(1, 0, Ui.dp(host, 5), 0, 0) }
-        panel.setPadding(0, Ui.dp(host, 5), 0, 0)
+        panel.background = TodayLook.part(host, skin.sheet, 28f, 0f)
         panel.addView(top(i, tone))
 
-        val box = Ui.vbox(host, 18, 0)
-        val foot = Ui.vbox(host, 18, 0).apply { setPadding(paddingLeft, Ui.dp(host, 8), paddingRight, Ui.dp(host, 4)) }
+        val box = Ui.vbox(host, SIDE, 0)
+        val foot = Ui.vbox(host, SIDE, 0).apply { setPadding(paddingLeft, Ui.dp(host, 12), paddingRight, Ui.dp(host, 4)) }
         words(i, tone, box)
+        cut(i, box)
         when {
             i.asksWho && i.options.isEmpty() -> {
-                foot.addView(Ui.text(host, "Was this you?", 18f * scale, ink, bold = true))
+                foot.addView(Ui.text(host, "Was this you?", 17f * scale, ink, bold = true).apply { setPadding(0, 0, 0, Ui.dp(host, 12)) })
                 sideButtons(i, tone, foot)
                 nextUp(foot)
             }
@@ -265,14 +289,22 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             i.row.tier == TodayLogic.Tier.HANDLED -> sideButtons(i, tone, foot)
             else -> readButtons(i, tone, box, foot)
         }
-        // At large sizes the buttons scroll with the words, so they never fill the screen.
-        if (large && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
+        folds(i, box)
+        // At large sizes, and with the phone on its side, the buttons scroll with the words, so none is ever cut off.
+        val flows = large || short
+        drawnShort = short
+        if (flows && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
         scroll = ScrollView(host).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (!large && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
+        if (!flows && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
         val comp = composer(i)
         (comp.view.parent as? ViewGroup)?.removeView(comp.view)
+        comp.view.setPadding(Ui.dp(host, SIDE - 16), Ui.dp(host, 4), Ui.dp(host, SIDE - 16), Ui.dp(host, 6))
+        (comp.box.parent as? View)?.background = TodayLook.field(host)
+        buttons = foot.takeIf { !flows && it.childCount > 0 }
+        comp.onText = { makeRoom() }
+        typing = { host.typing && comp.box.hasFocus() && comp.box.text.isNotBlank() }
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
         scroll?.let { s -> s.post { s.scrollTo(0, y) } }
         if (focused) keyboard(comp)
@@ -287,25 +319,36 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
             setOnClickListener { close() }
             dragToClose(this)
-            addView(View(host).apply { background = pal.rounded(if (dark) 0xFF4A5A56.toInt() else pal.line, Ui.dpf(host, 3f)) },
-                FrameLayout.LayoutParams(Ui.dp(host, 44), Ui.dp(host, 5), Gravity.CENTER))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40)))
+            addView(View(host).apply { background = pal.rounded(quiet and 0x80FFFFFF.toInt(), Ui.dpf(host, 3f)) },
+                FrameLayout.LayoutParams(Ui.dp(host, 32), Ui.dp(host, 4), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 32)))
         val w = walk
+        val name = if (i.briefing) "Briefing" else i.row.tier.title
+        val mark = if (!i.briefing) i.emoji else if (TodayLogic.evening(i.title)) "🌙" else "☀️"
+        val about = about(i)
         col.addView(Ui.hbox(host).apply {
-            setPadding(Ui.dp(host, 18), 0, Ui.dp(host, 10), 0)
+            setPadding(Ui.dp(host, SIDE), Ui.dp(host, 4), Ui.dp(host, 8), 0)
             minimumHeight = Ui.dp(host, 48)
-            addView(if (i.briefing) TodayLook.icon(host, if (TodayLogic.evening(i.title)) "🌙" else "☀️", TodayLook.Shape.SUN, tone.head, 34)
-                else TodayLook.icon(host, i.row.tier.emoji, TodayLook.shape(i.row.tier), tone.head, 34))
-            addView(Ui.text(host, if (i.briefing) "Briefing" else i.row.tier.title, 17f * scale, tone.word, bold = true).apply {
-                setPadding(Ui.dp(host, 10), 0, Ui.dp(host, 8), 0); isAccessibilityHeading = true
+            addView(TodayLook.icon(host, mark, tone, 44))
+            addView(Ui.vbox(host).apply {
+                setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0)
+                addView(Ui.text(host, name, 15f * scale, tone.word, bold = true).apply { ViewCompat.setAccessibilityHeading(this, true) })
+                if (about.isNotEmpty()) addView(Ui.text(host, about, 14.5f * scale, quiet, maxLines = 2))
             }, TodayLook.fill())
             val place = w?.place ?: place(i)
-            if (place.isNotEmpty()) addView(Ui.text(host, place, 16f * scale, quiet).apply { setPadding(0, 0, Ui.dp(host, 8), 0) })
-            if (w?.following != null) addView(TodayLook.button(host, "Skip ›", tone, filled = false, sp = 16f * scale) { w.skip(); advance() }.apply {
+            if (place.isNotEmpty()) addView(Ui.text(host, place, 14.5f * scale, quiet).apply { setPadding(Ui.dp(host, 8), 0, Ui.dp(host, SIDE - 8), 0) })
+            if (w?.following != null) addView(TodayLook.button(host, "Skip", TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { w.skip(); advance() }.apply {
                 contentDescription = "Skip for now. It comes round again"
-            }, TodayLook.wrap())
+            }, TodayLook.wrap().apply { marginEnd = Ui.dp(host, SIDE - 8) })
         })
         return col
+    }
+
+    /** Beside its section's name: when it is due and who waits, or that nothing is needed, or what was done with it. */
+    private fun about(i: TodayItem): String = when {
+        i.row.tier == TodayLogic.Tier.HANDLED -> i.handledLine
+        i.row.step -> listOf(tab.line(i).takeIf { i.row.dueAt > 0 }.orEmpty(), i.row.why.trim().trimEnd('.')).filter { it.isNotEmpty() }.joinToString(" · ")
+        else -> "Nothing for you to do"
     }
 
     private fun place(i: TodayItem): String {
@@ -335,33 +378,29 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     /** Why it is here, its name, what happened, the pictures, the message behind it and its links. */
     private fun words(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout) {
-        notes[i.key]?.let { box.addView(Ui.text(host, it, 16f * scale, pal.onGoldContainer).apply {
-            background = pal.rounded(pal.goldContainer, Ui.dpf(host, 12f))
-            setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }, TodayLook.wide(Ui.dp(host, 6))) }
-        val why = i.row.why.trim().trimEnd('.')
-        if (why.isNotEmpty()) box.addView(Ui.text(host, why, 16f * scale, tone.word, bold = true).apply {
-            background = pal.rounded(tone.body, Ui.dpf(host, 14f))
-            setPadding(Ui.dp(host, 12), Ui.dp(host, 5), Ui.dp(host, 12), Ui.dp(host, 5))
-        }, TodayLook.wrap().apply { topMargin = Ui.dp(host, 6) })
-        val size = if (i.title.length > 90) 22f else if (i.title.length > 44) 26f else 32f
-        box.addView(Ui.text(host, i.title, size * scale, ink, bold = true).apply {
-            setPadding(0, Ui.dp(host, 10), 0, 0)
-            setLineSpacing(0f, 1.08f)
-            isAccessibilityHeading = true
-        })
-        val due = tab.line(i).takeIf { i.row.step && i.row.dueAt > 0 }
-        if (due != null) box.addView(Ui.text(host, due, 17f * scale, quiet).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
-        if (i.message.isNotEmpty()) box.addView(linkRow("✉️", "Read the whole ${i.source.lowercase()}", tone) { openMessage(i) },
-            TodayLook.wide(Ui.dp(host, 12)))
+        val long = i.title.length > 60
+        val title = Ui.text(host, i.title, (if (long) 21f else 24f) * scale, ink, bold = true).apply {
+            setLineSpacing(0f, 1.06f)
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+        TodayLook.balance(title)
+        box.addView(title, TodayLook.wide(Ui.dp(host, 16)))
+        notes[i.key]?.let { box.addView(Ui.hbox(host).apply {
+            background = TodayLook.round(host, tone.body, minOf(skin.radius, 16f))
+            setPadding(Ui.dp(host, 14), Ui.dp(host, 11), Ui.dp(host, 14), Ui.dp(host, 11))
+            addView(Ui.text(host, "🔔", 16f * scale, ink).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+            addView(Ui.text(host, it, 15f * scale, ink).apply {
+                setPadding(Ui.dp(host, 10), 0, 0, 0)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }, TodayLook.fill())
+        }, TodayLook.wide(Ui.dp(host, 16))) }
         // Words that may quote a message show where each link goes.
         fun say(t: String) = if (i.message.isEmpty()) t else TodayLogic.plain(t)
         val brief = i.brief?.let { b -> if (i.message.isEmpty()) b else b.copy(summary = say(b.summary), happened = b.happened.map { say(it) },
             next = say(b.next), verbatim = say(b.verbatim), details = say(b.details)) }
         if (brief != null) {
             if (brief.hasTop) box.addView(BriefCard.build<Unit>(host, pal, brief.copy(title = "", details = ""), scale, { host.openLink(it) },
-                showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 8)))
+                showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 12)))
         } else {
             val sit = i.json.optString("situation").ifBlank { i.json.optString("summary") }
             if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(md(say(sit), 17f), TodayLook.wide(Ui.dp(host, 8)))
@@ -373,8 +412,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (i.asksCode && !i.typed && i.row.step) box.addView(fact(i.json.optJSONObject("composer")?.optString("hint").orEmpty()
             .ifBlank { "The laptop is not waiting for a code now." }))
         val did = i.json.optJSONObject("did")?.optString("what").orEmpty()
-        if (did.isNotBlank()) box.addView(fact("Nudges: $did"))
-        else if (i.row.tier == TodayLogic.Tier.HANDLED && i.handledLine != why) box.addView(fact(i.handledLine))
+        if (did.isNotBlank() && did.trimEnd('.') != about(i)) box.addView(fact("Nudges: $did"))
+        if (i.message.isNotEmpty()) box.addView(linkRow("✉️", "Read the whole ${i.source.lowercase()}", tone) { openMessage(i) },
+            TodayLook.wide(Ui.dp(host, 16)))
         tab.answers.cardPictures(i.json, pal, scale)?.let { box.addView(it, TodayLook.wide(Ui.dp(host, 4))) }
         for (l in i.links) {
             val label = TodayLogic.linkLabel(l.optString("label"), l.optString("url"))
@@ -382,14 +422,32 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             if (blocked.isNotBlank()) box.addView(fact("$label: $blocked"))
             else box.addView(linkRow("📄", label, tone) { host.openLink(l.optString("url")) }, TodayLook.wide(Ui.dp(host, 8)))
         }
+    }
+
+    /** Last, and folded: earlier reports and the details, under any options. */
+    private fun folds(i: TodayItem, box: LinearLayout) {
+        fun say(t: String) = if (i.message.isEmpty()) t else TodayLogic.plain(t)
         if (i.earlier.isNotEmpty()) box.addView(BriefCard.detailsFold(host, pal, "Earlier in this project",
             i.earlier.joinToString("\n") { "- $it" }, scale, { host.openLink(it) }, i.key + "#earlier", folds))
-        val details = brief?.details.orEmpty().ifBlank { say(i.json.optString("details")) }
+        val details = say(i.brief?.details.orEmpty().ifBlank { i.json.optString("details") })
             .let { if (i.links.isNotEmpty() && it.startsWith("**Open:** ")) it.substringAfter("\n\n", "").trim() else it }
+        // Straight under another line, without the fold's own gap.
+        val under = if (box.getChildAt(box.childCount - 1)?.tag == LINE) -Ui.dp(host, 16) else 0
         if (details.isNotBlank()) box.addView(BriefCard.detailsFold(host, pal, "Details", details, scale, { host.openLink(it) }, i.key, folds,
-            hint = "checks, notes and the full text"))
-        if (i.lite) box.addView(fact(InboxCache.wholeLine(i.key in wholeFailed)).apply {
-            if (i.key in wholeFailed) { minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { wholeFailed.remove(i.key); fetchWhole(i); build() } }
+            hint = "checks, notes and the full text"), TodayLook.wide(under))
+    }
+
+    /** Above any choice: the text here is short, or still on its way. */
+    private fun cut(i: TodayItem, box: LinearLayout) {
+        if (!i.lite) return
+        val failed = i.key in wholeFailed
+        box.addView(Ui.text(host, InboxCache.wholeLine(failed), 15f * scale, if (failed) skin.accent else quiet, bold = failed).apply {
+            setPadding(0, Ui.dp(host, 8), 0, 0)
+            if (failed) {
+                minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL
+                ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
+                setOnClickListener { wholeFailed.remove(i.key); fetchWhole(i); build() }
+            }
         })
     }
 
@@ -399,33 +457,91 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val fill = TodayLogic.filled(opts.map { it.optBoolean("lean") }, opts.map { it.optBoolean("default") })
         val offered = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() }
         val beside = sideBySide(i)
-        if (beside != null) {
-            box.addView(CardMedia.strip(host, pal, beside, scale), TodayLook.wide(Ui.dp(host, 12)))
-            box.addView(Ui.text(host, "Tap a picture to see it large", 16f * scale, quiet).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
-        }
-        opts.forEachIndexed { n, o -> box.addView(option(i, o, tone, n == fill, beside != null), TodayLook.wide(Ui.dp(host, if (n == 0) 16 else 10))) }
+        // A choice with a picture each shows them as things to pick. Up to four plain ones are the sheet's own buttons, in
+        // the same places as on every other item, with what each does said above. More than that are cards.
+        // An approval's terms stay on screen with its button. Too long for that, each choice is a card with its terms inside.
+        val terms = i.row.approval
+        val plain = beside == null && opts.size in 1..4 && !(terms && opts.sumOf { does(it).length + reason(it).length } > 260) && opts.none { CardMedia.forOption(i.media, it.optString("letter")).isNotEmpty() }
+        if (beside != null) picks(i, beside, fill, tone, box)
+        else if (plain) opts.forEachIndexed { n, o -> outcome(o, tone)?.let {
+            if (terms) foot.addView(it, TodayLook.wide(Ui.dp(host, if (foot.childCount == 0) 0 else 10)))
+            else box.addView(it, TodayLook.wide(Ui.dp(host, if (n == 0) 16 else 10)))
+        } }
+        else opts.forEachIndexed { n, o -> box.addView(option(i, o, tone, n == fill), TodayLook.wide(Ui.dp(host, if (n == 0) 16 else 8))) }
+        val lead = TodayLook.main(tone, dark)
+        fun pick(o: JSONObject, first: Boolean) = TodayLook.button(host, name(o), if (first) lead else TodayLook.side(dark), filled = first,
+            sp = (if (first) 17f else 15f) * scale, minDp = if (first) 56 else 48) { tab.answer(i, o, CardAnswers.now(host)) }
+            .apply { contentDescription = spoken(o) }
+        if (plain && fill >= 0) foot.addView(pick(opts[fill], true), TodayLook.wide(if (foot.childCount == 0) 0 else Ui.dp(host, 14)))
+        val choices = if (plain) opts.filterIndexed { n, _ -> n != fill }.map { pick(it, false) } else emptyList()
         val main = if (opts.isEmpty()) offered.getOrNull(TodayLogic.mainAction(offered.map { it.optString("id") }, i.row.person.isNotEmpty())) else null
-        if (main != null) foot.addView(TodayLook.button(host, main.optString("label"), tone, filled = true, sp = 18f * scale, minDp = 56) {
+        if (main != null) foot.addView(TodayLook.button(host, main.optString("label"), lead, filled = true, sp = 17f * scale, minDp = 56) {
             tab.action(i, main, CardAnswers.now(host)) }.apply { describe(main) }, TodayLook.wide())
         // The Inbox's routes don't know a message, an alert or a trip step, so its Done goes by the Today route. With a
         // person waiting, the laptop's offer to draft the reply leads (code review: such a step had no way to finish).
         val finish = !i.inbox && main == null
         val reply = if (finish && i.row.person.isNotEmpty()) i.buttons.firstOrNull { it.id == "reply" } else null
-        if (reply != null) foot.addView(acts.button(i, reply, tone, 18f * scale, filled = true, minDp = 56) { askFirst(i, it) }, TodayLook.wide())
-        val done = if (!finish) null else TodayLook.button(host, "Done", if (reply == null) tone else sideTone(tone), filled = reply == null,
-            sp = (if (reply == null) 18f else 16f) * scale, minDp = if (reply == null) 56 else 48) { tab.done(i) }
-        if (done != null && reply == null) foot.addView(done, TodayLook.wide())
+        if (reply != null) foot.addView(acts.button(i, reply, lead, 17f * scale, filled = true, minDp = 56) { askFirst(i, it) }, TodayLook.wide())
+        val done = if (!finish) null else TodayLook.button(host, "Done", if (reply == null && opts.isEmpty()) lead else TodayLook.side(dark), filled = reply == null && opts.isEmpty(),
+            sp = (if (reply == null && opts.isEmpty()) 17f else 15f) * scale, minDp = if (reply == null && opts.isEmpty()) 56 else 48) { tab.done(i) }
+        if (done != null && reply == null && opts.isEmpty()) foot.addView(done, TodayLook.wide())
         val rest = offered.filter { it !== main }
-        val own = listOfNotNull(done.takeIf { reply != null }) + rest.map { a ->
-            TodayLook.button(host, a.optString("label"), sideTone(tone), filled = false, sp = 16f * scale) { tab.action(i, a, CardAnswers.now(host)) }.apply { describe(a) }
+        val own = choices + listOfNotNull(done.takeIf { reply != null || opts.isNotEmpty() }) + rest.map { a ->
+            TodayLook.button(host, a.optString("label"), TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { tab.action(i, a, CardAnswers.now(host)) }.apply { describe(a) }
         }
-        // One group: the card's own actions, then the laptop's while they fit, then Something else. A question's box
-        // already takes his words as the answer, so it needs no such button.
+        // One grid: the card's own actions, then the laptop's while they fit. Something else is the box under them, in the
+        // same place on every item. A question's box takes his words as the answer.
         val sent = if (i.typed || i.asksCode) emptyList()
-            else i.buttons.dropLast(1).filter { it != reply }.take(TodayLogic.room(own.size)) + i.buttons.last()
-        val sides = own + sent.map { sideButton(i, it, tone) }
-        if (sides.isNotEmpty()) foot.addView(acts.flow(sides), TodayLook.wide(Ui.dp(host, 10)))
+            else i.buttons.dropLast(1).filter { it != reply }.take(TodayLogic.room(own.size))
+        grid(foot, own + sent.map { sideButton(i, it) })
         nextUp(foot)
+    }
+
+    private fun name(o: JSONObject) = o.optString("label").ifBlank { o.optString("letter") }
+    private fun does(o: JSONObject) = (if (o.has("outcome")) o.optString("outcome") else o.optString("body").ifBlank { o.optString("sentence") })
+        .replace("**", "").replace("`", "").trim().takeIf { it != name(o) }.orEmpty()
+    private fun spoken(o: JSONObject): String {
+        val lean = o.optBoolean("lean")
+        return listOf(name(o), if (lean) "Recommended" else "", does(o), if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
+    }
+    private fun reason(o: JSONObject) = if (!o.optBoolean("lean")) "" else o.optString("reason").trim().trimEnd('.')
+
+    /** Under the item: a choice by its button's name, and what a tap on it does. */
+    private fun outcome(o: JSONObject, tone: TodayLook.Tone): View? {
+        val what = does(o)
+        if (what.isBlank() && !o.optBoolean("lean")) return null
+        return Ui.vbox(host).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS   // its button says all of it
+            addView(Ui.text(host, name(o), 16f * scale, ink, bold = true))
+            if (what.isNotBlank()) addView(Ui.text(host, what, 15f * scale, quiet))
+            if (o.optBoolean("lean")) addView(leanLine(o, tone))
+        }
+    }
+
+    private fun leanLine(o: JSONObject, tone: TodayLook.Tone) = Ui.text(host, "Recommended" + reason(o).let { if (it.isEmpty()) "" else ": ${it.replaceFirstChar { c -> c.lowercase() }}" },
+        15f * scale, skin.accent).apply { setPadding(0, Ui.dp(host, 1), 0, 0) }
+
+    /** Pictures to pick from: a list, each picture beside its words and its own button. */
+    private fun picks(i: TodayItem, pics: List<CardMedia.Media>, fill: Int, tone: TodayLook.Tone, box: LinearLayout) {
+        val opts = i.options
+        val lead = TodayLook.main(tone, dark)
+        fun pick(n: Int) = TodayLook.button(host, "Pick", if (n == fill) lead else TodayLook.side(dark).copy(body = skin.higher),
+            filled = n == fill, sp = 15f * scale, minDp = 48) { tab.answer(i, opts[n], CardAnswers.now(host)) }.apply { contentDescription = "Pick ${spoken(opts[n])}" }
+        fun words(n: Int) = Ui.vbox(host).apply {
+            addView(Ui.text(host, name(opts[n]), 16f * scale, ink, bold = true))
+            does(opts[n]).takeIf { it.isNotBlank() }?.let { addView(Ui.text(host, it, 14.5f * scale, quiet)) }
+            if (n == fill && opts[n].optBoolean("lean")) addView(leanLine(opts[n], tone))
+        }
+        opts.indices.forEach { n ->
+            box.addView(Ui.hbox(host).apply {
+                background = TodayLook.round(host, skin.high, 16f)
+                setPadding(Ui.dp(host, 10), Ui.dp(host, 10), Ui.dp(host, 12), Ui.dp(host, 10))
+                addView(CardMedia.picture(host, pal, pics[n], 10f), LinearLayout.LayoutParams(Ui.dp(host, 104), Ui.dp(host, 84)))
+                addView(words(n).apply { setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 10), 0) }, TodayLook.fill())
+                if (!large) addView(pick(n), LinearLayout.LayoutParams(Ui.dp(host, 72), ViewGroup.LayoutParams.WRAP_CONTENT))
+            }, TodayLook.wide(Ui.dp(host, if (n == 0) 20 else 8)))
+            if (large) box.addView(pick(n), TodayLook.wide(Ui.dp(host, 8)))
+        }
     }
 
     /** Every option's one picture, named by its letter, when each has exactly one: they read best next to each other. */
@@ -441,82 +557,80 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         contentDescription = if (body.isBlank()) a.optString("label") else "${a.optString("label")}. $body"
     }
 
-    /** One option: its label, in one line what it does, a star on the recommended one, and its pictures. The whole
+    /** One option: its label, what it does, why when it is the recommended one, and its pictures. The whole
      *  row is the button. */
-    private fun option(i: TodayItem, o: JSONObject, tone: TodayLook.Tone, filled: Boolean, beside: Boolean): View {
-        val name = o.optString("label").ifBlank { o.optString("letter") }
-        val label = if (beside) "Pick ${o.optString("letter").uppercase()}: $name" else name
+    private fun option(i: TodayItem, o: JSONObject, tone: TodayLook.Tone, filled: Boolean): View {
+        val name = name(o)
         val lean = o.optBoolean("lean")
         val does = (if (o.has("outcome")) o.optString("outcome") else o.optString("body").ifBlank { o.optString("sentence") }).replace("**", "").replace("`", "").trim()
             .takeIf { it != name }.orEmpty()
-        val fg = if (filled) tone.onHead else ink
-        val row = Ui.vbox(host, 18, 12).apply {
+        val lead = TodayLook.main(tone, dark)
+        val fg = if (filled) lead.onHead else ink
+        val row = Ui.vbox(host, 16, 12).apply {
             minimumHeight = Ui.dp(host, 56)
             gravity = Gravity.CENTER_VERTICAL
-            background = pal.rounded(if (filled) tone.head else 0, Ui.dpf(host, 24f), if (filled) 0 else Ui.dp(host, 2), tone.word)
-            clipToOutline = true
+            background = TodayLook.pressable(fg, TodayLook.round(host, if (filled) lead.head else skin.high, minOf(skin.radius, 18f)))
             isClickable = true
             isFocusable = true
-            TodayLook.ripple(this)
             ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
-            contentDescription = listOf(label, if (lean) "Recommended" else "", does,
+            contentDescription = listOf(name, if (lean) "Recommended" else "", does,
                 if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
             setOnClickListener { tab.answer(i, o, CardAnswers.now(host)) }
-            addView(Ui.text(host, label + if (lean) "  ⭐" else "", 18f * scale, fg, bold = true))
-            if (does.isNotBlank()) addView(Ui.text(host, does, 16f * scale, if (filled) tone.onHead else quiet).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
-            if (lean && o.optString("reason").isNotBlank()) addView(Ui.text(host, "Why: ${o.optString("reason")}", 16f * scale, if (filled) tone.onHead else quiet)
-                .apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+            addView(Ui.text(host, name, 16f * scale, fg, bold = true))
+            if (does.isNotBlank()) addView(Ui.text(host, does, 15f * scale, if (filled) lead.onHead else quiet).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+            if (lean) addView(leanLine(o, tone).apply { if (filled) setTextColor(lead.onHead) })
         }
-        if (beside) return row
         val pics = tab.answers.optionPictures(i.json, o.optString("letter"), pal, scale) ?: return row
         return Ui.vbox(host).apply { addView(pics, TodayLook.wide()); addView(row, TodayLook.wide(Ui.dp(host, 6))) }
     }
 
-    /** Only to read: it says nothing is needed, then Got it. */
+    /** Only to read: Got it, then what else fits. That nothing is needed stands beside its section's name. */
     private fun readButtons(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout, foot: LinearLayout) {
-        box.addView(Ui.text(host, "✓ Nothing for you to do", 17f * scale, quiet).apply { setPadding(0, Ui.dp(host, 18), 0, 0) })
-        foot.addView(TodayLook.button(host, "Got it", tone, filled = true, sp = 18f * scale, minDp = 56) {
+        foot.addView(TodayLook.button(host, "Got it", TodayLook.main(tone, dark), filled = true, sp = 17f * scale, minDp = 56) {
             if (i.briefing) close() else tab.gotIt(i)
         }, TodayLook.wide())
         sideButtons(i, tone, foot)
     }
 
-    /** The two or three things that fit this item, picked by the laptop, then Something else. */
+    /** The two or three things that fit this item, picked by the laptop. Something else is the box under them. */
     private fun sideButtons(i: TodayItem, tone: TodayLook.Tone, foot: LinearLayout) {
         if (i.asksCode || (i.briefing && !i.hasButtons)) return
-        foot.addView(acts.flow(i.buttons.map { sideButton(i, it, tone) }), TodayLook.wide(Ui.dp(host, 10)))
+        grid(foot, i.buttons.dropLast(1).map { sideButton(i, it) })
+    }
+
+    private fun grid(foot: LinearLayout, views: List<View>) {
+        if (views.isNotEmpty()) foot.addView(acts.flow(views), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
     }
 
     /** Whether the box shows: a code card only while the laptop takes a code, and the briefing only when it has buttons. */
     private fun takesWords(i: TodayItem) = if (i.asksCode) i.typed else !i.briefing || i.hasButtons
 
-    private fun sideButton(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone): View =
-        acts.button(i, b, sideTone(tone), 16f * scale) { askFirst(i, it) }
-
-    /** Side buttons are outlined in a quiet color, so one button leads. */
-    private fun sideTone(t: TodayLook.Tone) = t.copy(word = if (dark) 0xFFDBE5E2.toInt() else TodayLook.QUIET_LIGHT)
+    private fun sideButton(i: TodayItem, b: TodayLogic.Button): View =
+        acts.button(i, b, TodayLook.side(dark), 15f * scale, minDp = 48) { askFirst(i, it) }
 
     private fun nextUp(foot: LinearLayout) {
         val next = walk?.following?.let { tab.find(it) } ?: return
-        foot.addView(Ui.text(host, "Next: ${next.title}", 16f * scale, quiet, maxLines = 1).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
+        foot.addView(Ui.text(host, "Next: ${next.short}", 14.5f * scale, quiet, maxLines = 1).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
     }
 
-    private fun fact(text: String) = Ui.text(host, text, 16f * scale, quiet).apply { setPadding(0, Ui.dp(host, 8), 0, 0) }
+    private fun fact(text: String) = Ui.text(host, text, 15f * scale, quiet).apply { setPadding(0, Ui.dp(host, 8), 0, 0) }
 
     private fun linkRow(emoji: String, label: String, tone: TodayLook.Tone, go: () -> Unit): View = Ui.hbox(host).apply {
-        minimumHeight = Ui.dp(host, 56)
-        background = pal.rounded(tone.body, Ui.dpf(host, 16f))
-        clipToOutline = true
-        setPadding(Ui.dp(host, 14), Ui.dp(host, 8), Ui.dp(host, 14), Ui.dp(host, 8))
+        // A line like Details under it, so only buttons look like buttons.
+        minimumHeight = Ui.dp(host, 52)
+        tag = LINE
+        background = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(skin.line),
+            android.graphics.drawable.ColorDrawable(skin.sheet))).apply { setLayerInset(1, 0, Ui.dp(host, 1), 0, 0) }
+        TodayLook.ripple(this)
+        setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8))
         isClickable = true
         isFocusable = true
-        TodayLook.ripple(this)
         contentDescription = label
         ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
         setOnClickListener { go() }
         addView(Ui.text(host, emoji, 18f * scale, ink).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
-        addView(Ui.text(host, label, 17f * scale, ink, bold = true, maxLines = 3).apply { setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0) }, TodayLook.fill())
-        addView(Ui.text(host, "›", 20f * scale, tone.word))
+        addView(Ui.text(host, label, 15.5f * scale, ink, bold = true, maxLines = 3).apply { setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0) }, TodayLook.fill())
+        addView(TodayLook.chevron(host, quiet))
     }
 
     private fun md(text: String, sp: Float) = Ui.text(host, Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code,
@@ -546,7 +660,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         }
         c.hint = asking?.takeIf { it.first == i.key }?.second?.asks
             ?: if (i.typed) i.json.optJSONObject("composer")?.optString("hint")?.takeIf { it.isNotBlank() } ?: "Say or type what to do"
-            else if (i.row.step) "Say or type what to do" else "Ask for more"
+            else "Something else? Say or type it"
         return c
     }
 
@@ -595,6 +709,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private companion object {
+        /** The sheet's one side margin. */
+        const val SIDE = 20
+        /** How long a new item takes no taps. */
+        const val SETTLE_MS = 500L
+        const val LINE = "line"
         // Not the composer: the list always carries it whole, and an older copy could show a box that has closed.
         val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context")
     }

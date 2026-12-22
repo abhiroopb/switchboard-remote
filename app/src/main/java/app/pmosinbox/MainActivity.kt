@@ -55,6 +55,8 @@ class MainActivity : LockedActivity() {
     private val boxes = java.util.WeakHashMap<View, Boolean>()
     private lateinit var status: TextView
     private lateinit var header: View
+    private lateinit var headerMark: View
+    private lateinit var headerName: android.widget.TextView
     private lateinit var nav: NavigationBarView
     private val tabs = mutableListOf<Tab>()
     private var current = -1
@@ -542,18 +544,19 @@ class MainActivity : LockedActivity() {
     private fun buildShell() {
         val pal = Palette(this)
         val tablet = Ui.isTablet(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = edges }
         // 1.5.7 (rt-32c7f3a31907; Abhi, Dec 11 2026: "Theres a lot at the top and bottom here which minimizes what I
         // can view on the page itself. Cut out the extra stuff or combine into a single row"): one slim row, the name
         // and the laptop's state on one line. The wmux tab hides it and keeps only wmux's own pane bar.
-        val bar = Ui.hbox(this).apply { setPadding(dp(14), 0, dp(2), 0); minimumHeight = dp(44) }
-        bar.addView(ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null },
-            LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
-        bar.addView(Ui.text(this, getString(R.string.app_name), 17f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
-        status = Ui.text(this, "", 12f, pal.muted, maxLines = 1).apply {
+        val bar = Ui.hbox(this).apply { setPadding(dp(20), 0, dp(8), 0); minimumHeight = dp(52) }
+        headerMark = ImageView(this).apply { setImageResource(R.drawable.ic_brand); contentDescription = null }
+        bar.addView(headerMark, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        headerName = Ui.text(this, getString(R.string.app_name), 17f, pal.ink, bold = true, maxLines = 1).apply { isAccessibilityHeading = true }
+        bar.addView(headerName)
+        status = Ui.text(this, "", 13f, pal.muted, maxLines = 1).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(8), 0, 0, 0)
+            setPadding(dp(10), dp(4), 0, 0)
         }
         bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // 1.9.x (MenuPlan.HEADER_BUTTONS): Files and a gear for Settings, no menu. Refresh is a pull down, or a tap
@@ -571,6 +574,7 @@ class MainActivity : LockedActivity() {
         snackLayer = SnackLayer(this)
         snackLayer.viewTreeObserver.addOnGlobalLayoutListener { reanchor() }
         val stage = FrameLayout(this).apply {
+            setBackgroundColor(pal.bg)
             addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -586,6 +590,7 @@ class MainActivity : LockedActivity() {
         }
         nav.setOnItemReselectedListener { if (it.itemId == BarPlan.MORE) openMore() else refreshTab() }
         nav.visibility = View.GONE
+        TodayLook.nav(nav)
         if (tablet) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             (nav as NavigationRailView).menuGravity = Gravity.CENTER_VERTICAL
@@ -601,6 +606,7 @@ class MainActivity : LockedActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             // 1.9.3: the nav steps aside while the keyboard is up (KeyboardNav).
             keyboardUp = KeyboardNav.keyboardUp(bars.bottom, Ui.barInsets(insets, withIme = false).bottom, dp(100))
+            edges.foot = bars.bottom
             applyNav()
             Ui.consumed(insets)
         }
@@ -623,7 +629,7 @@ class MainActivity : LockedActivity() {
             nav.menu.clear()
             ids.forEachIndexed { n, id ->
                 val (label, icon) = when (id) {
-                    TAB_INBOX -> if (prefs.todayPage) "Today" to R.drawable.ic_inbox else "Inbox" to R.drawable.ic_inbox
+                    TAB_INBOX -> if (prefs.todayPage) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
                     TAB_LATER -> "Later" to R.drawable.ic_schedule
                     TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
                     TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
@@ -635,6 +641,7 @@ class MainActivity : LockedActivity() {
                 nav.menu.add(Menu.NONE, id, n, label).setIcon(icon)
             }
         } finally { syncingNav = false }
+        TodayLook.nav(nav)   // new item views, so their type again
         for ((id, count) in badges.toMap()) setBadge(id, count)
         // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
         // (design review). The item view carries the item's id; posted so the item views exist.
@@ -669,7 +676,11 @@ class MainActivity : LockedActivity() {
     fun setBadge(tab: Int, count: Int) {
         badges[tab] = count
         if (tab !in navIds) return
-        if (count > 0) nav.getOrCreateBadge(tab).apply { number = count; isVisible = true }
+        if (count > 0) nav.getOrCreateBadge(tab).apply {
+            number = count; isVisible = true; horizontalOffset = -dp(3)
+            val tone = TodayLook.tone(TodayLogic.Tier.URGENT, TodayLook.dark(this@MainActivity))
+            backgroundColor = tone.head; badgeTextColor = tone.onHead
+        }
         else nav.removeBadge(tab)
     }
 
@@ -767,12 +778,21 @@ class MainActivity : LockedActivity() {
     /** The nav belongs on screen (home, not setup), and the keyboard is up (1.9.3, KeyboardNav). */
     private var navWanted = false
     private var keyboardUp = false
+    val typing: Boolean get() = keyboardUp
 
     private fun applyNav() {
         if (!::nav.isInitialized) return
-        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this))) View.VISIBLE else View.GONE
+        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this)) && (!sheet || Ui.isTablet(this))) View.VISIBLE else View.GONE
         if (nav.visibility != want) nav.visibility = want
+        val skin = TodayLook.skin(TodayLook.dark(this))
+        edges.set(top = if (sheet) androidx.core.graphics.ColorUtils.compositeColors(TodayLook.SCRIM, skin.bg) else skin.bg,
+            bottom = if (sheet) skin.sheet else if (want == View.VISIBLE) TodayLook.navGround(this) else skin.bg)
     }
+
+    /** An item is open over the page: the tab bar steps aside, and the screen's edges take the sheet's colors. */
+    fun sheetUp(on: Boolean) { if (sheet != on) { sheet = on; applyNav() } }
+    private var sheet = false
+    private val edges = TodayLook.Edges()
 
     fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
 
@@ -780,6 +800,7 @@ class MainActivity : LockedActivity() {
         if (tabs.isEmpty() || syncingNav) return
         light(n)
         header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
+        nameHeader(n)
         if (n == current) { tabs[n].shown(); return }
         if (current >= 0) tabs[current].hidden()
         current = n
@@ -787,6 +808,15 @@ class MainActivity : LockedActivity() {
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
+    }
+
+    /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
+    private fun nameHeader(tab: Int) {
+        val name = if (!prefs.todayPage) "" else when (tab) { TAB_COS -> "CoS"; TAB_WORKERS -> "Workers"; TAB_NUDGES -> "Nudges"; else -> "" }
+        headerMark.visibility = if (name.isEmpty()) View.VISIBLE else View.GONE
+        headerName.text = name.ifEmpty { getString(R.string.app_name) }
+        headerName.textSize = if (name.isEmpty()) 17f else 30f
+        headerName.typeface = TodayLook.face(this, if (name.isEmpty()) 600 else 700)
     }
 
     /** The place in the bar for a tab: its own, or More. */
@@ -801,7 +831,7 @@ class MainActivity : LockedActivity() {
         if (current >= 0) tabs[current].hidden()
         current = -1
         setupShown = true
-        if (::header.isInitialized) header.visibility = View.VISIBLE
+        if (::header.isInitialized) { header.visibility = View.VISIBLE; nameHeader(-1) }
         navWanted = false
         applyNav()
         content.removeAllViews()

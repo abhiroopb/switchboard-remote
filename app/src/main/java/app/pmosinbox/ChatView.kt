@@ -80,7 +80,7 @@ class ChatView(
     private val typingText = Ui.text(host, "", 14f, Palette(host).muted)
     private val dots = List(3) { View(host) }
     private val dotAnims = mutableListOf<android.animation.ObjectAnimator>()
-    private val content = Ui.vbox(host, 12, 4)
+    private val content = Ui.vbox(host, 16, 4)
     private val scroll = ScrollView(host)
     /** 1.9.x (rt-97a3351c23b0): pull down at the top of the chat to refresh, now that the header has no Refresh. */
     private val pull = SwipeRefreshLayout(host)
@@ -150,13 +150,17 @@ class ChatView(
     private val poller = Poller(host, "chat-poll", feedPath, { render(it, cached = false) }, { problem(it) },
         if (goneText == null) null else ({ markGone() }))
 
+    /** Chat folds (<details> blocks) open on this screen, kept across a redraw. It stays above init, which already draws
+     *  the saved chat: below it, a saved chat with a fold stopped the app at every start. */
+    private val openFolds = HashSet<String>()
+
     init {
         val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
         if (header != null) root.addView(header)
         status.apply {
             textSize = 13f
             setTextColor(pal.muted)
-            setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6))
+            setPadding(Ui.dp(host, 20), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6))
             text = "$name · Connecting…"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -580,7 +584,7 @@ class ChatView(
         jumpBadge.apply {
             textSize = 11f
             setTextColor(pal.onAccent)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = TodayLook.face(host, 600)
             gravity = Gravity.CENTER
             minWidth = Ui.dp(host, 20)
             minHeight = Ui.dp(host, 20)
@@ -834,9 +838,6 @@ class ChatView(
         else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))
         return wrap
     }
-
-    /** Chat folds (<details> blocks) open on this screen, kept across a redraw. */
-    private val openFolds = HashSet<String>()
 
     private fun md(text: String, sp: Float, color: Int) = TextView(host).apply {
         this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)

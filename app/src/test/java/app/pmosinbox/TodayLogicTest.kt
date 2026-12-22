@@ -325,19 +325,45 @@ class TodayLogicTest {
 
     @Test fun everyWordReadsOnItsBackground() {
         for (dark in listOf(true, false)) {
-            val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
-            val quiet = if (dark) TodayLook.QUIET_DARK else TodayLook.QUIET_LIGHT
+            val s = TodayLook.skin(dark)
+            for ((name, g) in listOf("page" to s.bg, "card" to s.surface, "sheet" to s.sheet, "button" to s.high)) {
+                assertTrue("ink on $name, dark=$dark", contrast(s.ink, g) >= 7.0)
+                assertTrue("quiet on $name, dark=$dark ${contrast(s.quiet, g)}", contrast(s.quiet, g) >= 4.5)
+            }
+            assertTrue("accent, dark=$dark", contrast(s.onAccent, s.accent) >= 4.5)
+            assertTrue("text box edge, dark=$dark ${contrast(TodayLook.edge(dark), s.sheet)}", contrast(TodayLook.edge(dark), s.sheet) >= 3.0)
             for ((name, t) in Tier.values().map { it.id to TodayLook.tone(it, dark) } + ("brief" to TodayLook.brief(dark))) {
                 assertTrue("$name head, dark=$dark", contrast(t.onHead, t.head) >= 4.5)
-                assertTrue("$name word, dark=$dark", contrast(t.word, t.body) >= 4.5)
-                assertTrue("$name title, dark=$dark", contrast(ink, t.body) >= 7.0)
-                assertTrue("$name line, dark=$dark", contrast(quiet, t.body) >= 4.5)
+                for (g in listOf(t.body, s.bg, s.surface, s.sheet, s.high)) assertTrue("$name word, dark=$dark ${contrast(t.word, g)}", contrast(t.word, g) >= 4.5)
+                assertTrue("$name title, dark=$dark", contrast(s.ink, t.body) >= 7.0)
             }
         }
     }
 
-    @Test fun thePageSectionsHaveTheirOwnShapes() {
-        val shapes = TodayLogic.PAGE.map { TodayLook.shape(it) }
-        assertEquals(shapes.size, shapes.toSet().size)
+    /** Material's own parts read colors.xml and the app's read TodayLook: one scale, written twice, so they must agree. */
+    @Test fun theThemeHasTheSameColorsAsTheLook() {
+        for ((dir, dark) in listOf("values" to false, "values-night" to true)) {
+            val xml = java.io.File("src/main/res/$dir/colors.xml").readText()
+            fun color(name: String) = Regex("name=\"$name\">#([0-9A-Fa-f]{6})<").find(xml)!!.groupValues[1].uppercase()
+            val s = TodayLook.skin(dark)
+            for ((name, c) in listOf("md_background" to s.bg, "md_surface" to s.bg, "md_surface_container_low" to s.surface,
+                "md_surface_container_high" to s.high, "md_surface_container_highest" to s.higher, "md_outline_variant" to s.line,
+                "md_on_surface" to s.ink, "md_on_surface_variant" to s.quiet, "md_primary" to s.accent, "md_on_primary" to s.onAccent,
+                "md_outline" to TodayLook.edge(dark)))
+                assertEquals("$dir $name", "%06X".format(c and 0xFFFFFF), color(name))
+        }
+    }
+
+    @Test fun aNoteTakesTheAppsColors() {
+        assertTrue(TodayLook.noteCss(true).contains("--bg:#0f1113"))
+        assertTrue(TodayLook.noteCss(false).contains("--card:#ffffff"))
+        assertTrue(TodayLook.noteCss(true).contains("url(/switchboard-font.ttf)"))
+        assertTrue(TodayLook.noteCss(true).contains("font-display:swap"))   // the words show before the font is in
+    }
+
+    /** ChatView draws the saved chat in init, and Kotlin sets fields in the order they are written. */
+    @Test fun openFoldsExistBeforeTheSavedChatIsDrawn() {
+        val src = java.io.File("src/main/java/app/pmosinbox/ChatView.kt").readText()
+        assertTrue(src.indexOf("private val openFolds") in 1 until src.indexOf("    init {"))
     }
 }

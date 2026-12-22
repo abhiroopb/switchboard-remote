@@ -21,6 +21,7 @@ object PreviewData {
         prefs.inboxCookie = "preview"
         prefs.lockEnabled = false
         prefs.lastOkAt = System.currentTimeMillis()
+        prefs.todayPage = !java.io.File(context.filesDir, "old-tabs").isFile   // pictures of the older screens
         val app = context.applicationContext
         appContext = app
         Api.preview = object : Api.Preview {
@@ -30,7 +31,13 @@ object PreviewData {
                 path.startsWith("/api/today") -> TodayPreview.get(app, path)     // 2.0.0 Today page, after the mail routes
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
-                path.startsWith("/api/cos") -> cos().put("mode", previewCosMode())
+                path.startsWith("/api/cos") -> cos().put("mode", previewCosMode()).apply {
+                    // files/today-variant "dialog": CoS waits on a permission dialog at the laptop
+                    if (try { java.io.File(app.filesDir, "today-variant").readText().trim() == "dialog" } catch (e: Exception) { false })
+                        put("dialog", JSONObject().put("id", "dlg-preview").put("question", "Allow the worker to read the shed folder?").put("cursor", 0)
+                            .put("options", JSONArray().put("Yes").put("Yes, and don't ask again").put("No"))
+                            .put("phone_ok", JSONArray().put(true).put(false).put(true)))
+                }
                 path.startsWith("/api/modes") -> previewModes()
                 path.startsWith("/api/session/older") -> older("s")
                 path.startsWith("/api/session") -> session()
@@ -93,23 +100,44 @@ object PreviewData {
                 path.startsWith("/api/upload/") -> "image/jpeg" to sampleImage(path.contains("thumb"))
                 path.startsWith("/view.css") -> "text/css; charset=utf-8" to VIEW_CSS.toByteArray()
                 path.startsWith("/view?") -> "text/html; charset=utf-8" to NOTE_PAGE.toByteArray()
-                path.startsWith("/file?") -> "image/jpeg" to sampleImage(false)
+                path.startsWith("/file?") -> "image/jpeg" to sampleImage(false, path.substringAfter("logo-", "a").take(1))
                 else -> null
             }
         }
     }
 
     /** An invented picture for attached-image previews: a sky, a hill and a sun. */
-    private fun sampleImage(thumb: Boolean): ByteArray {
+    private fun sampleImage(thumb: Boolean, which: String = "a"): ByteArray {
         val w = if (thumb) 240 else 1200
         val h = if (thumb) 180 else 900
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        c.drawColor(0xFF9FD3F0.toInt())
-        p.color = 0xFFF5C542.toInt(); c.drawCircle(w * 0.75f, h * 0.3f, h * 0.12f, p)
-        p.color = 0xFF4E8A5B.toInt(); c.drawOval(-w * 0.2f, h * 0.55f, w * 0.9f, h * 1.5f, p)
-        p.color = 0xFF2F6B4F.toInt(); c.drawOval(w * 0.4f, h * 0.65f, w * 1.3f, h * 1.6f, p)
+        when (which) {
+            "b" -> {   // a low sun behind trees
+                c.drawColor(0xFFF3B27A.toInt())
+                p.color = 0xFFFCE3A1.toInt(); c.drawCircle(w * 0.5f, h * 0.52f, h * 0.27f, p)
+                p.color = 0xFF7A4B3A.toInt(); c.drawOval(-w * 0.1f, h * 0.68f, w * 1.1f, h * 1.6f, p)
+                p.color = 0xFF3F2A2B.toInt()
+                for (x in listOf(0.12f, 0.24f, 0.78f, 0.9f)) {
+                    c.drawRect(w * x - w * 0.008f, h * 0.5f, w * x + w * 0.008f, h * 0.8f, p)
+                    c.drawOval(w * x - w * 0.055f, h * 0.24f, w * x + w * 0.055f, h * 0.64f, p)
+                }
+            }
+            "c" -> {   // shade under one big tree
+                c.drawColor(0xFF6E9C93.toInt())
+                p.color = 0xFF35605A.toInt(); c.drawOval(-w * 0.3f, h * 0.62f, w * 1.2f, h * 1.7f, p)
+                p.color = 0xFF1F3D3A.toInt(); c.drawRect(w * 0.6f, h * 0.4f, w * 0.65f, h * 0.85f, p)
+                c.drawCircle(w * 0.52f, h * 0.36f, h * 0.24f, p); c.drawCircle(w * 0.72f, h * 0.34f, h * 0.27f, p)
+                c.drawCircle(w * 0.62f, h * 0.2f, h * 0.22f, p)
+            }
+            else -> {
+                c.drawColor(0xFF9FD3F0.toInt())
+                p.color = 0xFFF5C542.toInt(); c.drawCircle(w * 0.75f, h * 0.3f, h * 0.12f, p)
+                p.color = 0xFF4E8A5B.toInt(); c.drawOval(-w * 0.2f, h * 0.55f, w * 0.9f, h * 1.5f, p)
+                p.color = 0xFF2F6B4F.toInt(); c.drawOval(w * 0.4f, h * 0.65f, w * 1.3f, h * 1.6f, p)
+            }
+        }
         val out = java.io.ByteArrayOutputStream()
         bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
         return out.toByteArray()

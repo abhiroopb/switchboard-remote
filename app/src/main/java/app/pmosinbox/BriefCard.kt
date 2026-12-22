@@ -246,7 +246,8 @@ object BriefCard {
 
     private fun bullet(ctx: Context, pal: Palette, text: String, scale: Float, onLink: (String) -> Unit): View {
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(ctx, 4), 0, 0) }
-        row.addView(Ui.text(ctx, "•", 16f * scale, pal.ink).apply {
+        row.addView(Ui.text(ctx, "•", 16f * scale, pal.muted).apply {
+            typeface = android.graphics.Typeface.DEFAULT
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(Ui.dp(ctx, 16), ViewGroup.LayoutParams.WRAP_CONTENT))
         row.addView(Ui.text(ctx, md(ctx, pal, text, onLink), 16f * scale, pal.ink).apply {

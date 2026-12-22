@@ -15,6 +15,7 @@ import java.time.ZonedDateTime
  * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late), "bare"
  * (a message step with no buttons), "code" and "codeshut" (a sign-in code card while the laptop takes one, and after),
  * "newer" (another message came in on the first item, so it has a new key),
+ * "look" (the page the 2.0.0 look is judged on: short titles, one long one, four buttons),
  * "mail" (three filed emails, still to read) and "moved" (the same three once they are Handled).
  */
 object TodayPreview {
@@ -30,7 +31,7 @@ object TodayPreview {
         if (v == "offline") throw java.net.ConnectException("preview: no laptop")
         if (path.startsWith("/api/today/item")) {
             val key = java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8")
-            val card = all().firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
+            val card = (if (v == "look") look() else all()).firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
             return JSONObject().put("ok", true).put("card", card.apply { remove("lite"); put("details", LONG) })
         }
         if (path.startsWith("/api/today/handled")) {
@@ -40,7 +41,7 @@ object TodayPreview {
             val from = q("offset").toIntOrNull() ?: 0
             return JSONObject().put("total", rows.size).put("items", JSONArray(rows.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
         }
-        val left = all().filter { i ->
+        val left = (if (v == "look") look() else all()).filter { i ->
             val tier = i.optString("tier")
             i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
                 "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved" -> i.optString("key").startsWith("m:")
@@ -87,7 +88,7 @@ object TodayPreview {
     }
 
     /** The key names one of the items here, not one of the old Inbox preview's. */
-    fun owns(body: JSONObject): Boolean = all().any { it.optString("key") == body.optString("key") }
+    fun owns(body: JSONObject): Boolean = (look() + all()).any { it.optString("key") == body.optString("key") }
 
     private fun take(key: String) { if (gone.add(key)) version++ }
 
@@ -174,6 +175,30 @@ object TodayPreview {
             btn("was-me", "That was me"), btn("not-me", "Not me")),
     )
 
+    private fun JSONObject.short(s: String) = put("short", s)
+
+    /** The page the look is judged on: titles as long as real ones, with the laptop's short form where it has one. */
+    private fun look(): List<JSONObject> {
+        val by = all().associateBy { it.optString("key") }
+        fun of(key: String) = by.getValue(key)
+        return listOf(
+            of("n:dinner").short("Kiran: dinner Thursday?").put("why", "Kiran is waiting"),
+            of("a:lamp").short("Desk lamp, $38.40"),
+            of("q:logo").short("Garden page picture"),
+            of("q:train").short("Saturday train to Port Alder"),
+            of("t:card").short("Renew the library card"),
+            card("t:form", "todo", "todo", "✍️", "Sign the storage form for Port Alder and send it back to Leo Park", "Leo Park is waiting",
+                "Leo needs the signed form before the storage office closes on Friday. The form is filled in, so only your signature is missing.",
+                "The form came in on Monday", "Your name, dates and unit number are filled in")
+                .put("due_at", at(3, 23, 59)).put("type", "message").put("message", "msg:gmail:preview4").put("source", "Email")
+                .put("actions", list(act("done", "Done", "Marks it done."), act("do_later", "Do later", "Puts it in Later.")))
+                .put("buttons", list(btn("reply", "Have a reply drafted"), btn("calendar", "Put it on my calendar"), btn("else", "Something else", "What should happen with this?"))),
+            of("d:train").short("Three quiet cafes near the station"),
+            of("n:parcel").short("Alder and Pine parcel shipped"),
+            of("n:day"),
+            of("d:garden").short("Watering plan is ready"),
+        ) + by.values.filter { it.optString("tier") == "later" }
+    }
     /** The Handled page: three to look at, then enough to page through. */
     private fun handled(): List<JSONObject> = (listOf(
         filed("m:order", "🧾", "Your order from Fern and Kettle", "Archived in Receipts", "Two bags of coffee, delivered Tuesday.",

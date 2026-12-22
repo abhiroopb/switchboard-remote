@@ -1,5 +1,6 @@
 package app.pmosinbox
 
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -24,11 +25,28 @@ object Render {
         }
     }
 
+    /** A list's bullet or number, as wide as the indent of its wrapped lines, so every line starts at one edge. The bullet
+     *  is the system font's round one. */
+    private class Marker(private val width: Int, private val mark: String) : android.text.style.ReplacementSpan() {
+        private fun Paint.own(): Paint = if (mark == "•") Paint(this).apply { typeface = Typeface.SANS_SERIF } else this
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return maxOf(width, kotlin.math.ceil(paint.own().measureText("$mark ")).toInt())
+        }
+        override fun draw(canvas: android.graphics.Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) =
+            canvas.drawText(mark, x, y.toFloat(), paint.own())
+    }
+
     fun markdown(src: String, onLink: (String) -> Unit, linkColor: Int, codeBg: Int, dp: Float): CharSequence {
         val out = SpannableStringBuilder()
         val blocks = Markdown.parse(src)
         blocks.forEachIndexed { n, block ->
-            if (n > 0) out.append(if (block is Markdown.Block.Item && blocks[n - 1] is Markdown.Block.Item) "\n" else "\n\n")
+            if (n > 0) {
+                val gap = !(block is Markdown.Block.Item && blocks[n - 1] is Markdown.Block.Item)
+                out.append(if (gap) "\n\n" else "\n")
+                // Half a line between paragraphs. A copy still has the whole empty line.
+                if (gap) out.setSpan(RelativeSizeSpan(0.5f), out.length - 1, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             val start = out.length
             when (block) {
                 is Markdown.Block.Heading -> {
@@ -42,7 +60,8 @@ object Render {
                     out.append(block.marker).append(" ")
                     inline(out, block.inline, onLink, linkColor, codeBg)
                     val indent = ((block.depth * 16 + 4) * dp).toInt()
-                    val hang = (14 * dp).toInt()
+                    val hang = ((if (block.marker.length > 1) 22 else 16) * dp).toInt()
+                    out.setSpan(Marker(hang, block.marker), start, start + block.marker.length + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     out.setSpan(LeadingMarginSpan.Standard(indent, indent + hang), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 is Markdown.Block.Code -> {
@@ -82,7 +101,8 @@ object Render {
             when (s.style) {
                 Markdown.Style.BOLD -> out.setSpan(StyleSpan(Typeface.BOLD), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 Markdown.Style.ITALIC -> out.setSpan(StyleSpan(Typeface.ITALIC), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                Markdown.Style.CODE -> {
+                // A file's name is a link in the page's own type. Code stays code.
+                Markdown.Style.CODE -> if (inl.spans.none { it.style == Markdown.Style.LINK && it.start == s.start && it.end == s.end }) {
                     out.setSpan(TypefaceSpan("monospace"), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     out.setSpan(BackgroundColorSpan(codeBg), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }

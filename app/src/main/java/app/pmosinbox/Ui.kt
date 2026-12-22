@@ -2,7 +2,6 @@ package app.pmosinbox
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,8 +17,8 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 
 /**
- * Switchboard 1.2 colors and type: Material 3 roles from the theme (brand teal and gold, day and night), plus the
- * three state colors for workers. Every screen reads color through here so dark and light stay consistent.
+ * Colors and type for every screen: the neutral scale from TodayLook and the Material 3 roles from the theme, plus the
+ * three state colors for workers. Gold means something waits on him, so an ordinary second button is neutral. Every screen reads color through here so dark and light stay consistent.
  */
 class Palette(private val context: Context) {
     val night = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -27,25 +26,29 @@ class Palette(private val context: Context) {
     private fun attr(id: Int) = MaterialColors.getColor(context, id, 0)
     private fun res(id: Int) = ContextCompat.getColor(context, id)
 
-    val bg get() = attr(android.R.attr.colorBackground)
-    val surface get() = attr(com.google.android.material.R.attr.colorSurface)
-    val card get() = attr(com.google.android.material.R.attr.colorSurfaceContainerLow)
-    val cardHigh get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHigh)
-    val ink get() = attr(com.google.android.material.R.attr.colorOnSurface)
-    val muted get() = attr(com.google.android.material.R.attr.colorOnSurfaceVariant)
-    val line get() = attr(com.google.android.material.R.attr.colorOutlineVariant)
-    val accent get() = attr(androidx.appcompat.R.attr.colorPrimary)
-    val onAccent get() = attr(com.google.android.material.R.attr.colorOnPrimary)
+    private val skin = TodayLook.skin(night)
+    val bg get() = skin.bg
+    val surface get() = skin.bg
+    val card get() = skin.surface
+    val cardHigh get() = skin.high
+    val ink get() = skin.ink
+    val muted get() = skin.quiet
+    val line get() = skin.line
+    val accent get() = skin.accent
+    val onAccent get() = skin.onAccent
     val accentContainer get() = attr(com.google.android.material.R.attr.colorPrimaryContainer)
     val onAccentContainer get() = attr(com.google.android.material.R.attr.colorOnPrimaryContainer)
-    val gold get() = attr(com.google.android.material.R.attr.colorSecondary)
-    val goldContainer get() = attr(com.google.android.material.R.attr.colorSecondaryContainer)
-    val onGoldContainer get() = attr(com.google.android.material.R.attr.colorOnSecondaryContainer)
+    private val waits = TodayLook.tone(TodayLogic.Tier.TODO, night)
+    val gold get() = waits.word
+    val goldContainer get() = waits.body
+    val onGoldContainer get() = waits.word
+    /** Red words for an account alert, on a card. */
+    val alarm get() = TodayLook.tone(TodayLogic.Tier.URGENT, night).word
     val error get() = attr(androidx.appcompat.R.attr.colorError)
     val mine get() = res(R.color.chat_mine)
     val mineInk get() = res(R.color.chat_mine_ink)
     val report get() = res(R.color.chat_report)
-    val code get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHighest)
+    val code get() = skin.high
     val running get() = res(R.color.state_running)
     val waiting get() = res(R.color.state_waiting)
     val idle get() = res(R.color.state_idle)
@@ -100,22 +103,32 @@ object Ui {
             text = value
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             setTextColor(color)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = TodayLook.face(c, if (bold) 600 else 400)
             if (maxLines > 0) {
                 this.maxLines = maxLines
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
         }
 
-    /** A Material 3 filled card on the low surface, 16 dp corners, no shadow. */
+    /** A filled card on the low surface, with the look's corners and no shadow. */
     fun card(c: Context, pal: Palette): MaterialCardView = MaterialCardView(c).apply {
-        radius = dpf(c, 16f)
+        radius = dpf(c, TodayLook.skin(TodayLook.dark(c)).radius)
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(pal.card)
         useCompatPadding = false
         isClickable = true
         isFocusable = true
+    }
+
+    /** One card that holds a list of rows, with a hair between them. */
+    fun group(c: Context): LinearLayout = vbox(c).apply {
+        val skin = TodayLook.skin(TodayLook.dark(c))
+        background = TodayLook.round(c, skin.surface, skin.radius)
+        clipToOutline = true
+        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        dividerDrawable = GradientDrawable().apply { setColor(skin.line); setSize(0, dp(c, 1)) }
+        dividerPadding = dp(c, 16)
     }
 
     fun vbox(c: Context, padH: Int = 0, padV: Int = 0) = LinearLayout(c).apply {
@@ -129,19 +142,19 @@ object Ui {
     fun button(c: Context, label: String, style: String = "tonal", icon: Int = 0, compact: Boolean = false,
                onClick: (View) -> Unit): MaterialButton {
         val attr = when (style) {
-            "outlined" -> com.google.android.material.R.attr.materialButtonOutlinedStyle
             "text" -> androidx.appcompat.R.attr.borderlessButtonStyle
-            else -> 0   // filled; tonal is filled with the secondary-container colors (M3 tonal button)
+            else -> 0   // filled; "tonal" and "outlined" are the one neutral second button
         }
         val b = if (attr == 0) MaterialButton(c) else MaterialButton(c, null, attr)
-        if (style == "tonal") {
+        if (style == "tonal" || style == "outlined") {
             val pal = Palette(c)
-            b.backgroundTintList = tint(pal.goldContainer)
-            b.setTextColor(pal.onGoldContainer)
-            b.iconTint = tint(pal.onGoldContainer)
+            b.backgroundTintList = tint(pal.cardHigh)
+            b.setTextColor(pal.ink)
+            b.iconTint = tint(pal.ink)
         }
         b.text = label
         b.isAllCaps = false
+        b.typeface = TodayLook.face(c, 600)
         if (compact) {
             // Standard Material 3 size (the owner, Dec 9 2026, on the Tab: the inbox buttons were "weirdly too big"):
             // a 40 dp button inside the default 48 dp touch area, label 14 sp, standard padding.
@@ -165,6 +178,7 @@ object Ui {
     fun iconButton(c: Context, icon: Int, label: String, onClick: (View) -> Unit): MaterialButton =
         MaterialButton(c, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
             setIconResource(icon)
+            iconTint = tint(Palette(c).muted)
             contentDescription = label
             tooltipText = label
             minWidth = touch(c)
@@ -174,12 +188,26 @@ object Ui {
             setOnClickListener(onClick)
         }
 
+    /** A card's three-dot button at the end of its top row. It reaches into the card's own padding, so the row keeps the
+     *  height of its words. Android gives a view no touch outside its parent, so the card passes on the ones that land there. */
+    fun corner(top: LinearLayout, dots: View) {
+        val c = top.context
+        top.addView(dots, LinearLayout.LayoutParams(touch(c), touch(c)).apply {
+            topMargin = -dp(c, 12); bottomMargin = -dp(c, 12); marginEnd = -dp(c, 12) })
+        dots.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val card = top.parent as? ViewGroup ?: return@addOnLayoutChangeListener
+            val area = android.graphics.Rect(0, 0, v.width, v.height)
+            card.offsetDescendantRectToMyCoords(v, area)
+            card.touchDelegate = android.view.TouchDelegate(area, v)
+        }
+    }
+
     /** A small rounded label: a state, a "Lean" marker, a count. */
     fun pill(c: Context, value: String, bg: Int, fg: Int): TextView = TextView(c).apply {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextColor(fg)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = TodayLook.face(c, 600)
         background = GradientDrawable().apply { setColor(bg); cornerRadius = dpf(c, 8f) }
         setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 2))
     }
@@ -236,7 +264,7 @@ object Ui {
         val pill = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            background = pal.rounded(pal.cardHigh, dpf(c, 24f))
+            background = TodayLook.field(c)
             setPadding(dp(c, 2), 0, dp(c, 2), 0)
             minimumHeight = touch(c)
         }
@@ -253,7 +281,7 @@ object Ui {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 6))
+            setPadding(dp(c, 16), dp(c, 4), dp(c, 12), dp(c, 6))
         }
         row.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(send, LinearLayout.LayoutParams(touch(c), touch(c)).apply { marginStart = dp(c, 6) })
@@ -262,7 +290,7 @@ object Ui {
 
     /** A composer button's icon at full size (1.5.8; Abhi, Dec 11 2026: "The image and mic icons are oddly small"):
      *  a 24 dp icon centred in a 48 dp target, like send. In the old 44 dp slot Material shrank it to about 17 dp. */
-    private fun fullIcon(c: Context, v: View) {
+    fun fullIcon(c: Context, v: View) {
         val b = v as? MaterialButton ?: return
         b.iconSize = dp(c, 24)
         b.iconPadding = 0

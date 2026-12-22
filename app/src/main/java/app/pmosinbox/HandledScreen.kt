@@ -23,7 +23,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     private val list = Ui.vbox(host)
     private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
-    private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setOnRefreshListener { tab.refresh() } }
+    private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(Palette(host).accent); setOnRefreshListener { tab.refresh() } }
     private val box = EditText(host).apply {
         hint = "Search handled"
         contentDescription = "Search handled"
@@ -31,10 +31,18 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         imeOptions = EditorInfo.IME_ACTION_SEARCH
         isSingleLine = true
         minHeight = Ui.touch(host)
+        val pal = Palette(host)
+        setTextColor(pal.ink)
+        setHintTextColor(pal.muted)
+        background = TodayLook.field(host)
+        setPadding(Ui.dp(host, 14), 0, Ui.dp(host, 14), 0)
+        setCompoundDrawablesRelative(androidx.core.content.ContextCompat.getDrawable(host, R.drawable.ic_search)?.mutate()?.apply {
+            setTint(pal.muted); val d = Ui.dp(host, 22); setBounds(0, 0, d, d) }, null, null, null)
+        compoundDrawablePadding = Ui.dp(host, 10)
         filters = arrayOf(android.text.InputFilter.LengthFilter(100))   // what the laptop reads
     }
     val view = Ui.vbox(host).apply {
-        addView(box, TodayLook.wide().apply { marginStart = Ui.dp(host, 18); marginEnd = Ui.dp(host, 18); bottomMargin = Ui.dp(host, 8) })
+        addView(box, TodayLook.wide().apply { marginStart = Ui.dp(host, 16); marginEnd = Ui.dp(host, 16); bottomMargin = Ui.dp(host, 8) })
         addView(swipe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
@@ -112,33 +120,45 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)
         box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f * host.prefs.textPercent / 100f)
         list.removeAllViews()
-        if (problem.isNotEmpty()) {
-            list.addView(tab.plain(if (items.isEmpty()) problem else "$problem This list may be old."))
-            list.addView(pill("Try again", tone) { reload() }, pillPlace())
-        } else if (items.isEmpty()) list.addView(tab.plain(when {
-            !loaded -> "Loading…"
-            search.isNotEmpty() -> "Nothing handled in the last 30 days matches \"$search\"."
-            else -> "Nothing has been handled yet. What closes shows here for 30 days, with the reason."
-        }))
+        if (problem.isNotEmpty() && items.isEmpty() && loading) list.addView(tab.plain("Loading…"), TodayLook.wide())
+        else if (problem.isNotEmpty() && items.isEmpty()) list.addView(tab.trouble(problem) { reload() }, TodayLook.wide())
+        else if (problem.isNotEmpty()) {
+            list.addView(tab.plain("$problem This list may be old."))
+            list.addView(more("Try again") { reload() }, morePlace())
+        } else if (items.isEmpty()) list.addView(when {
+            !loaded -> tab.plain("Loading…")
+            search.isNotEmpty() -> tab.middle("🔎", "No match", "Nothing handled in the last 30 days matches \"$search\".")
+            else -> tab.middle("🗂️", "Nothing handled yet", "What closes shows here for 30 days, with the reason.")
+        }, TodayLook.wide())
         for ((name, rows) in ListGroups.days(items, System.currentTimeMillis(), tab.zone) { TodayApi.time(it.json.optJSONObject("closed")?.optString("at").orEmpty()) })
-            list.addView(tab.group(name, 0, tone, rows.map { row(it, tone) }), tab.gap())
+            list.addView(tab.group(name, 0, tone, rows) { it, on -> row(it, tone, on) }, tab.gap())
         if (items.isNotEmpty() && items.size < total)
-            list.addView(pill(if (loading) "Loading…" else "Show more", tone) { if (!loading) load(items.size, PAGE) }, pillPlace())
+            list.addView(more(if (loading) "Loading…" else "Show more") { if (!loading) load(items.size, PAGE) }, morePlace())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
     }
 
-    private fun row(item: TodayItem, tone: TodayLook.Tone): View {
+    private fun row(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
         val main = TodayLogic.handledMain(item.buttons)
-        val button = main?.let { b -> acts.button(item, b, tone, 16f * host.prefs.textPercent / 100f) { tab.openItem(item) } }
-            ?.apply { contentDescription = "${main.label}: ${item.title}" }
-        return tab.rowView(item, tone, item.handledLine, button)
+        val button = main?.let { b -> acts.button(item, b, TodayLook.side(TodayLook.dark(host)), 15f * host.prefs.textPercent / 100f) { tab.openItem(item) } }
+            ?.apply {
+                contentDescription = "${main.label}: ${item.title}"
+                // Teal words level with the title: a filled button on every row would shout on a page that is only a record.
+                (this as? android.widget.TextView)?.apply {
+                    setTextColor(TodayLook.skin(TodayLook.dark(host)).accent)
+                    gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+                    setPadding(0, 0, Ui.dp(host, 12), 0)
+                    background = null
+                    TodayLook.ripple(this)
+                }
+            }
+        return tab.rowView(item, tone, on, item.handledLine, button)
     }
 
-    private fun pill(label: String, tone: TodayLook.Tone, go: () -> Unit) =
-        TodayLook.button(host, label, tone, filled = false, sp = 16f * host.prefs.textPercent / 100f) { go() }
+    private fun more(label: String, go: () -> Unit) =
+        TodayLook.button(host, label, TodayLook.side(TodayLook.dark(host)), filled = false, sp = 16f * host.prefs.textPercent / 100f) { go() }
 
-    private fun pillPlace() = TodayLook.wrap().apply { marginStart = Ui.dp(host, 18); topMargin = Ui.dp(host, 8) }
+    private fun morePlace() = TodayLook.wide().apply { marginStart = Ui.dp(host, 16); marginEnd = Ui.dp(host, 16); bottomMargin = Ui.dp(host, 12) }
 
     private companion object {
         const val PAGE = 50

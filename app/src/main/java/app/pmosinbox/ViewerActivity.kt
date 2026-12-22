@@ -144,7 +144,7 @@ class ViewerActivity : LockedActivity() {
         bar.addView(TextView(this).apply {
             text = intent.getStringExtra(EXTRA_NAME) ?: ""
             textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = TodayLook.face(context, 600)
             setTextColor(pal.ink)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
@@ -254,6 +254,7 @@ class ViewerActivity : LockedActivity() {
 
     private fun showPage(url: String) {
         val w = CommentWebView(this)
+        w.setBackgroundColor(Palette(this).bg)   // no white flash while the page loads
         if (intent.getStringExtra(EXTRA_KIND) == "note") {
             w.onComment = { mode -> commentOnSelection(mode) }
             w.canComment = { isMarkdownView(w.url) }
@@ -286,8 +287,11 @@ class ViewerActivity : LockedActivity() {
                 if (u.scheme == "data") return null
                 if (request.method != "GET" || !LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port)) return refused()
                 val path = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
+                if (path == TodayLook.NOTE_FONT) return WebResourceResponse("font/ttf", null, 200, "OK", emptyMap(),
+                    resources.openRawResource(R.font.hanken_grotesk))
                 return try {
-                    val (type, bytes) = api.getBytes(path, 16 * 1024 * 1024)
+                    val (type, got) = api.getBytes(path, 16 * 1024 * 1024)
+                    val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
                     WebResourceResponse(mime, charset, 200, "OK", mapOf("Cache-Control" to "no-store"), bytes.inputStream())

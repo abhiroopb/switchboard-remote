@@ -255,6 +255,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     private fun seg(label: String, id: String): MaterialButton =
         MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             this.id = View.generateViewId()
+            TodayLook.segment(this)
             text = label
             isAllCaps = false
             textSize = 14f
@@ -829,9 +830,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val age = item.optString("age")
         if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, if (item.optBoolean("overdue")) pal.error else pal.muted,
             bold = item.optBoolean("overdue")))
-        if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }.apply {
-            iconTint = Ui.tint(pal.muted)
-        })
+        if (canSwipe(item)) Ui.corner(top, Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) })
         body.addView(top)
         if (compact) {
             body.addView(Ui.text(host, mdText(item.optString("title").ifBlank { situation(item) ?: item.optString("ask") }), 15f * scale,
@@ -1028,7 +1027,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             text = MoreLink.label(false)
             textSize = 14f * scale
             setTextColor(ink)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = TodayLook.face(host, 600)
             includeFontPadding = body.includeFontPadding
             setPadding(0, Ui.dp(host, MoreLink.GAP_DP), 0, 0)
             contentDescription = MoreLink.spoken(false)
@@ -1422,7 +1421,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         return col
     }
 
-    private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
+    private fun section(text: String) = Ui.text(host, text, 16f * scale, pal.ink, bold = true).apply {
         setPadding(0, Ui.dp(host, 22), 0, Ui.dp(host, 0))
         isAccessibilityHeading = true
     }

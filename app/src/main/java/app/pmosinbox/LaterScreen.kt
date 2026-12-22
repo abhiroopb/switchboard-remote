@@ -15,7 +15,7 @@ class LaterScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     private val list = Ui.vbox(host)
     private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
-    val view = SwipeRefreshLayout(host).apply { addView(scroller); setOnRefreshListener { tab.refresh() } }
+    val view = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(Palette(host).accent); setOnRefreshListener { tab.refresh() } }
 
     fun draw() {
         val y = scroller.scrollY
@@ -24,9 +24,13 @@ class LaterScreen(private val host: MainActivity, private val tab: TodayTab) {
         list.removeAllViews()
         list.alpha = if (tab.onlySaved) 0.6f else 1f
         for (v in tab.notes()) list.addView(v, TodayLook.wide())
-        if (items.isEmpty()) list.addView(tab.plain(if (tab.loaded) "Nothing is set aside for later." else "Loading…"))
+        if (items.isEmpty()) list.addView(when {
+            tab.loaded -> tab.middle("🗓️", "Nothing set aside", "What is more than a week out waits here until it's time.")
+            tab.noListYet.isNotEmpty() -> tab.trouble(tab.noListYet) { tab.refresh() }
+            else -> tab.plain("Loading…")
+        }, TodayLook.wide())
         for ((name, rows) in ListGroups.months(items, System.currentTimeMillis(), tab.zone) { it.row.dueAt })
-            list.addView(tab.group(name, rows.size, tone, rows.map { tab.rowView(it, tone) }), tab.gap())
+            list.addView(tab.group(name, rows.size, tone, rows) { it, on -> tab.rowView(it, tone, on) }, tab.gap())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
     }
