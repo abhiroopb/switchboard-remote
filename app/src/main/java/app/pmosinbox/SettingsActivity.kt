@@ -97,7 +97,7 @@ class SettingsActivity : LockedActivity() {
     // --- rows ----------------------------------------------------------------------------------------------------
 
     private fun section(title: String) {
-        box.addView(Ui.text(this, title, 14f, pal.accent, bold = true).apply {
+        box.addView(Ui.text(this, title, 16f, pal.ink, bold = true).apply {
             setPadding(dp(20), dp(if (box.childCount == 0) 8 else 24), dp(20), dp(4))
             isAccessibilityHeading = true
         })

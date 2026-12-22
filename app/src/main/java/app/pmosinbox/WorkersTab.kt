@@ -399,7 +399,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         top.addView(Ui.text(host, who(o), 13f * scale, pal.muted, bold = true, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (right != null) top.addView(right)
-        top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, o) }.apply { iconTint = Ui.tint(pal.muted) })
+        top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, o) }, Ui.corner(host))
         return top
     }
 
@@ -873,7 +873,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
+    private fun section(text: String) = Ui.text(host, text, 16f * scale, pal.ink, bold = true).apply {
         setPadding(0, Ui.dp(host, 18), 0, Ui.dp(host, 4))
         isAccessibilityHeading = true
     }

@@ -1319,7 +1319,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             NudgesLogic.Source(o.optString("source"), o.optString("name"), o.optBoolean("on"), o.optString("line"), o.optString("fix"))
         }
 
-    private fun section(text: String) = Ui.text(host, text, 14f * scale, pal.accent, bold = true).apply {
+    private fun section(text: String) = Ui.text(host, text, 16f * scale, pal.ink, bold = true).apply {
         isAccessibilityHeading = true
         setPadding(Ui.dp(host, 6), Ui.dp(host, 14), Ui.dp(host, 6), Ui.dp(host, 6))
     }
@@ -1447,25 +1447,21 @@ class NudgesTab(private val host: MainActivity) : Tab {
     }
 
     private fun alertCard(a: NudgesParts.Alert): View {
-        val red = com.google.android.material.color.MaterialColors.getColor(host,
-            com.google.android.material.R.attr.colorErrorContainer, pal.cardHigh)
-        val onRed = com.google.android.material.color.MaterialColors.getColor(host,
-            com.google.android.material.R.attr.colorOnErrorContainer, pal.ink)
-        val card = Ui.card(host, pal).apply { isClickable = false; setCardBackgroundColor(red) }
+        val card = Ui.card(host, pal).apply { isClickable = false }
         val col = Ui.vbox(host, 18, 14)
         val top = Ui.hbox(host).apply {
             contentDescription = NudgesParts.alertSpoken(a)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
-        top.addView(Ui.text(host, a.tag, 13f * scale, onRed, bold = true).apply { setPadding(0, 0, Ui.dp(host, 10), 0) })
-        top.addView(Ui.text(host, a.source, 13f * scale, onRed, maxLines = 1),
+        top.addView(Ui.text(host, a.tag, 14f * scale, pal.alarm, bold = true).apply { setPadding(0, 0, Ui.dp(host, 10), 0) })
+        top.addView(Ui.text(host, a.source, 13f * scale, pal.muted, maxLines = 1),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(Ui.text(host, a.time, 13f * scale, onRed, maxLines = 1))
+        top.addView(Ui.text(host, a.time, 13f * scale, pal.muted, maxLines = 1))
         col.addView(top)
-        col.addView(Ui.text(host, a.title, 18f * scale, onRed).apply {
+        col.addView(Ui.text(host, a.title, 18f * scale, pal.ink, bold = true).apply {
             setPadding(0, Ui.dp(host, 6), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
-        col.addView(Ui.text(host, a.line, 14f * scale, onRed).apply {
+        col.addView(Ui.text(host, a.line, 14f * scale, pal.muted).apply {
             setPadding(0, Ui.dp(host, 2), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         if (a.buttons.isNotEmpty()) {

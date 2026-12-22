@@ -150,6 +150,10 @@ class ChatView(
     private val poller = Poller(host, "chat-poll", feedPath, { render(it, cached = false) }, { problem(it) },
         if (goneText == null) null else ({ markGone() }))
 
+    /** Chat folds (<details> blocks) open on this screen, kept across a redraw. It stays above init, which already draws
+     *  the saved chat: below it, a saved chat with a fold stopped the app at every start. */
+    private val openFolds = HashSet<String>()
+
     init {
         val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
         if (header != null) root.addView(header)
@@ -834,9 +838,6 @@ class ChatView(
         else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))
         return wrap
     }
-
-    /** Chat folds (<details> blocks) open on this screen, kept across a redraw. */
-    private val openFolds = HashSet<String>()
 
     private fun md(text: String, sp: Float, color: Int) = TextView(host).apply {
         this.text = Render.markdown(text, { host.openLink(it) }, pal.accent, pal.code, resources.displayMetrics.density)

@@ -38,9 +38,12 @@ class Palette(private val context: Context) {
     val onAccent get() = skin.onAccent
     val accentContainer get() = attr(com.google.android.material.R.attr.colorPrimaryContainer)
     val onAccentContainer get() = attr(com.google.android.material.R.attr.colorOnPrimaryContainer)
-    val gold get() = attr(com.google.android.material.R.attr.colorSecondary)
-    val goldContainer get() = attr(com.google.android.material.R.attr.colorSecondaryContainer)
-    val onGoldContainer get() = attr(com.google.android.material.R.attr.colorOnSecondaryContainer)
+    private val waits = TodayLook.tone(TodayLogic.Tier.TODO, night)
+    val gold get() = waits.word
+    val goldContainer get() = waits.body
+    val onGoldContainer get() = waits.word
+    /** Red words for an account alert, on a card. */
+    val alarm get() = TodayLook.tone(TodayLogic.Tier.URGENT, night).word
     val error get() = attr(androidx.appcompat.R.attr.colorError)
     val mine get() = res(R.color.chat_mine)
     val mineInk get() = res(R.color.chat_mine_ink)
@@ -142,9 +145,6 @@ object Ui {
         }
         b.text = label
         b.isAllCaps = false
-        b.typeface = TodayLook.face(c, 600)
-        b.letterSpacing = 0f
-        b.cornerRadius = dp(c, TodayLook.skin(TodayLook.dark(c)).button.toInt())
         if (compact) {
             // Standard Material 3 size (the owner, Dec 9 2026, on the Tab: the inbox buttons were "weirdly too big"):
             // a 40 dp button inside the default 48 dp touch area, label 14 sp, standard padding.
@@ -168,6 +168,7 @@ object Ui {
     fun iconButton(c: Context, icon: Int, label: String, onClick: (View) -> Unit): MaterialButton =
         MaterialButton(c, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
             setIconResource(icon)
+            iconTint = tint(Palette(c).muted)
             contentDescription = label
             tooltipText = label
             minWidth = touch(c)
@@ -176,6 +177,11 @@ object Ui {
             minimumHeight = touch(c)
             setOnClickListener(onClick)
         }
+
+    /** Where a card's three-dot button goes: a full touch target that reaches into the card's own padding, so the row
+     *  it sits in keeps the height of its words. */
+    fun corner(c: Context) = LinearLayout.LayoutParams(touch(c), touch(c)).apply {
+        topMargin = -dp(c, 12); bottomMargin = -dp(c, 12); marginEnd = -dp(c, 12) }
 
     /** A small rounded label: a state, a "Lean" marker, a count. */
     fun pill(c: Context, value: String, bg: Int, fg: Int): TextView = TextView(c).apply {

@@ -28,7 +28,6 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val skin = TodayLook.skin(dark)
     private val ink = skin.ink
     private val quiet = skin.quiet
-    private val kind = TodayLook.kind
     private val scale get() = host.prefs.textPercent / 100f
     private val large get() = scale * host.resources.configuration.fontScale > 1.3f
 
@@ -308,36 +307,17 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 32)))
         val w = walk
         val name = if (i.briefing) "Briefing" else i.row.tier.title
-        val tierMark = if (i.briefing) (if (TodayLogic.evening(i.title)) "🌙" else "☀️") else i.row.tier.emoji
-        val mark = if (i.briefing) tierMark else i.emoji
+        val mark = if (!i.briefing) i.emoji else if (TodayLogic.evening(i.title)) "🌙" else "☀️"
         val about = about(i)
-        fun aboutLine() = Ui.text(host, about, 14.5f * scale, quiet, maxLines = 2)
-        fun View.heads() { ViewCompat.setAccessibilityHeading(this, true) }
         col.addView(Ui.hbox(host).apply {
             setPadding(Ui.dp(host, SIDE), Ui.dp(host, 4), Ui.dp(host, 8), 0)
             minimumHeight = Ui.dp(host, 48)
-            when (kind) {
-                TodayLook.Kind.A -> {
-                    addView(TodayLook.icon(host, mark, tone, 44))
-                    addView(Ui.vbox(host).apply {
-                        setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0)
-                        addView(Ui.text(host, name, 15f * scale, tone.word, bold = true).apply { heads() })
-                        if (about.isNotEmpty()) addView(aboutLine())
-                    }, TodayLook.fill())
-                }
-                TodayLook.Kind.B -> addView(Ui.vbox(host).apply {
-                    addView(Ui.text(host, name, 17f * scale, tone.word, bold = true).apply { heads() })
-                    if (about.isNotEmpty()) addView(aboutLine())
-                }, TodayLook.fill())
-                TodayLook.Kind.C -> {
-                    addView(Ui.text(host, "$tierMark  $name", 15f * scale, tone.onHead, bold = true).apply {
-                        heads(); contentDescription = name
-                        background = TodayLook.round(host, tone.head, 17f)
-                        setPadding(Ui.dp(host, 12), Ui.dp(host, 6), Ui.dp(host, 14), Ui.dp(host, 6))
-                    }, TodayLook.wrap())
-                    addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
-                }
-            }
+            addView(TodayLook.icon(host, mark, tone, 44))
+            addView(Ui.vbox(host).apply {
+                setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0)
+                addView(Ui.text(host, name, 15f * scale, tone.word, bold = true).apply { ViewCompat.setAccessibilityHeading(this, true) })
+                if (about.isNotEmpty()) addView(Ui.text(host, about, 14.5f * scale, quiet, maxLines = 2))
+            }, TodayLook.fill())
             val place = w?.place ?: place(i)
             if (place.isNotEmpty()) addView(Ui.text(host, place, 14.5f * scale, quiet).apply { setPadding(Ui.dp(host, 8), 0, Ui.dp(host, SIDE - 8), 0) })
             if (w?.following != null) addView(TodayLook.button(host, "Skip", TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 40) { w.skip(); advance() }.apply {
@@ -382,14 +362,12 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Why it is here, its name, what happened, the pictures, the message behind it and its links. */
     private fun words(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout) {
         val long = i.title.length > 60
-        val title = Ui.text(host, i.title, (if (kind == TodayLook.Kind.B) (if (long) 24f else 28f) else if (long) 21f else 24f) * scale, ink, bold = true).apply {
-            typeface = TodayLook.face(host, if (kind == TodayLook.Kind.A) 600 else 700)
+        val title = Ui.text(host, i.title, (if (long) 21f else 24f) * scale, ink, bold = true).apply {
             setLineSpacing(0f, 1.06f)
             ViewCompat.setAccessibilityHeading(this, true)
         }
         TodayLook.balance(title)
-        box.addView(title, TodayLook.wide(Ui.dp(host, if (kind == TodayLook.Kind.C) 8 else 16)))
-        if (kind == TodayLook.Kind.C) about(i).takeIf { it.isNotEmpty() }?.let { box.addView(Ui.text(host, it, 14.5f * scale, quiet), TodayLook.wide(Ui.dp(host, 6))) }
+        box.addView(title, TodayLook.wide(Ui.dp(host, 16)))
         notes[i.key]?.let { box.addView(Ui.hbox(host).apply {
             background = TodayLook.round(host, tone.body, minOf(skin.radius, 16f))
             setPadding(Ui.dp(host, 14), Ui.dp(host, 11), Ui.dp(host, 14), Ui.dp(host, 11))
@@ -405,7 +383,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             next = say(b.next), verbatim = say(b.verbatim), details = say(b.details)) }
         if (brief != null) {
             if (brief.hasTop) box.addView(BriefCard.build<Unit>(host, pal, brief.copy(title = "", details = ""), scale, { host.openLink(it) },
-                showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, if (kind == TodayLook.Kind.C) 16 else 12)))
+                showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 12)))
         } else {
             val sit = i.json.optString("situation").ifBlank { i.json.optString("summary") }
             if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(md(say(sit), 17f), TodayLook.wide(Ui.dp(host, 8)))
@@ -510,61 +488,26 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun leanLine(o: JSONObject, tone: TodayLook.Tone) = Ui.text(host, "Recommended" + reason(o).let { if (it.isEmpty()) "" else ": ${it.replaceFirstChar { c -> c.lowercase() }}" },
         15f * scale, skin.accent).apply { setPadding(0, Ui.dp(host, 1), 0, 0) }
 
-    /** Pictures to pick from. A: a list, the picture beside its words. B: columns, a button under each. C: large cards to
-     *  slide through. */
+    /** Pictures to pick from: a list, each picture beside its words and its own button. */
     private fun picks(i: TodayItem, pics: List<CardMedia.Media>, fill: Int, tone: TodayLook.Tone, box: LinearLayout) {
         val opts = i.options
         val lead = TodayLook.main(tone, dark)
-        fun pick(n: Int) = TodayLook.button(host, "Pick", if (n == fill) lead else if (kind == TodayLook.Kind.B) TodayLook.side(dark) else TodayLook.side(dark).copy(body = skin.higher),
+        fun pick(n: Int) = TodayLook.button(host, "Pick", if (n == fill) lead else TodayLook.side(dark).copy(body = skin.higher),
             filled = n == fill, sp = 15f * scale, minDp = 48) { tab.answer(i, opts[n], CardAnswers.now(host)) }.apply { contentDescription = "Pick ${spoken(opts[n])}" }
         fun words(n: Int) = Ui.vbox(host).apply {
             addView(Ui.text(host, name(opts[n]), 16f * scale, ink, bold = true))
             does(opts[n]).takeIf { it.isNotBlank() }?.let { addView(Ui.text(host, it, 14.5f * scale, quiet)) }
             if (n == fill && opts[n].optBoolean("lean")) addView(leanLine(opts[n], tone))
         }
-        when {
-            kind == TodayLook.Kind.B && opts.size <= 3 && !large -> {
-                if (fill >= 0) reason(opts[fill]).takeIf { it.isNotEmpty() }?.let { box.addView(Ui.text(host, "Recommended: ${name(opts[fill])}. $it.", 15f * scale, quiet), TodayLook.wide(Ui.dp(host, 8))) }
-                box.addView(LinearLayout(host).apply {
-                    opts.indices.forEach { n -> addView(Ui.vbox(host).apply {
-                        addView(CardMedia.picture(host, pal, pics[n], 12f), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 96)))
-                        addView(Ui.vbox(host).apply {
-                            addView(Ui.text(host, name(opts[n]), 15f * scale, ink, bold = true, maxLines = 2))
-                            if (n == fill && opts[n].optBoolean("lean")) addView(Ui.text(host, "Recommended", 13.5f * scale, skin.accent, bold = true))
-                            does(opts[n]).takeIf { it.isNotBlank() }?.let { addView(Ui.text(host, it, 14f * scale, quiet)) }
-                        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = Ui.dp(host, 8) })
-                        addView(pick(n), TodayLook.wide(Ui.dp(host, 10)))
-                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (n > 0) marginStart = Ui.dp(host, 10) }) }
-                }, TodayLook.wide(Ui.dp(host, 20)))
-            }
-            kind == TodayLook.Kind.C && opts.size <= 3 && !large -> {
-                val top = maxOf(0, fill)
-                fun card(n: Int) = Ui.vbox(host).apply {
-                    background = TodayLook.round(host, skin.high, 22f)
-                    setPadding(Ui.dp(host, 10), Ui.dp(host, 10), Ui.dp(host, 10), Ui.dp(host, 10))
-                    if (n == top) addView(Ui.hbox(host).apply {
-                        addView(CardMedia.picture(host, pal, pics[n], 14f, 140), LinearLayout.LayoutParams(Ui.dp(host, 140), Ui.dp(host, 105)))
-                        addView(words(n).apply { setPadding(Ui.dp(host, 14), 0, Ui.dp(host, 6), 0) }, TodayLook.fill())
-                    }) else {
-                        addView(CardMedia.picture(host, pal, pics[n], 14f, 150), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 122)))
-                        addView(words(n).apply { setPadding(Ui.dp(host, 6), Ui.dp(host, 8), Ui.dp(host, 6), 0) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-                    }
-                    addView(pick(n), TodayLook.wide(Ui.dp(host, 10)))
-                }
-                box.addView(card(top), TodayLook.wide(Ui.dp(host, 20)))
-                box.addView(LinearLayout(host).apply {
-                    opts.indices.filter { it != top }.forEachIndexed { k, n -> addView(card(n),
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (k > 0) marginStart = Ui.dp(host, 8) }) }
-                }, TodayLook.wide(Ui.dp(host, 8)))
-            }
-            else -> opts.indices.forEach { n -> box.addView(Ui.hbox(host).apply {
+        opts.indices.forEach { n ->
+            box.addView(Ui.hbox(host).apply {
                 background = TodayLook.round(host, skin.high, 16f)
                 setPadding(Ui.dp(host, 10), Ui.dp(host, 10), Ui.dp(host, 12), Ui.dp(host, 10))
                 addView(CardMedia.picture(host, pal, pics[n], 10f), LinearLayout.LayoutParams(Ui.dp(host, 104), Ui.dp(host, 84)))
                 addView(words(n).apply { setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 10), 0) }, TodayLook.fill())
                 if (!large) addView(pick(n), LinearLayout.LayoutParams(Ui.dp(host, 72), ViewGroup.LayoutParams.WRAP_CONTENT))
             }, TodayLook.wide(Ui.dp(host, if (n == 0) 20 else 8)))
-                if (large) box.addView(pick(n), TodayLook.wide(Ui.dp(host, 8))) }
+            if (large) box.addView(pick(n), TodayLook.wide(Ui.dp(host, 8)))
         }
     }
 

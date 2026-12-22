@@ -7,8 +7,8 @@
     <color name="md_on_primary_container">#B5EBE7</color>
     <color name="md_secondary">#F8CC78</color>
     <color name="md_on_secondary">#342300</color>
-    <color name="md_secondary_container">#51401D</color>
-    <color name="md_on_secondary_container">#FBE0AC</color>
+    <color name="md_secondary_container">#33383D</color>
+    <color name="md_on_secondary_container">#F2F4F5</color>
     <color name="md_tertiary">#A9CBFF</color>
     <color name="md_on_tertiary">#04224A</color>
     <color name="md_tertiary_container">#27436A</color>

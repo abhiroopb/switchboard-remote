@@ -19,46 +19,29 @@ import android.widget.TextView
  * corners, spacing and the button grid, so every screen gets the same answer.
  *
  * Neutral surfaces carry the page. A section's color shows only on small things: its icon, its count, a button. Spacing
- * steps are 4, 8, 12, 16, 24 and 32 dp. Three directions are here until he picks one; the others then go.
+ * steps are 4, 8, 12, 16, 24 and 32 dp. He picked this look, quiet cards, on Tue Dec 22 2026. The theme's colors.xml holds
+ * the same scale for the parts Material draws.
  */
 object TodayLook {
-
-    /** A: quiet cards in groups. B: an open page, no boxes. C: bright labels, Urgent as solid cards. */
-    enum class Kind { A, B, C }
-
-    @Volatile var kind = Kind.A
 
     /** `head` and `onHead` for a filled button or label, `body` for a tint behind an icon or a quiet button, `word` for
      *  colored words on a surface or on `body`, `line` for a rule. */
     data class Tone(val head: Int, val onHead: Int, val body: Int, val word: Int, val line: Int)
 
-    /** The neutral scale and the measures of one direction. `radius` is a card, `button` a button, `small` a tile. */
+    /** The neutral scale and the measures. `radius` is a card, `button` a button, `small` a tile. */
     data class Skin(val bg: Int, val surface: Int, val high: Int, val higher: Int, val line: Int, val ink: Int, val quiet: Int,
                     val accent: Int, val onAccent: Int, val sheet: Int, val radius: Float, val button: Float, val small: Float,
-                    val margin: Int, val font: String)
+                    val margin: Int)
 
     private fun c(v: Long) = v.toInt()
 
     // --- color ----------------------------------------------------------------------------------------------------------
 
-    private val A_DARK = Skin(c(0xFF0F1113), c(0xFF1A1D20), c(0xFF262A2E), c(0xFF33383D), c(0xFF2B3034), c(0xFFF2F4F5), c(0xFFB4BBC0),
-        c(0xFF86D3CF), c(0xFF00312F), c(0xFF1A1D20), 20f, 14f, 13f, 16, "hanken")
-    private val A_LIGHT = Skin(c(0xFFF1F3F4), c(0xFFFFFFFF), c(0xFFE8EBED), c(0xFFDCE0E3), c(0xFFDFE3E6), c(0xFF14171A), c(0xFF4E565C),
-        c(0xFF0F6764), c(0xFFFFFFFF), c(0xFFFFFFFF), 20f, 14f, 13f, 16, "hanken")
-    private val B_DARK = Skin(c(0xFF0B0B0C), c(0xFF0B0B0C), c(0xFF242427), c(0xFF323236), c(0xFF29292D), c(0xFFFAFAFA), c(0xFFACACB2),
-        c(0xFFFAFAFA), c(0xFF0B0B0C), c(0xFF151517), 16f, 12f, 12f, 20, "instrument")
-    private val B_LIGHT = Skin(c(0xFFFFFFFF), c(0xFFFFFFFF), c(0xFFEDEDF0), c(0xFFE1E1E5), c(0xFFE3E3E7), c(0xFF101012), c(0xFF55555C),
-        c(0xFF101012), c(0xFFFFFFFF), c(0xFFFFFFFF), 16f, 12f, 12f, 20, "instrument")
-    private val C_DARK = Skin(c(0xFF0C1716), c(0xFF152422), c(0xFF22342F), c(0xFF2F443F), c(0xFF243733), c(0xFFF1F7F5), c(0xFFB0C1BC),
-        c(0xFF7EDCD0), c(0xFF00332D), c(0xFF152422), 26f, 28f, 22f, 16, "figtree")
-    private val C_LIGHT = Skin(c(0xFFEAF2F0), c(0xFFFFFFFF), c(0xFFE0EBE8), c(0xFFD2E0DC), c(0xFFDCE7E4), c(0xFF10211E), c(0xFF465853),
-        c(0xFF0B6B60), c(0xFFFFFFFF), c(0xFFFFFFFF), 26f, 28f, 22f, 16, "figtree")
-
-    fun skin(dark: Boolean): Skin = when (kind) {
-        Kind.A -> if (dark) A_DARK else A_LIGHT
-        Kind.B -> if (dark) B_DARK else B_LIGHT
-        Kind.C -> if (dark) C_DARK else C_LIGHT
-    }
+    private val NIGHT = Skin(c(0xFF0F1113), c(0xFF1A1D20), c(0xFF262A2E), c(0xFF33383D), c(0xFF2B3034), c(0xFFF2F4F5), c(0xFFB4BBC0),
+        c(0xFF86D3CF), c(0xFF00312F), c(0xFF1A1D20), 20f, 14f, 13f, 16)
+    private val DAY = Skin(c(0xFFF1F3F4), c(0xFFFFFFFF), c(0xFFE8EBED), c(0xFFDCE0E3), c(0xFFDFE3E6), c(0xFF14171A), c(0xFF4E565C),
+        c(0xFF0F6764), c(0xFFFFFFFF), c(0xFFFFFFFF), 20f, 14f, 13f, 16)
+    fun skin(dark: Boolean): Skin = if (dark) NIGHT else DAY
 
     private val DARK = mapOf(
         TodayLogic.Tier.URGENT to Tone(c(0xFFFF8878), c(0xFF350702), c(0xFF66302A), c(0xFFFFA092), c(0xFF5B302A)),
@@ -91,14 +74,12 @@ object TodayLook {
 
     // --- type --------------------------------------------------------------------------------------------------------------
 
-    private val faces = HashMap<String, Typeface>()
+    private val faces = HashMap<Int, Typeface>()
 
     /** The app's own face at a weight, from its one variable font file. */
-    fun face(c: Context, weight: Int): Typeface = faces.getOrPut("$kind$weight") {
-        try {
-            Typeface.Builder(c.assets, "fonts/${skin(true).font}.ttf").setFontVariationSettings("'wght' $weight").setWeight(weight)
-                .setFallback("sans-serif").build() ?: Typeface.DEFAULT
-        } catch (e: RuntimeException) { Typeface.create("sans-serif", if (weight >= 600) Typeface.BOLD else Typeface.NORMAL) }
+    fun face(c: Context, weight: Int): Typeface = faces.getOrPut(weight) {
+        val family = try { c.resources.getFont(R.font.switchboard) } catch (e: RuntimeException) { Typeface.SANS_SERIF }
+        Typeface.create(family, weight, false)
     }
 
     /** What dims the page under an open item. */
@@ -124,34 +105,32 @@ object TodayLook {
         @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
     }
 
-    fun navGround(c: Context): Int = skin(dark(c)).let { if (kind == Kind.B) it.bg else it.surface }
+    fun navGround(c: Context): Int = skin(dark(c)).surface
 
-    /** The tab bar: the chosen tab by a quiet pill (A), by weight alone (B), or by the app's own color (C). */
+    /** The tab bar: the chosen tab sits on a quiet pill. */
     fun nav(v: com.google.android.material.navigation.NavigationBarView) {
         val c = v.context
         val s = skin(dark(c))
         v.setBackgroundColor(navGround(c))
         v.elevation = 0f
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        v.itemIconTintList = android.content.res.ColorStateList(states, intArrayOf(if (kind == Kind.C) s.onAccent else s.ink, s.quiet))
+        v.itemIconTintList = android.content.res.ColorStateList(states, intArrayOf(s.ink, s.quiet))
         v.itemTextColor = android.content.res.ColorStateList(states, intArrayOf(s.ink, s.quiet))
-        v.itemActiveIndicatorColor = Ui.tint(when (kind) { Kind.A -> s.higher; Kind.B -> 0; Kind.C -> s.accent })
+        v.itemActiveIndicatorColor = Ui.tint(s.higher)
         fun walk(x: View) { if (x is TextView) x.typeface = face(c, 600) else if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i)) }
         v.post { walk(v) }
     }
 
     // --- pieces ---------------------------------------------------------------------------------------------------------------
 
-    /** An item's emoji: on a tinted tile (A), on its own (B), or on a solid disc (C). One shape for every section.
-     *  Decoration only, the title says what it is. */
-    fun icon(c: Context, emoji: String, tone: Tone, sizeDp: Int = 44, solid: Boolean = false): TextView = TextView(c).apply {
+    /** An item's emoji on a tinted tile, one shape for every section. Decoration only, the title says what it is. */
+    fun icon(c: Context, emoji: String, tone: Tone, sizeDp: Int = 44): TextView = TextView(c).apply {
         text = emoji
         gravity = Gravity.CENTER
         includeFontPadding = false
         // A fixed size on purpose: the tile is fixed, so its emoji never outgrows it at 200% text.
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, sizeDp * if (kind == Kind.B) 0.64f else 0.5f)
-        val fill = when (kind) { Kind.A -> tone.body; Kind.B -> 0; Kind.C -> if (solid) tone.head else tone.body }
-        background = round(c, fill, if (kind == Kind.C) sizeDp / 2f else skin(true).small * sizeDp / 44f)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, sizeDp * 0.5f)
+        background = round(c, tone.body, skin(true).small * sizeDp / 44f)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(Ui.dp(c, sizeDp), Ui.dp(c, sizeDp))
     }
@@ -160,7 +139,7 @@ object TodayLook {
 
     /** A place to type in an item: hollow and outlined, so it never reads as one more button. */
     fun field(c: Context): GradientDrawable = skin(dark(c)).let { s ->
-        round(c, if (dark(c)) s.bg else s.surface, if (kind == Kind.C) 24f else s.button).apply { setStroke(Ui.dp(c, 1), edge(dark(c))) } }
+        round(c, if (dark(c)) s.bg else s.surface, s.button).apply { setStroke(Ui.dp(c, 1), edge(dark(c))) } }
 
     /** The outline of a place to type: 3:1 on the sheet, as a control needs. */
     fun edge(dark: Boolean): Int = if (dark) c(0xFF737C83) else c(0xFF7F888E)
@@ -208,7 +187,6 @@ object TodayLook {
         button(c, label, tone, filled, 15f * scale, 40, onClick).apply {
             maxLines = 1
             setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 8), 0)
-            if (kind == Kind.B && !filled) { background = null; setTextColor(tone.word); gravity = Gravity.CENTER_VERTICAL or Gravity.END; setPadding(0, 0, 0, 0) }
         }
     fun verbSize(c: Context, scale: Float) = LinearLayout.LayoutParams(Ui.dp(c, 80.times(maxOf(1f, scale)).toInt()), Ui.dp(c, 40))
 

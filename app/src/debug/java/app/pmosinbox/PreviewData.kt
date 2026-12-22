@@ -12,9 +12,6 @@ object PreviewData {
     @JvmStatic
     fun install(context: Context) {
         val prefs = Prefs(context)
-        // files/look picks the direction to look at: a, b or c (rt-f807c2155168).
-        TodayLook.kind = when (try { java.io.File(context.filesDir, "look").readText().trim() } catch (e: Exception) { "" }) {
-            "b" -> TodayLook.Kind.B; "c" -> TodayLook.Kind.C; else -> TodayLook.Kind.A }
         if (BuildConfig.SB_SANDBOX) {   // the Tab test harness: the real app against a sandboxed laptop, no lock
             prefs.lockEnabled = false
             return
@@ -24,6 +21,7 @@ object PreviewData {
         prefs.inboxCookie = "preview"
         prefs.lockEnabled = false
         prefs.lastOkAt = System.currentTimeMillis()
+        prefs.todayPage = !java.io.File(context.filesDir, "old-tabs").isFile   // pictures of the older screens
         val app = context.applicationContext
         appContext = app
         Api.preview = object : Api.Preview {

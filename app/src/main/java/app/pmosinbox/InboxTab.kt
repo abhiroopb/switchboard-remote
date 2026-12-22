@@ -829,9 +829,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val age = item.optString("age")
         if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, if (item.optBoolean("overdue")) pal.error else pal.muted,
             bold = item.optBoolean("overdue")))
-        if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }.apply {
-            iconTint = Ui.tint(pal.muted)
-        })
+        if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }, Ui.corner(host))
         body.addView(top)
         if (compact) {
             body.addView(Ui.text(host, mdText(item.optString("title").ifBlank { situation(item) ?: item.optString("ask") }), 15f * scale,
@@ -1422,7 +1420,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         return col
     }
 
-    private fun section(text: String) = Ui.text(host, text, 13f * scale, pal.accent, bold = true).apply {
+    private fun section(text: String) = Ui.text(host, text, 16f * scale, pal.ink, bold = true).apply {
         setPadding(0, Ui.dp(host, 22), 0, Ui.dp(host, 0))
         isAccessibilityHeading = true
     }

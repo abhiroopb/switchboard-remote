@@ -32,10 +32,96 @@
         <item name="colorSurfaceInverse">@color/md_inverse_surface</item>
         <item name="colorOnSurfaceInverse">@color/md_inverse_on_surface</item>
         <item name="colorPrimaryInverse">@color/md_inverse_primary</item>
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Switchboard.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Switchboard.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.Switchboard.TitleMedium</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.Switchboard.TitleSmall</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.Switchboard.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.Switchboard.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.Switchboard.BodySmall</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.Switchboard.LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.Switchboard.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.Switchboard.LabelSmall</item>
+        <item name="materialButtonStyle">@style/Widget.Switchboard.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.Switchboard.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Widget.Switchboard.Button.Text</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="TextAppearance.Switchboard.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.BodySmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.LabelLarge" parent="TextAppearance.Material3.LabelLarge">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.LabelMedium" parent="TextAppearance.Material3.LabelMedium">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <style name="TextAppearance.Switchboard.LabelSmall" parent="TextAppearance.Material3.LabelSmall">
+        <item name="fontFamily">@font/switchboard</item>
+        <item name="android:fontFamily">@font/switchboard</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+    <!-- Every button has the same corner, 14 dp. -->
+    <style name="ShapeAppearance.Switchboard.Button" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerSize">14dp</item>
+    </style>
+    <style name="Widget.Switchboard.Button" parent="Widget.Material3.Button">
+        <item name="shapeAppearance">@style/ShapeAppearance.Switchboard.Button</item>
+    </style>
+    <style name="Widget.Switchboard.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="shapeAppearance">@style/ShapeAppearance.Switchboard.Button</item>
+        <item name="strokeColor">@color/md_surface_container_highest</item>
+    </style>
+    <style name="Widget.Switchboard.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="shapeAppearance">@style/ShapeAppearance.Switchboard.Button</item>
     </style>
     <!-- Kept so an old launcher shortcut or task that names the 1.1 theme still resolves. -->
     <style name="Theme.Inbox" parent="Theme.Switchboard" />
