@@ -97,8 +97,14 @@ class WmuxTab(private val host: MainActivity) : Tab {
         again.alpha = if (on) 0.6f else 1f
         again.text = if (on) "Trying again…" else "Try again"
     }
-    private fun noAnswer() { failed = true; away.visibility = View.VISIBLE; trying(false) }
-    /** The last load of the page itself failed. */
+    private fun noAnswer() { failed = true; cover(true); trying(false) }
+    /** The page under it is out of reach for a screen reader too. */
+    private fun cover(on: Boolean) {
+        away.visibility = if (on) View.VISIBLE else View.GONE
+        webFrame.importantForAccessibility = if (on) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+    /** The last load of the page itself failed. Only a new load clears it: the browser's own error page counts as a page
+     *  that finished and showed. */
     private var failed = false
 
     init {
@@ -350,11 +356,11 @@ class WmuxTab(private val host: MainActivity) : Tab {
 
                 /** Its page is really on screen. A load that was only stopped never gets here. */
                 override fun onPageCommitVisible(view: WebView, url: String?) {
-                    if (view === web && !failed) away.visibility = View.GONE
+                    if (view === web && !failed) cover(false)
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (view === web) { failed = false; trying(false) }
+                    if (view === web) trying(false)
                     if (url != null && inWmux(Uri.parse(url))) {
                         startAutoPair(view)
                         setup(view)
@@ -384,6 +390,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
             webFrame.addView(w, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             web = w
         }
+        failed = false
         w.loadUrl(target)
     }
 
