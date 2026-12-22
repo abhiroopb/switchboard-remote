@@ -36,7 +36,8 @@ class SendActivity : LockedActivity() {
     private class Run(val draft: String, val to: String) {
         @Volatile var end: SendLogic.End? = null
         @Volatile var message = ""
-        var seen: (() -> Unit)? = null       // main thread only
+        var seen: (() -> Unit)? = null       // these two on the main thread only
+        var shown = false                    // he has read what came of it
     }
 
     private lateinit var api: Api
@@ -53,6 +54,7 @@ class SendActivity : LockedActivity() {
     private var endsAt = 0L
     private var signing: CancellationSignal? = null
     private var go: TextView? = null
+    private val seen = { showRun() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,7 +92,7 @@ class SendActivity : LockedActivity() {
     /** Every time he comes to the page, with the lock open. */
     override fun onUnlockedContent() {
         val r = run
-        if (r != null && r.draft == id) { r.seen = { showRun() }; showRun() } else load()
+        if (r != null && r.draft == id) { r.seen = seen; showRun() } else load()
     }
 
     override fun onLocked() = drop()
@@ -102,10 +104,9 @@ class SendActivity : LockedActivity() {
 
     override fun onDestroy() {
         run?.let { r ->
-            if (r.draft == id) {
-                r.seen = null
-                if (isFinishing && r.end != null) run = null
-            }
+            if (r.seen === seen) r.seen = null
+            // One with no known outcome stays, so coming back never looks like a fresh start.
+            if (isFinishing && r.shown && r.draft == id && r.end != SendLogic.End.UNKNOWN) run = null
         }
         super.onDestroy()
     }
@@ -148,7 +149,7 @@ class SendActivity : LockedActivity() {
         }.start()
     }
 
-    private fun trouble(name: String, words: String) { box.addView(TodayLook.trouble(this, 1f, name, words) { load() }) }
+    private fun trouble(name: String, words: String, mark: String = "🔌") { box.addView(TodayLook.trouble(this, 1f, name, words, mark) { load() }) }
 
     private fun show(e: SendLogic.Email, asked: Long) {
         email = e
@@ -172,7 +173,7 @@ class SendActivity : LockedActivity() {
             .apply { setPadding(dp(4), dp(8), dp(4), dp(24)) })
         scroll.scrollTo(0, 0)
         hand.postDelayed({
-            if (email === e) { drop(); trouble("That approval ran out", "Nothing was sent. Look at the email again to approve it.") }
+            if (email === e) { drop(); trouble("That approval ran out", "Nothing was sent. Look at the email again to approve it.", "⌛") }
         }, (endsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         scroll.post { atEnd() }
     }
@@ -204,7 +205,7 @@ class SendActivity : LockedActivity() {
     private fun atEnd() {
         val button = go ?: return
         if (button.isEnabled || button.tag != null || box.height == 0) return
-        if (box.bottom > scroll.scrollY + scroll.height + dp(32)) return
+        if (button.height == 0 || button.bottom > scroll.scrollY + scroll.height) return      // everything he signs is above it
         button.tag = "waking"
         hand.postDelayed({ if (go === button) { button.isEnabled = true; button.alpha = 1f } }, 500)
     }
@@ -213,7 +214,19 @@ class SendActivity : LockedActivity() {
 
     private fun approve(e: SendLogic.Email) {
         if (email !== e || signing != null || SystemClock.elapsedRealtime() >= endsAt) return
-        if (run?.let { it.end == null } == true) { say("Another email is still going out. Wait for that one."); return }
+        if (!real()) { say(TEST_BUILD); return }
+        run?.let { r ->
+            if (r.end == null) { say("Another email is still going out. Wait for that one."); return }
+            if (!r.shown) {                            // he left before he heard, so that comes first
+                r.shown = true
+                say("Your email to ${r.to}: " + when (r.end) {
+                    SendLogic.End.SENT -> "it went out."
+                    SendLogic.End.UNKNOWN -> SendLogic.UNKNOWN_LINE
+                    else -> r.message.ifBlank { "that tap sent nothing." }
+                } + " Tap Send again for this one.")
+                return
+            }
+        }
         val signer = try { SendKey.signer() } catch (x: Exception) { null }
         if (signer == null) { load(); return }         // the key is gone, so the page for a new one comes up
         val signal = CancellationSignal()
@@ -246,11 +259,11 @@ class SendActivity : LockedActivity() {
         val r = Run(e.draft, e.fields.getValue("to"))
         val laptop = api
         run = r
-        r.seen = { showRun() }
+        r.seen = seen
         drop()
         showRun()
         Thread {
-            val got = try { laptop.postJson(SendLogic.SEND, JSONObject(SendLogic.request(e, signed)), timeoutS = 120) } catch (x: Exception) { null }
+            val got = try { laptop.postJson(SendLogic.SEND, JSONObject(SendLogic.request(e, signed)), timeoutS = 120, once = true) } catch (x: Exception) { null }
             r.message = MailLogic.plain(got?.second?.optString("message").orEmpty())
             r.end = SendLogic.end(got?.first ?: 0, got?.second)
             DraftsActivity.stale = true
@@ -264,12 +277,13 @@ class SendActivity : LockedActivity() {
         val r = run ?: return
         if (isDestroyed || !started || isLocked) return       // onUnlockedContent shows it when he is back
         drop()
+        r.shown = r.end != null
         when (r.end) {
             null -> box.addView(TodayLook.blank(this, 1f, "✉️", "Sending", "To ${r.to}. It goes on if you leave this page."))
             SendLogic.End.SENT -> box.addView(TodayLook.blank(this, 1f, "✅", "Sent", "To ${r.to}.").apply {
                 addView(main("Done") { finish() }, TodayLook.wide(dp(28)))
             })
-            SendLogic.End.REFUSED -> box.addView(TodayLook.blank(this, 1f, "✋", "Not sent", r.message.ifBlank { "The laptop refused it." }).apply {
+            SendLogic.End.REFUSED -> box.addView(TodayLook.blank(this, 1f, "✋", "This tap sent nothing", r.message.removeSuffix("This tap sent nothing.").trim().ifBlank { "The laptop refused it." }).apply {
                 addView(main("Look at it again") { run = null; load() }, TodayLook.wide(dp(28)))
             })
             SendLogic.End.UNKNOWN -> folder(r)
@@ -295,6 +309,9 @@ class SendActivity : LockedActivity() {
                 under.text = held?.message ?: MailLogic.plain(said)
                 held?.rows?.forEach { (subject, at) -> page.addView(muted("$subject · ${time(at)}").apply { gravity = Gravity.CENTER }) }
                 page.addView(main("Check the Sent folder again") { folder(r) }, TodayLook.wide(dp(28)))
+                // The laptop decides whether it may be approved again, and says no while an earlier try is open.
+                if (held?.missing == true) page.addView(TodayLook.button(this, "Look at the email again", TodayLook.side(TodayLook.dark(this)),
+                    filled = false, sp = 15f) { run = null; load() }, TodayLook.wide(dp(8)))
             }
         }.start()
     }
@@ -319,6 +336,7 @@ class SendActivity : LockedActivity() {
     }
 
     private fun makeKey() {
+        if (!real()) { say(TEST_BUILD); return }
         drop()
         val mine = seq
         box.addView(muted("Making the key."))
@@ -336,6 +354,9 @@ class SendActivity : LockedActivity() {
         }.start()
     }
 
+    /** False in a test build that talks to a real laptop: only the released app sends. The preview answers itself. */
+    private fun real() = !BuildConfig.TEST_NO_LOCK && (!BuildConfig.DEBUG || Api.preview != null)
+
     // --- parts -------------------------------------------------------------------------------------------------------
 
     private fun main(label: String, onClick: () -> Unit): View = TodayLook.dark(this).let { dark ->
@@ -348,11 +369,13 @@ class SendActivity : LockedActivity() {
 
     companion object {
         private const val ID = "id"
+        private const val TEST_BUILD = "This is a test build, so it doesn't send."
 
         /** The last send, for as long as the app runs. Main thread only. */
         private var run: Run? = null
 
         /** Opens the page and nothing more: he still has to read it and give his fingerprint. */
-        fun open(c: Context, draft: String) = c.startActivity(Intent(c, SendActivity::class.java).putExtra(ID, draft))
+        fun open(c: Context, draft: String) = c.startActivity(Intent(c, SendActivity::class.java).putExtra(ID, draft)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))                     // a double tap opens one page
     }
 }

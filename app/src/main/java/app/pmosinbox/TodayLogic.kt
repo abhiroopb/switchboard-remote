@@ -17,6 +17,15 @@ import java.util.Locale
  */
 object TodayLogic {
 
+    /** What a tap on an option does. The laptop's `outcome` is one short sentence, so an approval shows the option's whole
+     *  `body` instead: every term he agrees to is on the screen with its button. */
+    fun does(name: String, outcome: String?, body: String, sentence: String, approval: Boolean): String {
+        fun plain(s: String) = s.replace("**", "").replace("`", "").trim()
+        val whole = plain(body).let { if (it.startsWith("$name:", ignoreCase = true)) it.drop(name.length + 1).trim() else it }
+        val said = if (approval && whole.isNotEmpty()) whole else plain(outcome ?: body.ifBlank { sentence })
+        return if (said == name) "" else said.replaceFirstChar { it.uppercase() }
+    }
+
     enum class Tier(val id: String, val title: String, val emoji: String) {
         URGENT("urgent", "Urgent", "🔥"),
         TODO("todo", "To do", "📝"),

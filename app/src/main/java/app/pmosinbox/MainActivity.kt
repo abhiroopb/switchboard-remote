@@ -668,7 +668,8 @@ class MainActivity : LockedActivity() {
                 else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
             }
         }
-        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_folder, MenuPlan.FILES, "Notes and files on the laptop") { openFiles() } +
+        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_send, "Drafts", "Replies written for you, to change or send") { DraftsActivity.open(this) } +
+            MoreSheet.Row(R.drawable.ic_folder, MenuPlan.FILES, "Notes and files on the laptop") { openFiles() } +
             MoreSheet.Row(R.drawable.ic_settings, MenuPlan.SETTINGS, "Alerts, the app lock and pairing") { settings() })
     }
 

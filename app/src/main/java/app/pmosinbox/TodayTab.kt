@@ -563,7 +563,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** What went wrong, for a page that has no list to show. */
     val noListYet: String get() = if (last == null && away) problem else ""
 
-    fun trouble(words: String, again: () -> Unit) = TodayLook.trouble(host, scale, "No list yet", words, again)
+    fun trouble(words: String, again: () -> Unit) = TodayLook.trouble(host, scale, "No list yet", words, again = again)
     private var noList = ""
 
     /** The page with nothing left on it. */

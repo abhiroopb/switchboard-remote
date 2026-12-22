@@ -156,7 +156,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun more(label: String, go: () -> Unit) =
-        TodayLook.button(host, label, TodayLook.side(TodayLook.dark(host)), filled = false, sp = 16f * host.prefs.textPercent / 100f) { go() }
+        TodayLook.button(host, label, TodayLook.dark(host).let { TodayLook.side(it).copy(body = TodayLook.skin(it).higher) }, filled = false, sp = 16f * host.prefs.textPercent / 100f) { go() }
 
     private fun morePlace() = TodayLook.wide().apply { marginStart = Ui.dp(host, 16); marginEnd = Ui.dp(host, 16); bottomMargin = Ui.dp(host, 12) }
 

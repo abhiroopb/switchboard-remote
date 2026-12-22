@@ -366,4 +366,16 @@ class TodayLogicTest {
         val src = java.io.File("src/main/java/app/pmosinbox/ChatView.kt").readText()
         assertTrue(src.indexOf("private val openFolds") in 1 until src.indexOf("    init {"))
     }
+
+    @Test fun anApprovalShowsEveryTermAndAPlainChoiceItsShortLine() {
+        val body = "**Approve once:** buy it now with your saved card. Good for one order, within 30 minutes of your tap."
+        val short = "Buy it now with your saved card."
+        assertEquals("Buy it now with your saved card. Good for one order, within 30 minutes of your tap.",
+            TodayLogic.does("Approve once", short, body, "", approval = true))
+        assertEquals(short, TodayLogic.does("Approve once", short, body, "", approval = false))
+        assertEquals("no body came", short, TodayLogic.does("Approve once", short, "", "", approval = true))
+        assertEquals("", TodayLogic.does("Not now", null, "Not now", "", approval = true))
+        assertEquals("A sentence", TodayLogic.does("Yes", null, "", "A sentence", approval = false))
+        assertEquals("the laptop said nothing on purpose", "", TodayLogic.does("Yes", "", "Yes to all of it", "", approval = false))
+    }
 }

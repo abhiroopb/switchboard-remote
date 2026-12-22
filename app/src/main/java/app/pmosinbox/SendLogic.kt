@@ -10,6 +10,7 @@ import org.json.JSONObject
 object SendLogic {
     const val SEND = "/api/today/send"
     const val KEY = "/api/today/send-key"
+    private const val MINUTES = 10       // the longest an approval lives, whatever the laptop says
     fun look(draft: String): String = SEND + "?id=" + java.net.URLEncoder.encode(draft, "UTF-8")
     /** What his Sent folder holds for this draft. It only reads. */
     fun folder(draft: String): String = "/api/today/sent?id=" + java.net.URLEncoder.encode(draft, "UTF-8")
@@ -35,9 +36,9 @@ object SendLogic {
         val replyTo = top["reply_to"] as? String ?: return null
         if (top["ok"] != true || top["draft"] != draft || nonce.length < 24 || replyTo.isEmpty() || f.keys != FIELDS.toSet()) return null
         val fields = FIELDS.associateWith { f[it] as? String ?: return null }
-        if (fields.values.any { MailLogic.plain(it) != it } || fields.getValue("to").isBlank() || fields.getValue("body").isBlank()) return null
+        if (fields.values.any { v -> MailLogic.plain(v) != v || v.codePoints().anyMatch { Character.getType(it) == Character.UNASSIGNED.toInt() } } || fields.getValue("to").isBlank() || fields.getValue("body").isBlank()) return null
         fun words(m: Map<String, Any?>, name: String) = MailLogic.plain(m[name] as? String ?: "")
-        return Email(draft, nonce, replyTo, fields, (top["minutes"] as? Number)?.toInt() ?: 10,
+        return Email(draft, nonce, replyTo, fields, ((top["minutes"] as? Number)?.toInt() ?: MINUTES).coerceIn(1, MINUTES),
             words(answers, "from"), words(answers, "subject"), words(answers, "date"), words(top, "note"))
     }
 
@@ -64,7 +65,7 @@ object SendLogic {
     /** Letters from another alphabet can look like ours, so they are named. "" when there are none. */
     fun odd(e: Email): String {
         val seen = LinkedHashSet<String>()
-        for (name in listOf("subject", "body", "links")) e.fields.getValue(name).codePoints().forEach { c ->
+        for (name in listOf("to", "cc", "bcc", "subject", "body", "links")) e.fields.getValue(name).codePoints().forEach { c ->
             if (Character.isLetter(c) && Character.UnicodeScript.of(c) !in OURS) seen.add(String(Character.toChars(c)))
         }
         return if (seen.isEmpty()) "" else "It has letters from another alphabet: " + seen.take(8).joinToString(" ") + (if (seen.size > 8) " and more" else "") + "."
@@ -72,12 +73,12 @@ object SendLogic {
     private val OURS = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED)
 
     /** What the Sent folder holds: the laptop's words, and each email there as (subject, time). */
-    data class Held(val message: String, val rows: List<Pair<String, Long>>)
+    data class Held(val message: String, val rows: List<Pair<String, Long>>, val missing: Boolean)
 
     fun held(j: JSONObject): Held {
         val a = j.optJSONArray("rows")
         return Held(MailLogic.plain(j.optString("message")), (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
-            .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") })
+            .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") }, j.optString("state") == "missing")
     }
 
     /** This phone's key as 16 letters and digits. He checks that CoS says the same ones (phone_key.code). */

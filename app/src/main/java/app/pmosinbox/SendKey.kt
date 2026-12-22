@@ -30,13 +30,11 @@ object SendKey {
 
     /** The public half for the laptop, made the first time. Throws when the phone has no strong fingerprint or face. */
     fun public(): String {
-        val cert = store().getCertificate(ALIAS)
-        val key = if (cert != null && signer() != null) cert.publicKey else make()
-        return java.util.Base64.getEncoder().encodeToString(key.encoded)
+        return existing() ?: java.util.Base64.getEncoder().encodeToString(make().encoded)
     }
 
     /** The public half of the key this phone has and can still use, or null. It never makes one. */
-    fun existing(): String? = store().getCertificate(ALIAS)?.takeIf { signer() != null }
+    fun existing(): String? = store().getCertificate(ALIAS)?.takeIf { signer() != null && hard(store().getKey(ALIAS, null) as PrivateKey) }
         ?.let { java.util.Base64.getEncoder().encodeToString(it.publicKey.encoded) }
 
     /** Ready to sign once BiometricPrompt opens it, or null when the key is gone and a new one is needed. */
@@ -55,12 +53,18 @@ object SendKey {
         if (Build.VERSION.SDK_INT >= 30) spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
         val pair = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec.build()) }
             .generateKeyPair()
-        val info = KeyFactory.getInstance(pair.private.algorithm, "AndroidKeyStore").getKeySpec(pair.private, KeyInfo::class.java)
-        @Suppress("DEPRECATION")
-        if (!(info.isInsideSecureHardware && info.isUserAuthenticationRequirementEnforcedBySecureHardware) && !BuildConfig.DEBUG) {      // an emulator has only software keys
+        if (!hard(pair.private)) {
             store().deleteEntry(ALIAS)
             throw IllegalStateException("no secure hardware for the key")
         }
         return pair.public
     }
+
+    /** Kept in secure hardware, which also checks the fingerprint. Asked each time, so a key that was made but never
+     *  checked is no use. An emulator has only software keys, and a debug build never sends (SendActivity.real). */
+    private fun hard(key: PrivateKey): Boolean = BuildConfig.DEBUG || try {
+        val info = KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
+        @Suppress("DEPRECATION")
+        info.isInsideSecureHardware && info.isUserAuthenticationRequirementEnforcedBySecureHardware
+    } catch (e: java.security.GeneralSecurityException) { false }
 }

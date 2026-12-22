@@ -77,8 +77,9 @@ class Api(private val prefs: Prefs) {
         }
     }
 
-    /** POST JSON with the app header and this origin, which the server requires for every app write. */
-    fun postJson(path: String, body: JSONObject, timeoutS: Int = 30, connectS: Int = 15): Pair<Int, JSONObject> {
+    /** POST JSON with the app header and this origin, which the server requires for every app write. `once` keeps Android
+     *  from sending it a second time by itself when the connection drops. */
+    fun postJson(path: String, body: JSONObject, timeoutS: Int = 30, connectS: Int = 15, once: Boolean = false): Pair<Int, JSONObject> {
         preview?.let { return it.post(path, body) }
         val (conn, base) = open(path, timeoutS, connectS)
         try {
@@ -88,7 +89,9 @@ class Api(private val prefs: Prefs) {
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("X-PMOS-App", "1")
             conn.setRequestProperty("Origin", base)
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val raw = body.toString().toByteArray(Charsets.UTF_8)
+            if (once) conn.setFixedLengthStreamingMode(raw.size)
+            conn.outputStream.use { it.write(raw) }
             val code = check(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"

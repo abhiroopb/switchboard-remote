@@ -61,6 +61,14 @@ class SendLogicTest {
         assertEquals("off, or a refusal", SendLogic.Page.NO, SendLogic.page(false, "", "", "aaaa"))
     }
 
+    @Test fun anApprovalNeverLivesLongerThanTenMinutes() {
+        assertEquals(10, email(top + ("minutes" to 100000))!!.minutes)
+        assertEquals(1, email(top + ("minutes" to -5))!!.minutes)
+        assertEquals(10, email(top - "minutes")!!.minutes)
+    }
+
+    @Test fun aCharacterThisPhoneDoesNotKnowIsNeverSigned() = assertNull(email(f = fields + ("body" to "Friday\u2065 works")))
+
     @Test fun theLineAboveTheButtonNamesEveryoneItGoesTo() {
         assertEquals("To sam@example.com\nCc kim@example.com", SendLogic.terms(email()!!))
         assertEquals("To sam@example.com\nCc kim@example.com\nBcc lee@example.com", SendLogic.terms(email(f = fields + ("bcc" to "lee@example.com"))!!))
@@ -69,6 +77,7 @@ class SendLogicTest {
     @Test fun lettersFromAnotherAlphabetAreNamed() {
         assertEquals("", SendLogic.odd(email()!!))
         assertEquals("It has letters from another alphabet: \u0430.", SendLogic.odd(email(f = fields + ("links" to "https://ex\u0430mple.com"))!!))
+        assertEquals("It has letters from another alphabet: \u0435.", SendLogic.odd(email(f = fields + ("cc" to "k\u0435m@example.com"))!!))
         assertEquals("It has letters from another alphabet: \u03BF.", SendLogic.odd(email(f = fields + ("subject" to "Hell\u03BF \u03BF"))!!))
     }
 

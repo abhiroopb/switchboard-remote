@@ -198,7 +198,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         }
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
         item = now
-        if (!same) { build(); fetchWhole(now) }
+        if (!same) { settle(); build(); fetchWhole(now) }     // new words or buttons: a tap on its way was for the old ones
     }
 
     /** A newer message took the open item's place. The sheet moves to it with what he typed, and says so. */
@@ -248,6 +248,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 val cur = item?.takeIf { it.key == i.key } ?: return@runOnUiThread
                 if (cur.version != i.version) wholeFailed.remove(i.key)
                 fetchWhole(cur)   // the card changed while its text was on the way: once more, for the new one
+                if (got != null) settle()    // the longer text can move a button under his finger
                 build()
             }
         }.start()
@@ -304,7 +305,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         (comp.box.parent as? View)?.background = TodayLook.field(host)
         buttons = foot.takeIf { !flows && it.childCount > 0 }
         comp.onText = { makeRoom() }
-        typing = { host.typing && comp.box.hasFocus() && comp.box.text.isNotBlank() }
+        typing = { host.typing && comp.box.hasFocus() }       // from the first tap, or a long approval pushes the box under the keyboard
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
         scroll?.let { s -> s.post { s.scrollTo(0, y) } }
         if (focused) keyboard(comp)
@@ -498,8 +499,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun name(o: JSONObject) = o.optString("label").ifBlank { o.optString("letter") }
-    private fun does(o: JSONObject) = (if (o.has("outcome")) o.optString("outcome") else o.optString("body").ifBlank { o.optString("sentence") })
-        .replace("**", "").replace("`", "").trim().takeIf { it != name(o) }.orEmpty()
+    private fun does(o: JSONObject) = TodayLogic.does(name(o), if (o.has("outcome")) o.optString("outcome") else null, o.optString("body"),
+        o.optString("sentence"), item?.row?.approval == true)
     private fun spoken(o: JSONObject): String {
         val lean = o.optBoolean("lean")
         return listOf(name(o), if (lean) "Recommended" else "", does(o), if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
@@ -562,8 +563,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun option(i: TodayItem, o: JSONObject, tone: TodayLook.Tone, filled: Boolean): View {
         val name = name(o)
         val lean = o.optBoolean("lean")
-        val does = (if (o.has("outcome")) o.optString("outcome") else o.optString("body").ifBlank { o.optString("sentence") }).replace("**", "").replace("`", "").trim()
-            .takeIf { it != name }.orEmpty()
+        val does = does(o)
         val lead = TodayLook.main(tone, dark)
         val fg = if (filled) lead.onHead else ink
         val row = Ui.vbox(host, 16, 12).apply {
