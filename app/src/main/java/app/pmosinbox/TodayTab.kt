@@ -195,6 +195,8 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** A tap on a notification, once the app is unlocked. It acts on the live list, never a saved one. */
     fun fromNotification(n: InboxTab.FromNotification) { wanted = n; poller.now() }
+    /** The tap this page never got to act on, for the Inbox that stands in for it. Handed over once. */
+    fun handOver(): InboxTab.FromNotification? = wanted.also { wanted = null }
 
     private fun act(n: InboxTab.FromNotification) {
         if (n.key.isBlank()) return
@@ -281,9 +283,11 @@ class TodayTab(private val host: MainActivity) : Tab {
         countedFor = waiting
         countedAt = now
         Thread {
-            val json = try { host.api.getJson(TodayApi.FEED, timeoutS = 20) } catch (e: Exception) { null }
+            var gone = false
+            val json = try { host.api.getJson(TodayApi.FEED, timeoutS = 20) } catch (e: Exception) { gone = e is Api.Failed && e.code == 404; null }
             host.runOnUiThread {
                 counting = false
+                if (gone) { host.todayGone(); host.setBadge(MainActivity.TAB_INBOX, waiting); return@runOnUiThread }
                 val rows = json?.optJSONArray("items") ?: return@runOnUiThread
                 if (showing) return@runOnUiThread
                 val open = TodayApi.list(rows).map { TodayItem(it) }.filter { it.key.isNotEmpty() }.map { it.row }

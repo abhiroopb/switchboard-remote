@@ -763,7 +763,8 @@ class MainActivity : LockedActivity() {
     } catch (e: Exception) { true }
 
     private fun showHome() {
-        if (noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
+        // Turning New Today page off and on in Settings asks the laptop again at once.
+        if (!prefs.todayPage || noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
         if (prefs.paired && prefs.base != null) {
             fillNav()
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
@@ -785,6 +786,8 @@ class MainActivity : LockedActivity() {
             } else {
                 tabs[current].shown()
             }
+            // A tap on a notification that Today never got to: the Inbox standing in for it takes it (code review).
+            if (!showsToday && todayLazy.isInitialized()) today.handOver()?.let { inbox.fromNotification(it) }
         } else {
             showSetup()
         }
