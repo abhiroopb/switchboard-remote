@@ -25,6 +25,7 @@ class AnswerLogicTest {
         assertTrue("no suggestions", BoxKeys.type(true) and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
         assertEquals("letters and a space stay", InputType.TYPE_CLASS_TEXT, BoxKeys.type(true) and InputType.TYPE_MASK_CLASS)
         assertTrue("the keyboard doesn't learn it", BoxKeys.ime(true) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertTrue("nor shows it on a full screen of its own", BoxKeys.ime(true) and EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
         assertEquals("words are as they were", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT, BoxKeys.type(false))
         assertEquals(EditorInfo.IME_FLAG_NO_ENTER_ACTION, BoxKeys.ime(false))

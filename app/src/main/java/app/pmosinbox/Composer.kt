@@ -200,7 +200,7 @@ class Composer(
 
 /**
  * What a composer asks of the keyboard. Words get capitals and autocorrect. A sign-in code or key gets neither, since a
- * code can hold letters and the laptop passes them on as they arrive, and the keyboard is asked not to learn it
+ * code can hold letters and the laptop passes them on as they arrive, and the keyboard is asked not to learn it, or to show it on a full screen of its own
  * (rt-89b25bfe9456). It stays a full keyboard: codes and keys can hold letters, and a pairing answer needs a space.
  */
 object BoxKeys {
@@ -209,5 +209,5 @@ object BoxKeys {
         else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
 
     fun ime(secret: Boolean): Int = EditorInfo.IME_FLAG_NO_ENTER_ACTION or
-        if (secret) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+        if (secret) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI else 0
 }

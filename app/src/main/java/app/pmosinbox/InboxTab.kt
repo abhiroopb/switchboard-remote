@@ -289,6 +289,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             render(it)
         }
         hiddenAt = 0L
+        guard(codeOpen)
         answers.shown()
     }
 
@@ -304,6 +305,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     override fun hidden() {
         hiddenAt = System.currentTimeMillis()
+        guard(false)
         answers.hidden()
         poller.stop()
         sheet?.dismiss()
@@ -1265,7 +1267,20 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
+    /** A card that asks for a code stays out of screenshots while it is open, as on Today (TodaySheet.guard). Set again at
+     *  every draw and every return to the tab, since the app lock's own rule can clear the flag on older phones. */
+    private var codeOpen = false
+    private var secure = false
+    private fun guard(on: Boolean) {
+        if (Api.preview != null) return
+        if (on) host.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else if (secure) { host.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE); host.applyRecents() }
+        secure = on
+    }
+
     private fun closePage() {
+        codeOpen = false
+        guard(false)
         pageKey?.let { pageNotes.remove(it) }
         page?.let { frame.removeView(it) }
         page = null
@@ -1285,7 +1300,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         detailFor = id
         detailKey = shown?.optString("key")
         detailPane.removeAllViews()
-        if (item == null || shown == null) return
+        if (item == null || shown == null) { codeOpen = false; guard(false); return }
         detailPane.addView(pageView(shown, withBack = false))
         fetchWhole(item)
     }
@@ -1299,6 +1314,8 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun pageView(item: JSONObject, withBack: Boolean): View {
         val key = item.optString("key")
+        codeOpen = CardAnswers.secret(item)
+        guard(codeOpen && hiddenAt == 0L)   // a whole card that lands late never touches another tab's window
         val root = Ui.vbox(host).apply { setBackgroundColor(pal.bg) }
         val top = Ui.hbox(host).apply {
             setPadding(Ui.dp(host, if (withBack) 4 else 20), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4))
