@@ -121,9 +121,9 @@ class Outbox private constructor(private val app: Context) {
     }
 
     /** Forget, a revoke from the laptop, and a pairing with another one: nothing held may go to a laptop this phone is no
-     *  longer paired with. What he had typed on its cards goes too (2.0.0, security review). */
+     *  longer paired with. Everything he had typed and not sent goes too (2.0.0, security review). */
     fun clear() {
-        for (k in prefs.draftKeys("inbox:") + prefs.draftKeys("today:")) prefs.setDraft(k, "")
+        for (k in prefs.draftKeys("")) prefs.setDraft(k, "")
         synchronized(this) {
             items.clear()
             dir.listFiles()?.forEach { it.delete() }

@@ -304,9 +304,9 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Drafts typed on items that have left the list. Both views' drafts, since only one view is ever made. */
     private fun sweepDrafts() {
         val keys = items.flatMap { it.row.covers }.toSet() + listOfNotNull(briefing?.key)
-        for (k in host.prefs.draftKeys("inbox:") + host.prefs.draftKeys("today:")) {
+        for (k in host.prefs.draftKeys("inbox:") + host.prefs.draftKeys("today:") + host.prefs.draftKeys(TodaySheet.ASKS)) {
             val key = k.substringAfter(':')
-            if (key !in keys && !answers.waiting(key) && key != sheet.openKey) host.prefs.setDraft(k, "")
+            if (key !in keys && !answers.waiting(key) && key != sheet.openKey && !sheet.typing(key)) host.prefs.setDraft(k, "")
         }
     }
 
@@ -327,7 +327,9 @@ class TodayTab(private val host: MainActivity) : Tab {
         countedAt = now
         Thread {
             var gone = false
-            val json = try { host.api.getJson(TodayApi.FEED, timeoutS = 20) } catch (e: Exception) { gone = e is Api.Failed && e.code == 404; null }
+            // A version it never has, so the whole list comes, and it doesn't count as him opening a tab (security review).
+            val json = try { host.api.getJson("${TodayApi.FEED}&v=count", timeoutS = 20) }
+                catch (e: Exception) { gone = e is Api.Failed && e.code == 404; null }
             host.runOnUiThread {
                 counting = false
                 if (gone) { host.todayGone(); host.setBadge(MainActivity.TAB_INBOX, waiting); return@runOnUiThread }
@@ -770,7 +772,8 @@ class TodayTab(private val host: MainActivity) : Tab {
             host.snack(frame, "This one needs an answer: was it you, or not?")
             return
         }
-        answers.send(item.json, item.clearBody(), "Got it: ${item.title.take(80)}", TodayApi.CLEAR)
+        // The swiped row has slid away. When nothing was sent it comes back (release review).
+        if (!answers.send(item.json, item.clearBody(), "Got it: ${item.title.take(80)}", TodayApi.CLEAR)) draw()
     }
 
     private fun openBriefing(item: TodayItem) {

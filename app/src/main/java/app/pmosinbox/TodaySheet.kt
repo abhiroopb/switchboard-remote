@@ -102,7 +102,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun show(i: TodayItem, rise: Boolean = false) {
-        if (item?.key != i.key) { settle(); park(); asking = parked.remove(i.key)?.let { i.key to it }; wholeFailed.remove(i.key) }
+        if (item?.key != i.key) { settle(); park(); asking = (parked.remove(i.key) ?: savedAsk(i))?.let { i.key to it }; wholeFailed.remove(i.key) }
         item = i
         view.visibility = View.VISIBLE
         host.sheetUp(true)
@@ -211,6 +211,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         settle()
         item = now
         asking = ask?.let { now.key to it }
+        saveAsk(cur.key, null)
+        if (ask != null) saveAsk(now.key, ask)
         notes[now.key] = "Something new came in on this. Read it before you answer."
         if (words.isNotBlank() && !cur.asksCode && !now.asksCode) composer(now).box.let { if (it.text.isBlank()) { it.setText(words); it.setSelection(it.text.length) } }
         build()
@@ -670,10 +672,23 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     /** Buttons whose words are typed but not sent, so what he wrote for "Ask for a change" never goes as anything else. */
     private val parked = HashMap<String, TodayLogic.Button>()
-    private fun park() { asking?.let { (k, b) -> if (composers[k]?.box?.text?.isNotBlank() == true) parked[k] = b } }
+    private fun park() { asking?.let { (k, b) -> if (typing(k)) parked[k] = b else saveAsk(k, null) } }
+
+    /** Words are in this item's box, not sent. */
+    fun typing(key: String): Boolean = composers[key]?.box?.text?.isNotBlank() == true
+
+    /** The button is saved beside the words, which the box saves itself, for when the app starts again. */
+    private fun saveAsk(key: String, b: TodayLogic.Button?) = host.prefs.setDraft(ASKS + key, b?.id.orEmpty())
+    private fun savedAsk(i: TodayItem): TodayLogic.Button? {
+        val id = host.prefs.draft(ASKS + i.key)
+        if (id.isEmpty()) return null
+        val words = host.prefs.draft((if (i.inbox) "inbox:" else "today:") + i.key)
+        return i.buttons.firstOrNull { it.id == id && it.asks.isNotEmpty() }.takeIf { words.isNotBlank() } ?: run { saveAsk(i.key, null); null }
+    }
 
     private fun askFirst(i: TodayItem, b: TodayLogic.Button) {
         asking = i.key to b
+        if (!i.asksCode) saveAsk(i.key, b)
         val c = composer(i)
         keyboard(c)   // the box itself asks the question
     }
@@ -699,10 +714,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val back = {
             comp?.restore(text, images)
             // The words come back with the button they were for (code review).
-            if (ask != null) { if (item?.key == key) { asking = key to ask; composer(i) } else parked[key] = ask }
+            if (ask != null) { saveAsk(key, ask); if (item?.key == key) { asking = key to ask; composer(i) } else parked[key] = ask }
         }
         if (ask != null || !i.typed) {
             asking = null
+            saveAsk(key, null)
             acts.run(i, ask ?: i.buttons.last(), text, back = back)
             return
         }
@@ -712,13 +728,15 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             restore = back, accepted = { composers.remove(key) })
     }
 
-    private companion object {
+    companion object {
+        /** Saved beside an item's typed words: the id of the button they are for. */
+        const val ASKS = "asks:"
         /** The sheet's one side margin. */
-        const val SIDE = 20
+        private const val SIDE = 20
         /** How long a new item takes no taps. */
-        const val SETTLE_MS = 500L
-        const val LINE = "line"
+        private const val SETTLE_MS = 500L
+        private const val LINE = "line"
         // Not the composer: the list always carries it whole, and an older copy could show a box that has closed.
-        val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context")
+        private val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context")
     }
 }

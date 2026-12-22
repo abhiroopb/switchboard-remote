@@ -407,6 +407,7 @@ class SendActivity : LockedActivity() {
 
         /** The last send, for as long as the app runs. Main thread only. */
         private var run: Run? = null
+        fun forget() { run = null }
 
         /** Opens the page and nothing more: he still has to read it and give his fingerprint. */
         fun open(c: Context, draft: String) = c.startActivity(Intent(c, SendActivity::class.java).putExtra(ID, draft)

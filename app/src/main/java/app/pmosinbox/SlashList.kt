@@ -81,9 +81,10 @@ class SlashList(private val host: MainActivity, private val box: EditText) {
         }.start()
     }
 
-    private companion object {
+    companion object {
         /** Kept for the app's life and shared by both boxes; a restart reads new skills. */
-        var commands: List<SlashLogic.Command>? = null
-        var loading = false
+        private var commands: List<SlashLogic.Command>? = null
+        private var loading = false
+        fun forget() { commands = null }
     }
 }

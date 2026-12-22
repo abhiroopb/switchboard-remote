@@ -283,7 +283,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         poller.stop()
         poller.start()   // always the live list on open, in one request: a list kept from before is never trusted
         // Back after a while: its buttons wait for the laptop (rt-b3aebf1cc019).
-        last?.takeIf { !fromCache && !stale && FirstLogic.away(hiddenAt, System.currentTimeMillis()) }?.let {
+        last?.takeIf { !fromCache && FirstLogic.away(hiddenAt, System.currentTimeMillis()) }?.let {
             fromCache = true
             lastOkAt = hiddenAt
             render(it)
@@ -1567,7 +1567,11 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Swipe left (dismiss) or right (later, 3 hours): the card leaves at once, with Undo. */
     private fun swipeAct(item: JSONObject, action: String) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
+        if (fromCache) {   // 1.8.2: never act on a saved list. The swiped card has slid away, so it is drawn again.
+            last?.let { render(it) }
+            host.snack(frame, InboxCache.WAIT_FOR_LIVE)
+            return
+        }
         val key = item.optString("key")
         hiddenHere.add(key)
         if (pageKey == key) closePage()

@@ -51,6 +51,8 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     private var loaded = false
     private var loading = false
     private var problem = ""
+    /** He left the page since this list was read, so its buttons wait for the new one (release review). */
+    private var old = false
     private var search = ""
     /** Only the newest request may fill the list: an older answer (another search, a page asked twice) is dropped. */
     private var asked = 0
@@ -58,7 +60,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     private val acts = ActionSheet(host, object : ActionSheet.Where {
         override val anchor: View get() = tab.anchor
-        override val stale get() = false   // this list is always live
+        override val stale get() = old && problem.isEmpty() && !host.outbox.unreachable()   // out of reach: held, as on Today
         override fun changed() = draw()
         override fun ask() { reload(); tab.ask() }
     })
@@ -72,7 +74,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         box.setOnEditorActionListener { _, _, _ -> box.removeCallbacks(searchSoon); searchSoon.run(); false }
     }
 
-    fun hidden() { box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
+    fun hidden() { old = loaded; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
 
     /** The first page again, or as much as he had open. */
     fun reload() = load(0, items.size.coerceIn(PAGE, MOST))
@@ -107,6 +109,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     items = if (offset == 0) got else (items + got).distinctBy { it.json.optString("id").ifEmpty { it.key } }
                     total = json.optInt("total", items.size)
                     loaded = true
+                    old = false
                 }
                 draw()
             }

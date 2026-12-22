@@ -12,6 +12,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.snackbar.Snackbar
 import org.json.JSONObject
@@ -35,9 +37,24 @@ class DraftsActivity : LockedActivity() {
     private var seq = 0
     private var busy = false
 
+    /** Kept in memory while the screen is built again (dark mode, a new text size), and gone when it closes. */
+    class Edit : ViewModel() {
+        var typing = ""
+        var typed = ""
+        /** The draft as he saw it when he began, so a draft that changed since is refused by the laptop, not written over. */
+        var on: DraftLogic.Draft? = null
+        /** The write still waiting to be answered, and its id. */
+        var unanswered: Pair<Map<String, String>, String>? = null
+    }
+    private val edit by lazy { ViewModelProvider(this)[Edit::class.java] }
+
     /** What he is typing: "change" or "ask" on `openId`. Kept while the app is away, so a lock never loses it. */
-    private var typing = ""
-    private var typed = ""
+    private var typing: String
+        get() = edit.typing
+        set(v) { edit.typing = v }
+    private var typed: String
+        get() = edit.typed
+        set(v) { edit.typed = v }
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { stopTyping() }
     }
@@ -47,7 +64,8 @@ class DraftsActivity : LockedActivity() {
         MailActivity.blockScreenshots(this)
         api = Api(prefs)
         pal = Palette(this)
-        openId = intent.getStringExtra(ID).orEmpty()
+        openId = edit.on?.id?.takeIf { typing.isNotEmpty() } ?: intent.getStringExtra(ID).orEmpty()
+        back.isEnabled = typing.isNotEmpty()
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
         val bar = Ui.hbox(this).apply { setPadding(dp(4), dp(4), dp(12), dp(4)) }
         bar.addView(Ui.iconButton(this, R.drawable.ic_back, "Back") { onBackPressedDispatcher.onBackPressed() })
@@ -95,7 +113,9 @@ class DraftsActivity : LockedActivity() {
                 if (got is JSONObject) {
                     drafts = DraftLogic.parse(got)
                     line = MailLogic.plain(got.optString("line"))
-                    if (typing.isEmpty()) draw()
+                    val rebuilt = typing.isNotEmpty() && list.childCount == 0
+                    if (rebuilt && drafts.none { it.id == openId }) { stopTyping(); say("That draft is gone, so the change has nowhere to go.") }
+                    else if (typing.isEmpty() || rebuilt) draw()
                 } else if (drafts.isEmpty()) {
                     list.removeAllViews()
                     list.addView(muted(got.toString()))
@@ -160,8 +180,8 @@ class DraftsActivity : LockedActivity() {
         }
         val row = TodayLook.Grid(this, dp(8))
         if (DraftLogic.canChange(d)) {
-            row.addView(second("Change") { startTyping("change", d.body) })
-            row.addView(second("Ask for a rewrite") { startTyping("ask", "") })
+            row.addView(second("Change") { startTyping(d, "change", d.body) })
+            row.addView(second("Ask for a rewrite") { startTyping(d, "ask", "") })
         }
         row.addView(second("Drop") { drop(d) })
         col.addView(row, full(if (d.canSend) 8 else 16))
@@ -197,7 +217,7 @@ class DraftsActivity : LockedActivity() {
         col.addView(TodayLook.button(this, label, TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f, minDp = 56) {
             val words = typed.trim()
             if (words.isEmpty()) say("Type it first.")
-            else post(if (typing == "change") DraftLogic.change(d, words) else DraftLogic.ask(d, words)) { typing = ""; typed = ""; back.isEnabled = false }
+            else (edit.on ?: d).let { on -> post(if (typing == "change") DraftLogic.change(on, words) else DraftLogic.ask(on, words)) { doneTyping() } }
         }, full(12))
         col.addView(second("Cancel") { stopTyping() }, full(8))
         field.post { field.requestFocus() }
@@ -207,27 +227,27 @@ class DraftsActivity : LockedActivity() {
     private fun second(label: String, onClick: (View) -> Unit) =
         TodayLook.button(this, label, TodayLook.side(TodayLook.dark(this)), filled = false, sp = 15f, onClick = onClick)
 
-    private fun startTyping(what: String, text: String) { typing = what; typed = text; back.isEnabled = true; draw() }
+    private fun startTyping(d: DraftLogic.Draft, what: String, text: String) { edit.on = d; typing = what; typed = text; back.isEnabled = true; draw() }
 
-    private fun stopTyping() { typing = ""; typed = ""; back.isEnabled = false; draw() }
+    private fun doneTyping() { edit.on = null; typing = ""; typed = ""; back.isEnabled = false }
+
+    private fun stopTyping() { doneTyping(); draw() }
 
     private fun drop(d: DraftLogic.Draft) = post(DraftLogic.drop(d)) { openId = "" }
-
-    /** The write still waiting to be answered, and its id. */
-    private var unanswered: Pair<Map<String, String>, String>? = null
 
     /** One write at a time. `then` runs only when the laptop took it, so typed words are never lost to a refusal. */
     private fun post(body: Map<String, String>, then: () -> Unit) {
         if (busy) return
         busy = true
-        if (unanswered?.first != body) unanswered = body to java.util.UUID.randomUUID().toString().replace("-", "")
-        val id = unanswered!!.second
+        val id = edit.unanswered?.takeIf { it.first == body }?.second ?: java.util.UUID.randomUUID().toString().replace("-", "")
+        edit.unanswered = body to id
         Thread {
             val got: Pair<Int, JSONObject>? = try { api.postJson(DraftLogic.POST, JSONObject(body).put("client_id", id)) } catch (e: Exception) { null }
             runOnUiThread {
                 busy = false
-                if (got != null) unanswered = null
+                // On a screen built again meanwhile the words stay, and a second tap carries the same id.
                 if (isDestroyed) return@runOnUiThread
+                if (got != null) edit.unanswered = null
                 val ok = got != null && got.first in 200..299
                 if (ok) { then(); draw(); load() }
                 val undo = got?.second?.optString("undo").orEmpty()
