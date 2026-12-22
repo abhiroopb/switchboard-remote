@@ -144,7 +144,7 @@ class ViewerActivity : LockedActivity() {
         bar.addView(TextView(this).apply {
             text = intent.getStringExtra(EXTRA_NAME) ?: ""
             textSize = 17f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = TodayLook.face(context, 600)
             setTextColor(pal.ink)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE

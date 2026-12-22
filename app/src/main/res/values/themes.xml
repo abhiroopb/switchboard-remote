@@ -53,27 +53,23 @@
         <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="TextAppearance.Switchboard.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
@@ -92,21 +88,18 @@
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.LabelLarge" parent="TextAppearance.Material3.LabelLarge">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.LabelMedium" parent="TextAppearance.Material3.LabelMedium">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <style name="TextAppearance.Switchboard.LabelSmall" parent="TextAppearance.Material3.LabelSmall">
-        <item name="fontFamily">@font/switchboard</item>
-        <item name="android:fontFamily">@font/switchboard</item>
-        <item name="android:textFontWeight">600</item>
+        <item name="fontFamily">@font/switchboard_strong</item>
+        <item name="android:fontFamily">@font/switchboard_strong</item>
         <item name="android:letterSpacing">0</item>
     </style>
     <!-- Every button has the same corner, 14 dp. -->

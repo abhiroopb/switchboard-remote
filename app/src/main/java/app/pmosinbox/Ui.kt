@@ -121,6 +121,16 @@ object Ui {
         isFocusable = true
     }
 
+    /** One card that holds a list of rows, with a hair between them. */
+    fun group(c: Context): LinearLayout = vbox(c).apply {
+        val skin = TodayLook.skin(TodayLook.dark(c))
+        background = TodayLook.round(c, skin.surface, skin.radius)
+        clipToOutline = true
+        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        dividerDrawable = GradientDrawable().apply { setColor(skin.line); setSize(0, dp(c, 1)) }
+        dividerPadding = dp(c, 16)
+    }
+
     fun vbox(c: Context, padH: Int = 0, padV: Int = 0) = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(c, padH), dp(c, padV), dp(c, padH), dp(c, padV))

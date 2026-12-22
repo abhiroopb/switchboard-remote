@@ -1026,7 +1026,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             text = MoreLink.label(false)
             textSize = 14f * scale
             setTextColor(ink)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = TodayLook.face(host, 600)
             includeFontPadding = body.includeFontPadding
             setPadding(0, Ui.dp(host, MoreLink.GAP_DP), 0, 0)
             contentDescription = MoreLink.spoken(false)

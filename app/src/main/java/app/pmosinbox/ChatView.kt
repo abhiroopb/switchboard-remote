@@ -584,7 +584,7 @@ class ChatView(
         jumpBadge.apply {
             textSize = 11f
             setTextColor(pal.onAccent)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            typeface = TodayLook.face(host, 600)
             gravity = Gravity.CENTER
             minWidth = Ui.dp(host, 20)
             minHeight = Ui.dp(host, 20)

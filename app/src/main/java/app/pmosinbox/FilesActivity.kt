@@ -47,7 +47,7 @@ class FilesActivity : LockedActivity() {
         root.addView(bar)
 
         val field = Ui.hbox(this).apply {
-            background = pal.rounded(pal.cardHigh, Ui.dpf(context, 24f))
+            background = TodayLook.field(context)
             setPadding(dp(14), 0, dp(6), 0)
         }
         field.addView(ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(pal.muted); contentDescription = null },

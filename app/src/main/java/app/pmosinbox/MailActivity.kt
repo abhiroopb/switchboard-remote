@@ -39,7 +39,7 @@ class MailActivity : LockedActivity() {
         bar.addView(Ui.text(this, source, 20f, pal.ink, bold = true).apply { isAccessibilityHeading = true },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(bar)
-        box = Ui.vbox(this, 20, 8)
+        box = Ui.vbox(this, 16, 8)
         root.addView(Ui.column(ScrollView(this).apply { addView(box); isFillViewport = true }, 720),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -81,22 +81,33 @@ class MailActivity : LockedActivity() {
     }
 
     private fun show(m: MailLogic.Whole) {
-        box.addView(Ui.text(this, m.title, 20f, pal.ink, bold = true).apply { isAccessibilityHeading = true })
+        box.addView(Ui.text(this, m.title, 24f, pal.ink, bold = true).apply { isAccessibilityHeading = true; setPadding(dp(4), 0, dp(4), 0); TodayLook.balance(this) })
         val at = if (m.at == 0L) "" else android.text.format.DateUtils.formatDateTime(this, m.at,
             android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME or
                 android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_ALL)
         listOf(m.who, at).filter { it.isNotBlank() }.joinToString(" · ").let { if (it.isNotBlank()) box.addView(muted(it)) }
         if (m.files.isNotEmpty()) box.addView(muted("Attached: " + m.files.joinToString(", ")))
-        if (m.warning.isNotBlank()) box.addView(Ui.text(this, m.warning, 15f, pal.error).apply { setPadding(0, dp(12), 0, 0) })
-        if (m.hidden.isNotBlank()) box.addView(plainText(this, pal, m.hidden).apply { setPadding(0, dp(20), 0, dp(8)) })
-        else box.addView(plainText(this, pal, m.body).apply { setPadding(0, dp(16), 0, dp(8)) })
+        if (m.warning.isNotBlank()) box.addView(Ui.text(this, m.warning, 15f, pal.error).apply { setPadding(dp(4), dp(12), dp(4), 0) })
+        if (m.hidden.isNotBlank()) box.addView(plainText(this, pal, m.hidden).apply(paper), full(16))
+        else box.addView(plainText(this, pal, m.body).apply(paper), full(16))
         if (m.cut) box.addView(muted("The rest is long. Open it in its own app to read all of it."))
-        if (m.link.isNotBlank()) box.addView(Ui.button(this, "Open in $source", if (m.hidden.isNotBlank()) "filled" else "outlined") {
+        val dark = TodayLook.dark(this)
+        val go = m.hidden.isNotBlank()   // nothing to read here, so opening it is the one thing to do
+        if (m.link.isNotBlank()) box.addView(TodayLook.button(this, "Open in $source",
+            TodayLook.side(dark).let { if (go) TodayLook.main(it, dark) else it }, filled = go, sp = 16f, minDp = if (go) 56 else 48) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.link))) } catch (e: Exception) { }
-        }, wrap(12))
+        }, full(12))
     }
 
-    private fun muted(text: String): View = Ui.text(this, text, 14f, pal.muted).apply { setPadding(0, dp(6), 0, 0) }
+    private fun muted(text: String): View = Ui.text(this, text, 14.5f, pal.muted).apply { setPadding(dp(4), dp(6), dp(4), 0) }
+
+    /** What the message sits on. */
+    private val paper: TextView.() -> Unit = {
+        background = TodayLook.round(context, pal.card, TodayLook.skin(pal.night).radius)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+    }
+
+    private fun full(top: Int) = TodayLook.wide(dp(top)).apply { bottomMargin = dp(8) }
 
     private fun wrap(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         .apply { topMargin = dp(top); bottomMargin = dp(16) }

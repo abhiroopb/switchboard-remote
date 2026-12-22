@@ -89,18 +89,24 @@ class SettingsActivity : LockedActivity() {
                 danger = true) { done(ACTION_FORGET) }
         }
 
-        box.addView(Ui.text(this, "Switchboard ${BuildConfig.VERSION_NAME}", 13f, pal.muted).apply {
+        box.addView(Ui.text(this, "Switchboard ${BuildConfig.VERSION_NAME}", 14f, pal.muted).apply {
             setPadding(dp(20), dp(24), dp(20), dp(16))
         })
     }
 
     // --- rows ----------------------------------------------------------------------------------------------------
 
+    /** The card the rows of the section being built go in. */
+    private lateinit var group: LinearLayout
+
     private fun section(title: String) {
         box.addView(Ui.text(this, title, 16f, pal.ink, bold = true).apply {
-            setPadding(dp(20), dp(if (box.childCount == 0) 8 else 24), dp(20), dp(4))
+            setPadding(dp(20), dp(if (box.childCount == 0) 8 else 24), dp(20), dp(10))
             isAccessibilityHeading = true
         })
+        group = Ui.group(this)
+        box.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(16); marginEnd = dp(16) })
     }
 
     private fun row(title: String, line: String, warn: Boolean = false, danger: Boolean = false, onTap: () -> Unit) {
@@ -108,15 +114,15 @@ class SettingsActivity : LockedActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(64)
-            setPadding(dp(20), dp(10), dp(20), dp(10))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             isClickable = true
             isFocusable = true
             background = ripple()
             setOnClickListener { onTap() }
         }
-        r.addView(Ui.text(this, title, 16f, if (danger) pal.error else pal.ink))
-        r.addView(Ui.text(this, line, 13f, if (warn) pal.error else pal.muted).apply { setPadding(0, dp(2), 0, 0) })
-        box.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        r.addView(Ui.text(this, title, 16f, if (danger) pal.error else pal.ink, bold = true))
+        r.addView(Ui.text(this, line, 14f, if (warn) pal.error else pal.muted).apply { setPadding(0, dp(2), 0, 0) })
+        group.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun ripple(): android.graphics.drawable.Drawable? {
@@ -126,10 +132,10 @@ class SettingsActivity : LockedActivity() {
     }
 
     private fun textSize() {
-        val wrap = Ui.vbox(this, 20, 6)
-        val label = Ui.text(this, "Text size: ${prefs.textPercent}%", 16f, pal.ink)
+        val wrap = Ui.vbox(this, 16, 12)
+        val label = Ui.text(this, "Text size: ${prefs.textPercent}%", 16f, pal.ink, bold = true)
         wrap.addView(label)
-        wrap.addView(Ui.text(this, "Inbox, CoS, Workers and files. The wmux tab sizes its text from its menu.", 13f, pal.muted)
+        wrap.addView(Ui.text(this, "Inbox, CoS, Workers and files. The wmux tab sizes its text from its menu.", 14f, pal.muted)
             .apply { setPadding(0, dp(2), 0, 0) })
         val slider = Slider(this).apply {
             valueFrom = 70f; valueTo = 200f; stepSize = 10f
@@ -138,29 +144,31 @@ class SettingsActivity : LockedActivity() {
             addOnChangeListener { _, v, _ -> label.text = "Text size: ${v.toInt()}%"; prefs.textPercent = v.toInt() }
         }
         wrap.addView(slider)
-        box.addView(wrap)
+        group.addView(wrap)
     }
 
     /** 2.0.0: the way back to the 1.9.4 Inbox. */
     private fun todayRow() {
-        val wrap = Ui.vbox(this, 20, 4)
+        val wrap = Ui.vbox(this, 16, 8)
         wrap.addView(MaterialSwitch(this).apply {
             text = "New Today page"
             textSize = 16f
+            typeface = TodayLook.face(context, 600)
             isChecked = prefs.todayPage
             minHeight = Ui.touch(this@SettingsActivity)
             setOnCheckedChangeListener { _, on -> prefs.todayPage = on }
         })
-        wrap.addView(Ui.text(this, "Off brings back the Inbox from 1.9.4.", 13f, pal.muted))
-        box.addView(wrap)
+        wrap.addView(Ui.text(this, "Off brings back the Inbox from 1.9.4.", 14f, pal.muted))
+        group.addView(wrap)
     }
 
     private fun lockRow() {
         val secure = deviceSecure()
-        val wrap = Ui.vbox(this, 20, 4)
+        val wrap = Ui.vbox(this, 16, 8)
         val sw = MaterialSwitch(this).apply {
             text = "App lock"
             textSize = 16f
+            typeface = TodayLook.face(context, 600)
             isChecked = prefs.lockEnabled
             isEnabled = secure || prefs.lockEnabled
             minHeight = Ui.touch(this@SettingsActivity)
@@ -178,8 +186,8 @@ class SettingsActivity : LockedActivity() {
             }
         }
         wrap.addView(sw)
-        wrap.addView(Ui.text(this, MenuPlan.lockLine(prefs.lockEnabled, secure), 13f, pal.muted))
-        box.addView(wrap)
+        wrap.addView(Ui.text(this, MenuPlan.lockLine(prefs.lockEnabled, secure), 14f, pal.muted))
+        group.addView(wrap)
     }
 
     private fun pickTimeout() {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same file for labels and titles: Material asks for its normal weight and gets semibold. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <font android:font="@font/hanken_grotesk" android:fontStyle="normal" android:fontWeight="400" android:fontVariationSettings="'wght' 600"
+        app:font="@font/hanken_grotesk" app:fontStyle="normal" app:fontWeight="400" app:fontVariationSettings="'wght' 600" />
+    <font android:font="@font/hanken_grotesk" android:fontStyle="normal" android:fontWeight="700" android:fontVariationSettings="'wght' 700"
+        app:font="@font/hanken_grotesk" app:fontStyle="normal" app:fontWeight="700" app:fontVariationSettings="'wght' 700" />
+</font-family>
