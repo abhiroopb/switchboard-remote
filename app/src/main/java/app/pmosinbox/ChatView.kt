@@ -105,6 +105,7 @@ class ChatView(
     private var positioned = true
     /** The live feed answered since this opening (the cached list only showed until then). */
     private var liveSinceEnter = false
+    private var liveAt = 0L   // when the laptop last answered
     /** The other device's read point answered (or was given up on) since this opening. */
     private var sharedDone = false
     /** He dragged the chat during this opening: it never moves under his finger after that. */
@@ -214,7 +215,7 @@ class ChatView(
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(composer.view)
         view = Ui.column(root, 820)
-        cacheFile?.let { readCache(it) }?.let { render(it, cached = true) }
+        cacheFile?.let { readCache(it) }?.let { it.remove("dialog"); render(it, cached = true) }
     }
 
     /** The chat comes on screen (opening the tab, or back from another tab or app). */
@@ -258,7 +259,7 @@ class ChatView(
     fun textSizeChanged() {
         shown.clear()
         list.removeAllViews()
-        last?.let { render(it, cached = false) }
+        last?.let { val at = liveAt; render(it, cached = at == 0L); liveAt = at }   // a redraw is no word from the laptop
     }
 
     /** The tab closed: say so once, stop polling, hide the composer. */
@@ -289,8 +290,16 @@ class ChatView(
             "|" + t.optString("pending")).hashCode(), t.optString("at"), t.optString("role"))
     }
 
+    /** The chat fetched while the app lock was up (FirstScreen): drawn as the saved one is, until the live feed answers. */
+    fun offer(json: JSONObject, asked: Long) {
+        if (gone || !FirstLogic.newer(asked, liveAt) || json.optString("version").isEmpty()) return
+        json.remove("dialog")   // its buttons wait for the live feed
+        render(json, cached = true)
+        cacheFile?.let { writeCache(it, json) }
+    }
+
     private fun render(json: JSONObject, cached: Boolean) {
-        if (!cached) { stopPull(); onFeed(json) }
+        if (!cached) { liveAt = System.currentTimeMillis(); stopPull(); onFeed(json) }
         last = json
         val st = json.optJSONObject("status")
         val word = if (cached) null else ChatLogic.typingWord(st?.optString("typing").orEmpty(), st?.optString("activity").orEmpty())
@@ -336,6 +345,7 @@ class ChatView(
         }
         scrollToEnd = false
         scroll.post { trackSeen(); updateJump() }
+        FirstScreen.mark(list, "chat saved=$cached on=$active")
     }
 
     // --- 1.6.0: read point, dashed line, jump button --------------------------------------------------------------

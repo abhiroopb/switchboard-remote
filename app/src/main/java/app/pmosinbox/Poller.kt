@@ -18,6 +18,9 @@ class Poller(
     /** When set, a 404 means the feed is gone for good (a worker tab that closed): polling stops and this runs once,
      *  instead of an error line that retries forever (1.4). */
     private val onGone: (() -> Unit)? = null,
+    /** The fingerprint of the list already on screen, so an opening request that would send the same list again gets a word instead
+     *  (`have=`, rt-b3aebf1cc019). The laptop still counts it as an opening. */
+    private val have: (() -> String)? = null,
 ) {
     @Volatile private var active = false
     @Volatile private var gen = 0
@@ -73,10 +76,11 @@ class Poller(
         gen++
         thread?.interrupt()
         val g = gen
-        if (active) thread = Thread({ loop(g) }, name).also { it.start() }
+        val held = have?.invoke().orEmpty()
+        if (active) thread = Thread({ loop(g, held) }, name).also { it.start() }
     }
 
-    private fun loop(g: Int) {
+    private fun loop(g: Int, held: String) {
         var version = ""   // per thread: a retired thread can never move a newer one's version (code review)
         var backoff = 3_000L
         val quiet = Reach.QuietRetry()   // 1.5.2: a slow or dropped answer retries once before the tab says so
@@ -93,7 +97,7 @@ class Poller(
                 val wait = if (version.isEmpty()) 0 else 25
                 val sep = if (path.contains('?')) '&' else '?'
                 if (g == gen) watch.begin(System.currentTimeMillis())
-                val json = try { host.api.getJson("$path${sep}v=$version&wait=$wait") } finally { if (g == gen) watch.end() }
+                val json = try { host.api.getJson("$path${sep}v=$version&wait=$wait" + if (version.isEmpty() && held.isNotEmpty()) "&have=$held" else "") } finally { if (g == gen) watch.end() }
                 if (g != gen) return
                 backoff = 3_000L
                 quiet.ok()

@@ -264,6 +264,26 @@ class MainActivity : LockedActivity() {
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
     private val wmux by lazy { WmuxTab(this) }
+    /** 2.0.0 (rt-b3aebf1cc019): the list, the chat and the modes, fetched while the app lock is up. */
+    private val firstScreen by lazy { FirstScreen(this) }
+
+    override fun onStart() {
+        super.onStart()
+        FirstScreen.mark(window.decorView, "start locked=$isLocked")
+        firstScreen.ask(isLocked, current == TAB_COS) { drawFirst() }
+    }
+
+    fun fetchedToday(): String? = firstScreen.tag()
+
+    /** Never while the lock is up: the answer waits in memory until onUnlockedContent. */
+    private fun drawFirst() {
+        if (isLocked || !started || tabs.isEmpty() || !prefs.paired) return
+        val got = firstScreen.take() ?: return
+        got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
+        got.json.optJSONObject("today")?.let { if (prefs.todayPage) today.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("inbox")?.let { if (!prefs.todayPage) inbox.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("cos")?.let { cos.offer(it, got.asked) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -307,6 +327,8 @@ class MainActivity : LockedActivity() {
         if (prefs.paired) SmsReader.moment(this)   // texts, read only, once allowed (rt-28475dbb799d)
         publishShortcuts()
         if (!consumeIntent()) showHome()
+        FirstScreen.mark(window.decorView, "unlocked")
+        drawFirst()
         refreshStatus()
         startNetworkWatch()
         if (prefs.paired) outbox.kick()   // 1.8.4: anything held tries again on open
@@ -348,6 +370,7 @@ class MainActivity : LockedActivity() {
     override fun onStop() {
         readAloud.stop()   // leaving the screen (Home, another app, the power button) ends a read: review, rt-2b6ac204e34d
         if (current >= 0) tabs[current].hidden()
+        firstScreen.drop()
         stopNetworkWatch()
         super.onStop()
     }
