@@ -2,7 +2,6 @@ package app.pmosinbox
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,8 +17,8 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 
 /**
- * Switchboard 1.2 colors and type: Material 3 roles from the theme (brand teal and gold, day and night), plus the
- * three state colors for workers. Every screen reads color through here so dark and light stay consistent.
+ * Colors and type for every screen: the neutral scale from TodayLook and the Material 3 roles from the theme, plus the
+ * three state colors for workers. Gold means something waits on him, so an ordinary second button is neutral. Every screen reads color through here so dark and light stay consistent.
  */
 class Palette(private val context: Context) {
     val night = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -108,9 +107,9 @@ object Ui {
             }
         }
 
-    /** A Material 3 filled card on the low surface, 16 dp corners, no shadow. */
+    /** A filled card on the low surface, with the look's corners and no shadow. */
     fun card(c: Context, pal: Palette): MaterialCardView = MaterialCardView(c).apply {
-        radius = dpf(c, 16f)
+        radius = dpf(c, TodayLook.skin(TodayLook.dark(c)).radius)
         cardElevation = 0f
         strokeWidth = 0
         setCardBackgroundColor(pal.card)
@@ -137,12 +136,15 @@ object Ui {
         val b = if (attr == 0) MaterialButton(c) else MaterialButton(c, null, attr)
         if (style == "tonal") {
             val pal = Palette(c)
-            b.backgroundTintList = tint(pal.goldContainer)
-            b.setTextColor(pal.onGoldContainer)
-            b.iconTint = tint(pal.onGoldContainer)
+            b.backgroundTintList = tint(pal.cardHigh)
+            b.setTextColor(pal.ink)
+            b.iconTint = tint(pal.ink)
         }
         b.text = label
         b.isAllCaps = false
+        b.typeface = TodayLook.face(c, 600)
+        b.letterSpacing = 0f
+        b.cornerRadius = dp(c, TodayLook.skin(TodayLook.dark(c)).button.toInt())
         if (compact) {
             // Standard Material 3 size (the owner, Dec 9 2026, on the Tab: the inbox buttons were "weirdly too big"):
             // a 40 dp button inside the default 48 dp touch area, label 14 sp, standard padding.
@@ -180,7 +182,7 @@ object Ui {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextColor(fg)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = TodayLook.face(c, 600)
         background = GradientDrawable().apply { setColor(bg); cornerRadius = dpf(c, 8f) }
         setPadding(dp(c, 8), dp(c, 2), dp(c, 8), dp(c, 2))
     }
@@ -237,7 +239,7 @@ object Ui {
         val pill = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            background = pal.rounded(pal.cardHigh, dpf(c, 24f))
+            background = TodayLook.field(c)
             setPadding(dp(c, 2), 0, dp(c, 2), 0)
             minimumHeight = touch(c)
         }
