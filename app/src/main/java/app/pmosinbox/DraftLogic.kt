@@ -60,7 +60,9 @@ object DraftLogic {
     data class Draft(val id: String, val title: String, val project: String, val surface: String, val account: String,
                      val to: String, val toName: String, val cc: String, val bcc: String, val subject: String,
                      val body: String, val hidden: String, val changed: Boolean, val yours: Boolean, val missing: List<String>,
-                     val fingerprint: String, val at: Long)
+                     val fingerprint: String, val at: Long,
+                     /** The laptop would send this one: an email with nothing missing, while sending is on. */
+                     val canSend: Boolean = false)
 
     fun parse(j: JSONObject): List<Draft> {
         val a = j.optJSONArray("drafts") ?: return emptyList()
@@ -72,7 +74,8 @@ object DraftLogic {
         d.optString("surface"), MailLogic.plain(d.optString("account")), MailLogic.plain(d.optString("to")), MailLogic.plain(d.optString("to_name")),
         MailLogic.plain(d.optString("cc")), MailLogic.plain(d.optString("bcc")), MailLogic.plain(d.optString("subject")),
         MailLogic.plain(d.optString("body")), MailLogic.plain(d.optString("hidden")), d.optBoolean("changed"), d.optBoolean("yours_to_send"),
-        MailLogic.strings(d, "missing"), d.optString("fingerprint"), WorkersLogic.instant(d.optString("parked_at"))?.toEpochMilli() ?: 0L)
+        MailLogic.strings(d, "missing"), d.optString("fingerprint"), WorkersLogic.instant(d.optString("parked_at"))?.toEpochMilli() ?: 0L,
+        d.optBoolean("can_send"))
 
     /** Every field a send would use, one per line, so he checks the address before the words. */
     fun fields(d: Draft): List<Pair<String, String>> = listOf(

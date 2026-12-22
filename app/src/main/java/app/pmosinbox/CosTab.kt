@@ -39,8 +39,8 @@ class CosTab(private val host: MainActivity) : Tab {
 
     /** 1.4: the last 50 turns with tool-activity lines, older ones on scroll up, the last list cached on this device
      *  so the tab shows at once, and a composer that keeps its focus and draft across refreshes. */
-    private val chat = ChatView(host, "CoS", "/api/cos?n=50&activity=1&timeline=1",
-        { "/api/cos/older?before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50&timeline=1" }, "cos-cache.json",
+    private val chat = ChatView(host, "CoS", "/api/cos?n=50&activity=1&timeline=1&folds=1",
+        { "/api/cos/older?before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50&timeline=1&folds=1" }, "cos-cache.json",
         "Message CoS", "cos", null, readKey = "cos") { _, text, images -> doSend(text, images) }
     override val view: View get() = chat.view
 

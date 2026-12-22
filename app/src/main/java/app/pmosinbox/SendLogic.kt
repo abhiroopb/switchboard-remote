@@ -11,6 +11,8 @@ object SendLogic {
     const val SEND = "/api/today/send"
     const val KEY = "/api/today/send-key"
     fun look(draft: String): String = SEND + "?id=" + java.net.URLEncoder.encode(draft, "UTF-8")
+    /** What his Sent folder holds for this draft. It only reads. */
+    fun folder(draft: String): String = "/api/today/sent?id=" + java.net.URLEncoder.encode(draft, "UTF-8")
 
     /** In the order phone_key.FIELDS signs them. */
     val FIELDS = listOf("from", "to", "cc", "bcc", "subject", "body", "links", "attachments")
@@ -43,6 +45,40 @@ object SendLogic {
         email(map(j), map(j.optJSONObject("fields")), map(j.optJSONObject("answers")), draft)
 
     private fun map(j: JSONObject?): Map<String, Any?> = j?.keys()?.asSequence()?.associateWith { j.opt(it) } ?: emptyMap()
+
+    enum class Page { EMAIL, SET_UP, WAITING, NO }
+
+    /** What the page shows. `code` is what the laptop has for this phone, `own` is the phone's own key now ("" for none).
+     *  He is only ever shown the phone's own code, and only when the laptop holds that same key. */
+    fun page(ok: Boolean, key: String, code: String, own: String): Page = when {
+        ok -> if (own.isEmpty()) Page.SET_UP else Page.EMAIL
+        key == "waiting" && own.isNotEmpty() && own == code -> Page.WAITING
+        key == "none" || key == "waiting" -> Page.SET_UP
+        else -> Page.NO
+    }
+
+    /** Who it goes to, for the line above the button. */
+    fun terms(e: Email): String = listOf("to" to "To ", "cc" to "Cc ", "bcc" to "Bcc ")
+        .filter { e.fields.getValue(it.first).isNotEmpty() }.joinToString("\n") { it.second + e.fields.getValue(it.first) }
+
+    /** Letters from another alphabet can look like ours, so they are named. "" when there are none. */
+    fun odd(e: Email): String {
+        val seen = LinkedHashSet<String>()
+        for (name in listOf("subject", "body", "links")) e.fields.getValue(name).codePoints().forEach { c ->
+            if (Character.isLetter(c) && Character.UnicodeScript.of(c) !in OURS) seen.add(String(Character.toChars(c)))
+        }
+        return if (seen.isEmpty()) "" else "It has letters from another alphabet: " + seen.take(8).joinToString(" ") + (if (seen.size > 8) " and more" else "") + "."
+    }
+    private val OURS = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED)
+
+    /** What the Sent folder holds: the laptop's words, and each email there as (subject, time). */
+    data class Held(val message: String, val rows: List<Pair<String, Long>>)
+
+    fun held(j: JSONObject): Held {
+        val a = j.optJSONArray("rows")
+        return Held(MailLogic.plain(j.optString("message")), (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
+            .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") })
+    }
 
     /** This phone's key as 16 letters and digits. He checks that CoS says the same ones (phone_key.code). */
     fun code(public: String): String = java.security.MessageDigest.getInstance("SHA-384").digest(public.toByteArray())

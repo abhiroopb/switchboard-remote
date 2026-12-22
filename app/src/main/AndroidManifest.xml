@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- 2.0.0: no other app's window may sit over the page that sends an email. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- 1.5.5 dictation (rt-001308af7ada): asked at the first tap on a mic. No audio is stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 1.9.x text reading for Nudges (rt-28475dbb799d): read only, asked from the Nudges tab on his tap. Never
@@ -117,6 +119,13 @@
             android:name=".DraftsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
+        <!-- 2.0.0: the one page that sends an email reply, with his fingerprint on that exact text. -->
+        <activity
+            android:name=".SendActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
         <!-- The camera writes a photo from the attach button here (cache/camera), read once and deleted. -->

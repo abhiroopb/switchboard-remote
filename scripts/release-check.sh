@@ -32,6 +32,7 @@ android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING
 android.permission.RECEIVE_BOOT_COMPLETED
 android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 android.permission.USE_BIOMETRIC
+android.permission.HIDE_OVERLAY_WINDOWS
 android.permission.RECORD_AUDIO
 android.permission.READ_SMS
 app.pmosinbox.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION

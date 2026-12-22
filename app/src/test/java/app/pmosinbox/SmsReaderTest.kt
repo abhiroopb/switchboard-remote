@@ -27,7 +27,7 @@ class SmsReaderTest {
             "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.POST_NOTIFICATIONS",
             "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
             "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-            "android.permission.USE_BIOMETRIC", "android.permission.RECORD_AUDIO", "android.permission.READ_SMS",
+            "android.permission.USE_BIOMETRIC", "android.permission.HIDE_OVERLAY_WINDOWS", "android.permission.RECORD_AUDIO", "android.permission.READ_SMS",
             "app.pmosinbox.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), listIn(script, "allowed_permissions"))
         val never = listIn(script, "never_permissions")
         for (p in listOf("SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "WRITE_SMS", "READ_CONTACTS")) {

@@ -18,15 +18,10 @@ import org.json.JSONObject
 
 /**
  * Every draft a worker wrote for him, whole: who it goes to, from which account, and the full text (Switchboard 2.0.0,
- * rt-31cfdc5bba6f). He can change it, ask for a rewrite, or drop it, with Undo. Nothing on this screen sends. The lead's
- * Send button goes in `SendSlot`. Screenshots are blocked and nothing is saved on the phone.
+ * rt-31cfdc5bba6f). He can change it, ask for a rewrite, or drop it, with Undo. Nothing on this screen sends: Send opens
+ * SendActivity, which reads the email again from the laptop. Screenshots are blocked and nothing is saved on the phone.
  */
 class DraftsActivity : LockedActivity() {
-
-    /** The place for the lead's Send button, under a draft's text. Empty until something fills it. */
-    fun interface SendSlot {
-        fun fill(host: DraftsActivity, draft: DraftLogic.Draft, row: LinearLayout)
-    }
 
     private lateinit var api: Api
     private lateinit var pal: Palette
@@ -80,8 +75,9 @@ class DraftsActivity : LockedActivity() {
     }
 
     override fun onUnlockedContent() {
-        if (loaded) return
+        if (loaded && !stale) return
         loaded = true
+        stale = false
         load()
     }
 
@@ -146,16 +142,19 @@ class DraftsActivity : LockedActivity() {
             if (typing != "change") col.addView(MailActivity.plainText(this, pal, d.body).apply { setPadding(0, dp(14), 0, 0) })
         }
         if (typing.isNotEmpty()) { col.addView(editor(d), full(12)); return }
-        val send = Ui.hbox(this)
-        sendSlot?.fill(this, d, send)
-        if (send.childCount > 0) col.addView(send, full(12))
+        if (d.canSend) {
+            val dark = TodayLook.dark(this)
+            col.addView(TodayLook.button(this, "Review and send", TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f, minDp = 56) {
+                SendActivity.open(this, d.id)
+            }, full(16))
+        }
         val row = TodayLook.Grid(this, dp(8))
         if (DraftLogic.canChange(d)) {
             row.addView(second("Change") { startTyping("change", d.body) })
             row.addView(second("Ask for a rewrite") { startTyping("ask", "") })
         }
         row.addView(second("Drop") { drop(d) })
-        col.addView(row, full(if (send.childCount > 0) 8 else 16))
+        col.addView(row, full(if (d.canSend) 8 else 16))
     }
 
     private fun editor(d: DraftLogic.Draft): View {
@@ -243,8 +242,8 @@ class DraftsActivity : LockedActivity() {
 
     companion object {
         const val ID = "id"
-        /** Set once by the part that sends. Null: no Send button anywhere. */
-        var sendSlot: SendSlot? = null
+        /** A send ended since the list was read, so it is read again when he comes back. */
+        @Volatile var stale = false
 
         fun open(c: Context, id: String = "") = c.startActivity(Intent(c, DraftsActivity::class.java).putExtra(ID, id))
     }

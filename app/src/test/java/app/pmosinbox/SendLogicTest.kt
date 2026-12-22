@@ -51,6 +51,27 @@ class SendLogicTest {
         assertEquals("AQID", r["signature"])
     }
 
+    @Test fun hisOwnCodeIsShownOnlyWhenTheLaptopHoldsThatKey() {
+        assertEquals(SendLogic.Page.EMAIL, SendLogic.page(true, "ready", "", "aaaa"))
+        assertEquals("the key is gone since", SendLogic.Page.SET_UP, SendLogic.page(true, "ready", "", ""))
+        assertEquals(SendLogic.Page.SET_UP, SendLogic.page(false, "none", "", "aaaa"))
+        assertEquals(SendLogic.Page.WAITING, SendLogic.page(false, "waiting", "aaaa", "aaaa"))
+        assertEquals("another key", SendLogic.Page.SET_UP, SendLogic.page(false, "waiting", "bbbb", "aaaa"))
+        assertEquals(SendLogic.Page.SET_UP, SendLogic.page(false, "waiting", "", ""))
+        assertEquals("off, or a refusal", SendLogic.Page.NO, SendLogic.page(false, "", "", "aaaa"))
+    }
+
+    @Test fun theLineAboveTheButtonNamesEveryoneItGoesTo() {
+        assertEquals("To sam@example.com\nCc kim@example.com", SendLogic.terms(email()!!))
+        assertEquals("To sam@example.com\nCc kim@example.com\nBcc lee@example.com", SendLogic.terms(email(f = fields + ("bcc" to "lee@example.com"))!!))
+    }
+
+    @Test fun lettersFromAnotherAlphabetAreNamed() {
+        assertEquals("", SendLogic.odd(email()!!))
+        assertEquals("It has letters from another alphabet: \u0430.", SendLogic.odd(email(f = fields + ("links" to "https://ex\u0430mple.com"))!!))
+        assertEquals("It has letters from another alphabet: \u03BF.", SendLogic.odd(email(f = fields + ("subject" to "Hell\u03BF \u03BF"))!!))
+    }
+
     @Test fun onlyAClearYesIsSentAndOnlyAClearNoIsNotSent() {
         assertEquals(SendLogic.End.SENT, SendLogic.end(200, true, "sent"))
         assertEquals(SendLogic.End.REFUSED, SendLogic.end(409, false, ""))

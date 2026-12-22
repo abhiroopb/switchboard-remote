@@ -35,6 +35,10 @@ object SendKey {
         return java.util.Base64.getEncoder().encodeToString(key.encoded)
     }
 
+    /** The public half of the key this phone has and can still use, or null. It never makes one. */
+    fun existing(): String? = store().getCertificate(ALIAS)?.takeIf { signer() != null }
+        ?.let { java.util.Base64.getEncoder().encodeToString(it.publicKey.encoded) }
+
     /** Ready to sign once BiometricPrompt opens it, or null when the key is gone and a new one is needed. */
     fun signer(): Signature? = try {
         (store().getKey(ALIAS, null) as? PrivateKey)?.let { key -> Signature.getInstance("SHA384withECDSA").apply { initSign(key) } }

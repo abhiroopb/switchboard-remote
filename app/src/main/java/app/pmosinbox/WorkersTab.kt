@@ -782,8 +782,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
         val titleView = Ui.text(host, title, 18f, pal.ink, bold = true, maxLines = 1)
         top.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(Ui.button(host, "Latest report", "text", compact = true) { latestReport(ref, title) })
-        val c = ChatView(host, title.ifBlank { "Worker" }, "/api/session?ref=$enc&n=50&activity=1",
-            { "/api/session/older?ref=$enc&before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50" }, null,
+        val c = ChatView(host, title.ifBlank { "Worker" }, "/api/session?ref=$enc&n=50&activity=1&folds=1",
+            { "/api/session/older?ref=$enc&before=${java.net.URLEncoder.encode(it, "UTF-8")}&n=50&folds=1" }, null,
             "Message this worker", "worker:$ref", top, "This worker's tab has closed.", readKey = "w:$ref") { cv, text, images -> steer(cv, ref, text, images) }
         c.onFeed = { json ->
             json.optString("title").takeIf { it.isNotBlank() }?.let { titleView.text = it; c.name = it }
