@@ -57,6 +57,7 @@ class SettingsActivity : LockedActivity() {
 
         section("This phone")
         textSize()
+        todayRow()
         lockRow()
         if (prefs.lockEnabled) {
             row("Ask again after", MenuPlan.timeoutLabel(prefs.lockTimeoutMin)) { pickTimeout() }
@@ -131,6 +132,20 @@ class SettingsActivity : LockedActivity() {
             addOnChangeListener { _, v, _ -> label.text = "Text size: ${v.toInt()}%"; prefs.textPercent = v.toInt() }
         }
         wrap.addView(slider)
+        box.addView(wrap)
+    }
+
+    /** 2.0.0: the way back to the 1.9.4 Inbox. */
+    private fun todayRow() {
+        val wrap = Ui.vbox(this, 20, 4)
+        wrap.addView(MaterialSwitch(this).apply {
+            text = "New Today page"
+            textSize = 16f
+            isChecked = prefs.todayPage
+            minHeight = Ui.touch(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> prefs.todayPage = on }
+        })
+        wrap.addView(Ui.text(this, "Off brings back the Inbox from 1.9.4.", 13f, pal.muted))
         box.addView(wrap)
     }
 
