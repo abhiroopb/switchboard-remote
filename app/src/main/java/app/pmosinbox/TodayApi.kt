@@ -46,6 +46,9 @@ class TodayItem(val json: JSONObject) {
     val inbox: Boolean = json.optString("answer_with", "inbox") != "today"
     val media: List<CardMedia.Media> = CardMedia.parse(json)
 
+    /** The morning or evening briefing: opening it is what finishes it. */
+    val briefing: Boolean = key.startsWith("quiet:briefing:")
+
     val title: String = (brief?.title.orEmpty().ifBlank { json.optString("title") }.ifBlank { json.optString("situation") }
         .ifBlank { json.optString("ask") }).replace("**", "").trim()
 

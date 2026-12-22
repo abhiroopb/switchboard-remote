@@ -133,6 +133,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     fun redraw() { if (item != null) build() }
 
+    /** The laptop answered: a full text that failed to load gets another try. */
+    fun reached() { val i = item ?: return; if (wholeFailed.remove(i.key)) { fetchWhole(i); build() } }
+
     /** The page has a new list: keep the open item true to it, and never take away one he is typing on. */
     fun follow() {
         val cur = item ?: return
@@ -191,7 +194,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun build() {
         val i = full(item ?: return)
         guard(i.private || item?.private == true)
-        val tone = if (i.key.startsWith("quiet:briefing:")) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
+        val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
         val y = scroll?.scrollY?.takeIf { panel.tag == i.key } ?: 0
         val focused = composers[i.key]?.box?.hasFocus() == true
         panel.removeAllViews()
@@ -238,8 +241,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         col.addView(Ui.hbox(host).apply {
             setPadding(Ui.dp(host, 18), 0, Ui.dp(host, 10), 0)
             minimumHeight = Ui.dp(host, 48)
-            addView(TodayLook.icon(host, i.row.tier.emoji, TodayLook.shape(i.row.tier), tone.head, 34))
-            addView(Ui.text(host, i.row.tier.title, 17f * scale, tone.word, bold = true).apply {
+            addView(if (i.briefing) TodayLook.icon(host, if (TodayLogic.evening(i.title)) "🌙" else "☀️", TodayLook.Shape.SUN, tone.head, 34)
+                else TodayLook.icon(host, i.row.tier.emoji, TodayLook.shape(i.row.tier), tone.head, 34))
+            addView(Ui.text(host, if (i.briefing) "Briefing" else i.row.tier.title, 17f * scale, tone.word, bold = true).apply {
                 setPadding(Ui.dp(host, 10), 0, Ui.dp(host, 8), 0); isAccessibilityHeading = true
             }, TodayLook.fill())
             val place = w?.place ?: place(i)
@@ -403,7 +407,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun readButtons(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout, foot: LinearLayout) {
         box.addView(Ui.text(host, "✓ Nothing for you to do", 17f * scale, quiet).apply { setPadding(0, Ui.dp(host, 18), 0, 0) })
         foot.addView(TodayLook.button(host, "Got it", tone, filled = true, sp = 18f * scale, minDp = 56) {
-            if (i.key.startsWith("quiet:briefing:")) close() else tab.gotIt(i)
+            if (i.briefing) close() else tab.gotIt(i)
         }, TodayLook.wide())
         sideButtons(i, tone, foot)
     }

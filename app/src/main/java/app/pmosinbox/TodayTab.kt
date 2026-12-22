@@ -182,6 +182,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             draw()
             save(json)
         }
+        sheet.reached()
         wanted?.let { w -> wanted = null; act(w) }
     }
 
