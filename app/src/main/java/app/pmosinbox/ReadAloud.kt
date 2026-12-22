@@ -30,7 +30,7 @@ class ReadAloud(private val host: MainActivity) {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 menu.add(Menu.NONE, MENU_ID, 0, "Read aloud")
                 if (onQuote != null) menu.add(Menu.NONE, QUOTE_ID, 1, "Quote")
-                if (tv.tag is MdView.Rest) menu.add(Menu.NONE, WHOLE_ID, 2, "Copy message")   // Select all is this piece only
+                if (tv.tag is MdView.Rest) menu.add(Menu.NONE, WHOLE_ID, 2, "Copy this text")   // Select all is this piece only
                 return true
             }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false

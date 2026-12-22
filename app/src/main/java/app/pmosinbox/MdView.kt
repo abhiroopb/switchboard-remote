@@ -58,7 +58,8 @@ object MdView {
         }
     }
 
-    /** On each piece of a message with a table: the words after it, so Read aloud goes on to the end, and the whole message. */
+    /** On each piece of a message with a table: the words after it, so Read aloud goes on to the end, and the whole text. A
+     *  message with a fold in it is more than one text, so the menus say "Copy this text". */
     class Rest(val after: () -> String, val whole: () -> String)
 
     fun copy(ctx: Context, text: String) {
@@ -75,6 +76,7 @@ object MdView {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) held = false
             if (!held) return super.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) return super.onTouchEvent(event)   // the page took the drag
             if (event.actionMasked == MotionEvent.ACTION_UP) MotionEvent.obtain(event).let {
                 it.action = MotionEvent.ACTION_CANCEL
                 super.onTouchEvent(it)
@@ -181,16 +183,17 @@ object MdView {
             setLineSpacing(look.lineSpacingExtra, look.lineSpacingMultiplier)
         }
 
-        /** Holding a cell: what the long-press bar gives elsewhere in the message. */
+        /** Holding a cell: copy it, copy the whole text it stands in, or read on from its row. */
         private fun options(cell: TextView, row: Int) {
             menu?.dismiss()
             menu = PopupMenu(context, cell).apply {
                 if (cell.text.isNotBlank()) menu.add("Copy cell").setOnMenuItemClickListener { copy(context, cell.text.toString()); true }
-                menu.add("Copy message").setOnMenuItemClickListener { copy(context, rest.whole()); true }
+                menu.add("Copy this text").setOnMenuItemClickListener { copy(context, rest.whole()); true }
                 if (reads) menu.add("Read aloud").setOnMenuItemClickListener {
                     (context as? MainActivity)?.readAloud?.speak(TableLogic.aloud(table, maxOf(0, row - 1)) + "\n" + rest.after())
                     true
                 }
+                (context as? MainActivity)?.track(this)   // closed with the app's other menus when he leaves
                 show()
             }
         }
