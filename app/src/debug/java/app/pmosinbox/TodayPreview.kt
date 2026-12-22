@@ -63,7 +63,7 @@ object TodayPreview {
         val key = body.optString("key")
         if (variant(app) == "offline") throw java.net.ConnectException("preview: no laptop")
         if (variant(app) == "expired") return 400 to JSONObject().put("state", "expired")
-            .put("error", "That tap is more than 30 minutes old, so nothing was sent. Look at the card and tap again.")
+            .put("text", "That tap is more than 30 minutes old, so nothing was sent. Look at the card and tap again.")
         if (path == "/api/inbox/swipe") {
             if (body.optString("action") == "undo") { gone.remove(key); version++ } else take(key)
             return 200 to JSONObject().put("state", body.optString("action"))
