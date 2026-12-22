@@ -32,6 +32,9 @@ object ModesUi {
     class CosChip(private val host: MainActivity, private val anchor: () -> View) {
         private val pal = Palette(host)
         private var current = ""
+        private var workersToo = false   // the laptop can move new workers with CoS (rt-c9505ca3b5f0)
+        private var cosModel = ""        // the exact model CoS answers on, "" from an older laptop
+        private var workersMode = ""     // the mode new workers start on, when it can move from here
         val view: Chip = Chip(host).apply {
             isCheckable = false
             visibility = View.GONE
@@ -66,6 +69,9 @@ object ModesUi {
                 host.runOnUiThread {
                     if (got == null) { host.snack(anchor(), "The laptop did not send its modes. Try again in a moment."); return@runOnUiThread }
                     current = got.optJSONObject("cos")?.optString("mode")?.ifBlank { null } ?: current
+                    workersToo = got.optBoolean("workers_too")
+                    cosModel = got.optJSONObject("cos")?.optString("model").orEmpty()
+                    workersMode = if (workersToo) got.optString("default") else ""
                     sheet(parse(got))
                 }
             }.start()
@@ -75,10 +81,9 @@ object ModesUi {
             val d = BottomSheetDialog(host)
             val box = Ui.vbox(host, 24, 20)
             box.addView(Ui.text(host, "CoS mode", 22f, pal.ink, bold = true))
-            box.addView(Ui.text(host, "Use now restarts CoS onto this same conversation once it is idle. Next start waits " +
-                "until CoS next starts. New workers keep their own mode.", 14f, pal.muted).apply {
+            box.addView(Ui.text(host, ModesLogic.sheetNote(workersToo), 14f, pal.muted).apply {
                 setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 12)) })
-            for (m in modes) box.addView(modeRow(m, m.name == current) { d.dismiss(); confirm(m) })
+            for (m in modes) box.addView(modeRow(m) { d.dismiss(); confirm(m) })
             d.setContentView(ScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 40)); clipToPadding = false })
             d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
             d.behavior.skipCollapsed = true
@@ -86,17 +91,20 @@ object ModesUi {
             d.show()
         }
 
-        private fun modeRow(m: ModesLogic.Mode, selected: Boolean, onPick: () -> Unit): View {
+        private fun modeRow(m: ModesLogic.Mode, onPick: () -> Unit): View {
+            val selected = m.name == current
+            val open = m.offered && !ModesLogic.settled(m, current, cosModel, workersMode)
+            val tag = ModesLogic.nowTag(m, current, cosModel)
             val row = Ui.vbox(host).apply {
                 setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
                 minimumHeight = Ui.touch(host)
                 background = pal.rounded(if (selected) pal.accentContainer else if (m.offered) pal.cardHigh else pal.card, Ui.dpf(host, 14f))
-                isEnabled = m.offered && !selected
+                isEnabled = open
                 alpha = if (m.offered) 1f else 0.55f
-                if (m.offered && !selected) setOnClickListener { onPick() }
+                if (open) setOnClickListener { onPick() }
                 contentDescription = "${m.label}. ${ModesLogic.detail(m)}" + if (selected) " Current." else ""
             }
-            row.addView(Ui.text(host, m.label + if (selected) "  (now)" else "", 16f,
+            row.addView(Ui.text(host, m.label + tag, 16f,
                 if (selected) pal.onAccentContainer else pal.ink, bold = true))
             row.addView(Ui.text(host, ModesLogic.detail(m), 13f, if (selected) pal.onAccentContainer else pal.muted))
             return android.widget.FrameLayout(host).apply {
@@ -106,21 +114,32 @@ object ModesUi {
         }
 
         private fun confirm(m: ModesLogic.Mode) {
+            // On by default: a switch he asks for is for everything new. Next start moves CoS only.
+            val both = if (workersToo) android.widget.CheckBox(host).apply {
+                text = "New workers too"
+                isChecked = true
+                textSize = 16f
+                minHeight = Ui.touch(host)
+            } else null
+            val extra = both?.let { box ->
+                android.widget.FrameLayout(host).apply { setPadding(Ui.dp(host, 20), 0, Ui.dp(host, 20), 0); addView(box) }
+            }
             host.track(MaterialAlertDialogBuilder(host)
                 .setTitle("Switch CoS to ${m.label}?")
                 .setMessage("${ModesLogic.runs(m)}. Use now restarts CoS onto this same conversation once it is idle, " +
                     "so nothing in the chat is lost.")
-                .setPositiveButton("Use now") { _, _ -> send(m, true) }
-                .setNeutralButton("Next start") { _, _ -> send(m, false) }
+                .setView(extra)
+                .setPositiveButton("Use now") { _, _ -> send(m, true, both?.isChecked == true) }
+                .setNeutralButton("Next start") { _, _ -> send(m, false, false) }
                 .setNegativeButton("Cancel", null)
                 .show())
         }
 
-        private fun send(m: ModesLogic.Mode, now: Boolean) {
+        private fun send(m: ModesLogic.Mode, now: Boolean, workers: Boolean) {
             Thread {
                 val text = try {
                     val (code, json) = host.api.postJson("/api/modes",
-                        JSONObject().put("scope", "cos").put("mode", m.name).put("now", now), 20)
+                        JSONObject().put("scope", "cos").put("mode", m.name).put("now", now).put("workers", workers), 20)
                     if (code == 200) {
                         json.optJSONObject("modes")?.optJSONObject("cos")?.let { host.runOnUiThread { update(it) } }
                     }

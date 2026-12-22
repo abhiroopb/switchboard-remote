@@ -74,6 +74,26 @@ object ModesLogic {
         return "On ${m.label} (${runs(m)})" + if (saveDefault) ", saved as this workstream's default" else ""
     }
 
+    /** What the CoS sheet says under its title. [workersToo] is the laptop's word that one tap can move new workers as
+     *  well (rt-c9505ca3b5f0; Abhi, Dec 22 2026: "build a way to easily switch models"); an older laptop moves CoS only. */
+    fun sheetNote(workersToo: Boolean): String =
+        "Use now restarts CoS onto this same conversation once it is idle. Next start waits until CoS next starts. " +
+            if (workersToo) "You can move new workers with it. Workers already open keep their model."
+            else "New workers keep their own mode."
+
+    /** Whether a tap on this mode would change nothing, so its row is off. CoS can sit on Smart with Opus 5.5 after
+     *  the laptop moved Smart to Opus 5.6, and then the row stays on (code review). [cosModel] is blank from an older
+     *  laptop, and [workersMode] is blank when the laptop can't move new workers from here. */
+    fun settled(m: Mode, cosMode: String, cosModel: String, workersMode: String): Boolean =
+        m.name == cosMode && (cosModel.isBlank() || cosModel == m.model) && (workersMode.isBlank() || workersMode == m.name)
+
+    /** What follows the mode's name on the row CoS is on: "(now)", or the model it still runs when that is another. */
+    fun nowTag(m: Mode, cosMode: String, cosModel: String): String = when {
+        m.name != cosMode -> ""
+        cosModel.isBlank() || cosModel == m.model -> "  (now)"
+        else -> "  (now on $cosModel)"
+    }
+
     /** The two ways CoS can take a mode, as the sheet words them. */
     fun cosActions(m: Mode, current: String): List<Pair<String, Boolean>> =
         if (m.name == current) emptyList() else listOf("Use now" to true, "Next start" to false)
