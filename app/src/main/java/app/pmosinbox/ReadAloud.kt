@@ -30,6 +30,7 @@ class ReadAloud(private val host: MainActivity) {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                 menu.add(Menu.NONE, MENU_ID, 0, "Read aloud")
                 if (onQuote != null) menu.add(Menu.NONE, QUOTE_ID, 1, "Quote")
+                if (tv.tag is MdView.Rest) menu.add(Menu.NONE, WHOLE_ID, 2, "Copy message")   // Select all is this piece only
                 return true
             }
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
@@ -41,8 +42,14 @@ class ReadAloud(private val host: MainActivity) {
                     if (q.isNotEmpty()) onQuote(q)
                     return true
                 }
+                val rest = tv.tag as? MdView.Rest
+                if (item.itemId == WHOLE_ID && rest != null) {
+                    mode.finish()
+                    MdView.copy(host, rest.whole())
+                    return true
+                }
                 if (item.itemId != MENU_ID) return false
-                val text = ReadAloudLogic.pick(all, tv.selectionStart, tv.selectionEnd)
+                val text = ReadAloudLogic.pick(all, tv.selectionStart, tv.selectionEnd, rest?.after?.invoke().orEmpty())
                 mode.finish()
                 speak(text)
                 return true
@@ -124,6 +131,7 @@ class ReadAloud(private val host: MainActivity) {
         private const val MENU_ID = 0x5b01
         private const val BACK_AFTER_MS = 4000L
         private const val QUOTE_ID = 0x5b02
+        private const val WHOLE_ID = 0x5b03
     }
 }
 
@@ -131,9 +139,10 @@ class ReadAloud(private val host: MainActivity) {
 object ReadAloudLogic {
 
     /** What a Read aloud tap reads: a real selection (a few words or more) as is; otherwise from the pressed word to
-     *  the end of the message, so a long-press anywhere starts reading there. */
-    fun pick(all: String, start: Int, end: Int): String {
-        if (all.isEmpty()) return ""
+     *  the end of the message, so a long-press anywhere starts reading there. `after` is what follows these words in
+     *  the same message: a table, and the text under it (2.0.0). */
+    fun pick(all: String, start: Int, end: Int, after: String = ""): String {
+        if (all.isEmpty()) return after
         val s = start.coerceIn(0, all.length)
         val e = end.coerceIn(0, all.length)
         val a = minOf(s, e)
@@ -142,7 +151,7 @@ object ReadAloudLogic {
         // Back up to the start of the pressed word so reading never starts mid-word.
         var from = a
         while (from > 0 && !all[from - 1].isWhitespace()) from--
-        return all.substring(from)
+        return if (after.isEmpty()) all.substring(from) else all.substring(from) + "\n" + after
     }
 
     const val MIN_SELECTION = 20

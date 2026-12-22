@@ -86,6 +86,16 @@ class TableLogicTest {
         assertTrue(TableLogic.widths(listOf(400), 0, 100).all { it > 0 })
     }
 
+    @Test fun readAloudGoesOnThroughTheTable() {
+        val t = tables("| Train | Leaves | |\n|---|---|---|\n| **Fern** | 9:10 | x |\n| | | |\n| Alder | | [map](https://example.test) |")[0]
+        assertEquals("Train: Fern, Leaves: 9:10, x.\nTrain: Alder, map.", TableLogic.aloud(t))
+        assertEquals("Train: Alder, map.", TableLogic.aloud(t, 1))
+        assertEquals("Train | Leaves | \nFern | 9:10 | x\n |  | \nAlder |  | map", TableLogic.copied(t))
+        assertEquals("trains today.\nTrain: Fern.", ReadAloudLogic.pick("Two trains today.", 4, 10, "Train: Fern."))
+        assertEquals("Two trains go out today", ReadAloudLogic.pick("Two trains go out today.", 0, 23, "Train: Fern."))
+        assertEquals("trains today.", ReadAloudLogic.pick("Two trains today.", 4, 10))
+    }
+
     @Test fun aCellSaysItsColumn() {
         assertEquals("Leaves: 9:10", TableLogic.spoken("Leaves", "9:10"))
         assertEquals("Leaves: empty", TableLogic.spoken("Leaves", ""))

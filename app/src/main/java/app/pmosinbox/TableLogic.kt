@@ -115,6 +115,18 @@ object TableLogic {
         return least.zip(want) { a, b -> a + (spare * b / all).toInt() }
     }
 
+    /** A table as plain text to copy: a line for each row. */
+    fun copied(t: Piece.Table): String = (listOf(t.head) + t.rows).joinToString("\n") { row -> row.joinToString(" | ") { words(it).text } }
+
+    /** A table as Read aloud says it, from row `from` on: each value with its column. Empty cells are passed over. */
+    fun aloud(t: Piece.Table, from: Int = 0): String {
+        val heads = t.head.map { words(it).text }
+        if (t.rows.isEmpty()) return heads.filter { it.isNotBlank() }.joinToString(", ")
+        return t.rows.drop(from).map { row ->
+            row.mapIndexed { c, cell -> words(cell).text.let { if (it.isBlank()) "" else spoken(heads[c], it) } }.filter { it.isNotEmpty() }
+        }.filter { it.isNotEmpty() }.joinToString("\n") { it.joinToString(", ") + "." }
+    }
+
     /** What TalkBack says for a cell: its column first. */
     fun spoken(head: String, cell: String): String = when {
         cell.isBlank() -> if (head.isBlank()) "Empty" else "$head: empty"

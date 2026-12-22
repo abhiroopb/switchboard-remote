@@ -7,8 +7,10 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.text.Layout
 import android.text.Spanned
+import android.text.method.LinkMovementMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -17,7 +19,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -28,16 +34,53 @@ object MdView {
     fun of(ctx: Context, pal: Palette, src: String, onLink: (String) -> Unit, make: (String) -> TextView): View {
         val pieces = TableLogic.split(src)
         if (pieces.none { it is TableLogic.Piece.Table }) return make(src)
+        val copied = ArrayList<() -> String>()
+        val aloud = ArrayList<() -> String>()
         return Ui.vbox(ctx).apply {
             pieces.forEachIndexed { n, p ->
+                val rest = Rest({ aloud.drop(n + 1).joinToString("\n") { it() } }, { copied.joinToString("\n\n") { it() } })
                 val view = when (p) {
-                    is TableLogic.Piece.Text -> make(p.markdown)
-                    is TableLogic.Piece.Table -> Scroller(ctx, Grid(ctx, pal, p, onLink, make))
+                    is TableLogic.Piece.Text -> make(p.markdown).apply {
+                        tag = rest
+                        copied.add { text.toString() }
+                        aloud.add { text.toString() }
+                    }
+                    is TableLogic.Piece.Table -> {
+                        copied.add { TableLogic.copied(p) }
+                        aloud.add { TableLogic.aloud(p) }
+                        Scroller(ctx, Grid(ctx, pal, p, rest, onLink, make))
+                    }
                 }
                 addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     if (n > 0) topMargin = Ui.dp(ctx, 10)
                 })
             }
+        }
+    }
+
+    /** On each piece of a message with a table: the words after it, so Read aloud goes on to the end, and the whole message. */
+    class Rest(val after: () -> String, val whole: () -> String)
+
+    fun copy(ctx: Context, text: String) {
+        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("", text)) ?: return
+        // Android 13 and later show what was copied by themselves.
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+    }
+
+    /** A cell he can hold. After a hold, lifting the finger opens no link under it. */
+    @SuppressLint("AppCompatCustomView", "ViewConstructor", "ClickableViewAccessibility")
+    private class Cell(ctx: Context) : TextView(ctx) {
+        private var held = false
+        override fun performLongClick(): Boolean { held = true; return super.performLongClick() }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) held = false
+            if (!held) return super.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP) MotionEvent.obtain(event).let {
+                it.action = MotionEvent.ACTION_CANCEL
+                super.onTouchEvent(it)
+                it.recycle()
+            }
+            return true
         }
     }
 
@@ -84,8 +127,8 @@ object MdView {
     }
 
     @SuppressLint("ViewConstructor")
-    private class Grid(ctx: Context, pal: Palette, table: TableLogic.Piece.Table, onLink: (String) -> Unit, make: (String) -> TextView) :
-        ViewGroup(ctx) {
+    private class Grid(ctx: Context, pal: Palette, private val table: TableLogic.Piece.Table, private val rest: Rest,
+                       onLink: (String) -> Unit, make: (String) -> TextView) : ViewGroup(ctx) {
         private val cols = table.head.size
         private val line = Paint().apply { color = pal.line; strokeWidth = maxOf(1, Ui.dp(ctx, 1)).toFloat() }
         private val shade = Paint().apply { color = pal.code }
@@ -93,19 +136,26 @@ object MdView {
         private var widths = List(cols) { 0 }
         private var room = 0
         private val floor: Int
+        private var menu: PopupMenu? = null
+        /** This screen reads its text aloud (ReadAloud.attach), so its tables do too. */
+        private val reads: Boolean
 
         init {
             setWillNotDraw(false)
             val padH = Ui.dp(ctx, 8)
             val padV = Ui.dp(ctx, 6)
             val look = make("")
+            reads = look.customSelectionActionModeCallback != null
             val heads = table.head.map { TableLogic.words(it).text }
             (listOf(table.head) + table.rows).forEachIndexed { r, row ->
                 row.forEachIndexed { c, cell ->
                     val words = Render.cell(cell, onLink, pal.accent, pal.code)
                     val link = !(words as? Spanned)?.getSpans(0, words.length, Render.Link::class.java).isNullOrEmpty()
-                    addView((if (link) make("") else light(ctx, look)).apply {
+                    addView(light(ctx, look).apply {
+                        if (link) movementMethod = LinkMovementMethod.getInstance()
                         text = words
+                        setOnLongClickListener { options(it as TextView, r); true }
+                        ViewCompat.replaceAccessibilityAction(this, AccessibilityActionCompat.ACTION_LONG_CLICK, "Copy", null)
                         setPadding(padH, padV, padH, padV)
                         gravity = Gravity.TOP or when (table.align[c]) {
                             TableLogic.Align.CENTER -> Gravity.CENTER_HORIZONTAL
@@ -123,23 +173,40 @@ object MdView {
         }
 
         /** A cell with this screen's own look and none of the cost of selectable text: 240 of those took seconds to draw
-         *  on the emulator. Holding a cell copies it. */
-        private fun light(ctx: Context, look: TextView) = TextView(ctx).apply {
+         *  on the emulator. */
+        private fun light(ctx: Context, look: TextView): TextView = Cell(ctx).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, look.textSize)
             setTextColor(look.textColors)
             typeface = look.typeface
             setLineSpacing(look.lineSpacingExtra, look.lineSpacingMultiplier)
-            setOnLongClickListener {
-                ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("", text.toString()))
-                true
+        }
+
+        /** Holding a cell: what the long-press bar gives elsewhere in the message. */
+        private fun options(cell: TextView, row: Int) {
+            menu?.dismiss()
+            menu = PopupMenu(context, cell).apply {
+                if (cell.text.isNotBlank()) menu.add("Copy cell").setOnMenuItemClickListener { copy(context, cell.text.toString()); true }
+                menu.add("Copy message").setOnMenuItemClickListener { copy(context, rest.whole()); true }
+                if (reads) menu.add("Read aloud").setOnMenuItemClickListener {
+                    (context as? MainActivity)?.readAloud?.speak(TableLogic.aloud(table, maxOf(0, row - 1)) + "\n" + rest.after())
+                    true
+                }
+                show()
             }
         }
 
-        /** Each column's widest cell on one line. The words never change, so this is asked once. */
+        /** The menu goes when he leaves the app or the page. */
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            if (visibility != View.VISIBLE) { menu?.dismiss(); menu = null }
+        }
+
+        /** Each column's widest cell on one line, with a little room for a slanted last letter. The words never change, so
+         *  this is asked once. */
         private val natural by lazy {
             MutableList(cols) { 0 }.also { w ->
                 for (i in 0 until childCount) (getChildAt(i) as TextView).let {
-                    w[i % cols] = maxOf(w[i % cols], ceil(Layout.getDesiredWidth(it.text, it.paint)).toInt() + 1 + it.paddingLeft + it.paddingRight)
+                    w[i % cols] = maxOf(w[i % cols], ceil(Layout.getDesiredWidth(it.text, it.paint) + it.textSize / 10).toInt() + it.paddingLeft + it.paddingRight)
                 }
             }
         }

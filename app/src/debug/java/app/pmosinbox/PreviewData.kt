@@ -385,7 +385,10 @@ object PreviewData {
                 "| Roller 38 | 2.4 kg | No, overhead only |\n| [Duffel 40](https://example.test/duffel) | 0.9 kg | Yes, if it isn't full |", 0).put("id", "tthree"))
             .put(turn("report", "🧳 Trip Planning: five days compared.\n\n| Day | Morning | Afternoon | Evening | Weather | Cost |\n" +
                 "|---|---|---|---|---|--:|\n| Friday | Old town walk | Tile museum | Dinner with Ana Ribeiro | Clear | 64 |\n" +
-                "| Saturday | Garden and the river ferry | Free | Concert at eight | Rain after four | 112 |\n\nNothing is booked yet.", 0).put("id", "twide")))
+                "| Saturday | Garden and the river ferry | Free | Concert at eight | Rain after four | 112 |\n\nNothing is booked yet.", 0).put("id", "twide"))
+            // A long report starts folded, with "Show the table" (2.0.0).
+            .put(turn("report", "🧳 Trip Planning: hotels checked.\n\n| Hotel | Price |\n|---|--:|\n" +
+                (1..8).joinToString("\n") { "| [Hotel $it](https://example.test/h$it) | ${60 + it * 7} |" } + "\n\nThe first three are near the station.", 0).put("id", "tlong")))
         .put("has_older", true)
         .put("outbox", JSONArray())
 

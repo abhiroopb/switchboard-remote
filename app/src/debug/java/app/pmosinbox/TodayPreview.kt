@@ -142,7 +142,7 @@ object TodayPreview {
             .put("options", list(opt("a", "The 9:40 AM", "Books it. You arrive at 12:05 PM.", lean = true, reason = "It is cheaper and leaves time for lunch"),
                 opt("b", "The 11:10 AM", "Books it. You arrive at 1:30 PM.")))
             .put("actions", list(act("do_later", "Later", "Back in Do later."))),
-        card("t:card", "todo", "todo", "☑️", "Renew the library card at the front desk", "Your own to-do", "Bring a photo ID. It takes five minutes.")
+        card("t:card", "todo", "todo", "☑️", "Renew the library card at the front desk", "Your own to-do", "Bring a photo ID. It takes five minutes.\n\n| Day | Desk is open |\n|---|---|\n| Wednesday | 10 AM to 6 PM |\n| Thursday | Noon to 8 PM, and it is quiet after five |")
             .put("due_at", at(2, 23, 59)).put("actions", list(act("done", "Done", "Marks the to-do done."), act("do_later", "Do later", "Puts it in Later.")))
             .put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
         card("d:train", "read", "report", "☕", "Three quiet cafes near the Port Alder station", "You asked for this", "All three open by 7 AM and have seats with sockets.",
