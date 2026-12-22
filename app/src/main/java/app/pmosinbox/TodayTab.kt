@@ -72,6 +72,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     private var problem = ""
     private var savedOnly = false
     private var listAt = 0L
+    private var liveAt = 0L     // when the laptop last answered
+    private var hiddenAt = 0L   // when the page last left the screen
     /** How many were on the page at the last draw from the laptop, and whether the finish already played. */
     private var had = 0
     private var finished = false
@@ -87,7 +89,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private var pinned: TodayLogic.Tier? = null
 
     private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState() },
-        onGone = { host.todayGone() })
+        onGone = { host.todayGone() }, have = { host.fetchedToday() ?: last?.optString("tag").orEmpty() })
 
     val answers = CardAnswers(host, object : CardAnswers.Screen {
         override val anchor: View get() = frame
@@ -135,14 +137,21 @@ class TodayTab(private val host: MainActivity) : Tab {
         scroller.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scroller.post { follow() } }
         list.addView(Ui.text(host, "Loading…", 16f, quiet).apply { setPadding(edge, Ui.dp(host, 24), 0, 0) })
         host.onOutbox { answers.outboxMoved(); if (last != null) draw() else drawState() }
-        host.window.decorView.post {
-            if (last == null) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
-        }
+    }
+
+    /** The list from last time, once the page is on screen and only when nothing newer came first. */
+    private val loadSaved = Runnable {
+        if (last == null && !host.isLocked) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
     }
 
     // --- the tab ------------------------------------------------------------------------------------------------------
 
     private var showing = false
+    private var askedEarly = false
+
+    /** The first request of an open, sent before the rest of the app is built. `show` follows in the same step, so the
+     *  answer always finds the page on screen. */
+    fun askEarly() { askedEarly = true; poller.start() }
 
     override fun shown() = show(Face.TODAY)
 
@@ -161,14 +170,23 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
         if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.reload() }
         showing = true
-        poller.stop()
-        poller.start()
-        drawState()
+        if (!askedEarly) { poller.stop(); poller.start() }
+        askedEarly = false
+        if (last == null) host.window.decorView.post(loadSaved)
+        // Back after a while: what is here may be settled by now, so its buttons wait for the laptop (rt-b3aebf1cc019).
+        if (last != null && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
+            if (!savedOnly) listAt = hiddenAt
+            savedOnly = true
+            problem = ""   // from before he left: it would let a tap through as "held" (reviews). The poll says it again.
+            draw()
+        } else drawState()
+        hiddenAt = 0L
         answers.shown()
         sheet.screen(true)
     }
 
     override fun hidden() {
+        if (showing) hiddenAt = System.currentTimeMillis()
         showing = false
         answers.hidden()
         poller.stop()
@@ -222,14 +240,28 @@ class TodayTab(private val host: MainActivity) : Tab {
     // --- data -----------------------------------------------------------------------------------------------------------
 
     private fun fresh(json: JSONObject) {
+        // Nothing new since a list that is no longer the one here: ask for the whole one.
+        if (json.has("tag") && json.optBoolean("unchanged") && json.optString("tag") != last?.optString("tag")) { last?.remove("tag"); poller.now(); return }
+        val was = problem
         problem = ""
         spin(false)
         listAt = System.currentTimeMillis()
+        liveAt = listAt
         // "Nothing new": the list on screen stands, and it is live again.
         if (json.optBoolean("unchanged")) {
-            if (last != null && savedOnly) { savedOnly = false; draw() } else drawState()
+            val still = FirstLogic.saved(unchanged = true, here = last?.optBoolean("stale") == true, sent = false)
+            if (still) listAt = TodayApi.time(last?.optString("stale_at").orEmpty()).takeIf { it > 0 } ?: listAt
+            if (last != null && (savedOnly != still || was.isNotEmpty())) {
+                savedOnly = still
+                if (!still) { settle(); sweepDrafts() }
+                if (still || was.isNotEmpty() || !undim()) draw()
+            } else { drawState(); FirstScreen.mark(list, "list saved=$savedOnly") }
+            if (face == Face.HANDLED && handledFor.isEmpty()) handledFor = json.optString("version")
+            if (!savedOnly) briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened on the saved copy (code review)
         } else {
-            savedOnly = false
+            // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
+            savedOnly = FirstLogic.saved(unchanged = false, here = false, sent = json.optBoolean("stale"))
+            if (savedOnly) TodayApi.time(json.optString("stale_at")).takeIf { it > 0 }?.let { listAt = it }
             take(json)
             draw()
             save(json)
@@ -240,7 +272,18 @@ class TodayTab(private val host: MainActivity) : Tab {
             }
         }
         sheet.reached()
-        wanted?.let { w -> wanted = null; act(w) }
+        if (!savedOnly) wanted?.let { w -> wanted = null; act(w) }
+    }
+
+    /** The list fetched while the app lock was up (FirstScreen): newer than the saved one, and still only a saved one. */
+    fun offer(json: JSONObject, asked: Long, at: Long) {
+        if (!FirstLogic.newer(asked, liveAt) || json.optString("version").isEmpty()) return
+        savedOnly = true
+        problem = ""   // the laptop just answered, so nothing is held for being out of reach (reviews)
+        listAt = at
+        take(json)
+        draw()
+        save(json)
     }
 
     private fun take(json: JSONObject) {
@@ -318,6 +361,29 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
+    /** What the page was last drawn with, beyond the list itself: an answer's line that ran out, or a held card that went,
+     *  shows an item again with no new list (code review). */
+    private var drawn = ""
+    private fun shape(): String = listOf(TodayLogic.PAGE.map { t -> live(t).map { it.key } }, briefing?.key?.takeIf { it !in opened },
+        answers.pending.keys, host.outbox.heldCards().map { (k, h) -> k to h.state }).toString()
+
+    /** The same list, live now: only the dimming and the Refreshing line go. False when something in it has to be drawn:
+     *  an answer's line, the clear page, or another face. */
+    private fun undim(): Boolean {
+        val json = last ?: return false
+        val left = TodayLogic.PAGE.sumOf { live(it).size }
+        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() || shape() != drawn ||
+            TodayApi.list(json.optJSONArray("answers")).any { it.optString("state") == "failed" }) return false
+        list.alpha = 1f
+        had = left
+        finished = false
+        drawState()
+        if (showing) host.setBadge(MainActivity.TAB_INBOX, live(TodayLogic.Tier.URGENT).size + live(TodayLogic.Tier.TODO).size)
+        sheet.follow()
+        FirstScreen.mark(list, "list saved=false")
+        return true
+    }
+
     private fun draw() {
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
@@ -334,6 +400,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val strip = briefing?.takeIf { it.key !in opened && it.key !in answers.pending }
         list.removeAllViews()
         heads.clear()
+        drawn = shape()
         list.alpha = if (savedOnly) 0.6f else 1f
         for (v in notes(json)) list.addView(v, TodayLook.wide())
         val urgent = sections.first().second.size
@@ -355,6 +422,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         pinned = null
         scroller.post { scroller.scrollTo(0, y); follow() }
         sheet.follow()
+        FirstScreen.mark(list, "list saved=$savedOnly")
     }
 
     fun gap() = TodayLook.wide().apply { bottomMargin = Ui.dp(host, 20) }

@@ -112,6 +112,8 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Only the list saved on this device is up (1.8.2, InboxCache): dimmed, with a Refreshing line, and no sends. */
     private var fromCache = false
+    private var liveAt = 0L     // when the laptop last answered
+    private var hiddenAt = 0L   // when the list last left the screen
     /** The Refreshing line over the saved list. */
     private var refreshView: View? = null
     /** The open phone page shows a cut card (its whole copy has not landed). */
@@ -280,10 +282,28 @@ class InboxTab(private val host: MainActivity) : Tab {
     override fun shown() {
         poller.stop()
         poller.start()   // always the live list on open, in one request: a list kept from before is never trusted
+        // Back after a while: its buttons wait for the laptop (rt-b3aebf1cc019).
+        last?.takeIf { !fromCache && !stale && FirstLogic.away(hiddenAt, System.currentTimeMillis()) }?.let {
+            fromCache = true
+            lastOkAt = hiddenAt
+            render(it)
+        }
+        hiddenAt = 0L
         answers.shown()
     }
 
+    /** The list fetched while the app lock was up (FirstScreen): newer than the saved one, and still only a saved one. */
+    fun offer(json: JSONObject, asked: Long, at: Long) {
+        if (!FirstLogic.newer(asked, liveAt) || json.optString("version").isEmpty()) return
+        stale = false
+        fromCache = true
+        lastOkAt = at
+        render(json)
+        save(json)
+    }
+
     override fun hidden() {
+        hiddenAt = System.currentTimeMillis()
         answers.hidden()
         poller.stop()
         sheet?.dismiss()
@@ -339,6 +359,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         stale = false
         fromCache = false
         lastOkAt = System.currentTimeMillis()
+        liveAt = lastOkAt
         sweepDrafts(json)
         val keys = allItems(json).map { it.optString("key") }.toSet()
         whole.keys.retainAll(keys)
@@ -373,6 +394,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val counts = json.optJSONObject("counts")
         host.setInboxBadge(this, counts?.optInt("waiting", -1)?.takeIf { it >= 0 } ?: counts?.optInt("needs_you", 0) ?: 0)
         if (BuildConfig.DEBUG) markPaint("saved=false stale=false undimmed")
+        FirstScreen.mark(list, "list saved=false")
     }
 
     /** The open phone page follows the list (code review): a whole card that now matches its version is drawn, and
@@ -680,6 +702,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                 arr(json, "asks", "steps", "done", "dismissed", "todos", "do_later").none { it.optString("key") == open }) settled(open)
         }
         if (BuildConfig.DEBUG) markPaint("saved=$fromCache stale=$stale cards=${shown.size}")
+        FirstScreen.mark(list, "list saved=${fromCache || stale}")
     }
 
     private fun renderProblem() {

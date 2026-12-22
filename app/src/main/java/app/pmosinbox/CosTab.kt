@@ -62,6 +62,10 @@ class CosTab(private val host: MainActivity) : Tab {
         }
     }
 
+    /** The chat fetched while the app lock was up. With a message of his still on its way the live feed draws it, so it
+     *  never shows twice. */
+    fun offer(json: JSONObject, asked: Long) { if (locals.isEmpty()) chat.offer(json, asked) }
+
     override fun shown() = chat.start()
     override fun hidden() = chat.stop()
     /** 1.6.0: a network change or Refresh asks again without ending the visit (the dashed line stays). */

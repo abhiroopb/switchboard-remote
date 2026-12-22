@@ -274,6 +274,30 @@ class MainActivity : LockedActivity() {
     private val cos by lazy { CosTab(this) }
     private val workers by lazy { WorkersTab(this) }
     private val wmux by lazy { WmuxTab(this) }
+    /** 2.0.0 (rt-b3aebf1cc019): the list, the chat and the modes, fetched while the app lock is up. */
+    private val firstScreen by lazy { FirstScreen(this) }
+
+    override fun onStart() {
+        super.onStart()
+        FirstScreen.mark(window.decorView, "start locked=$isLocked")
+        firstScreen.ask(isLocked, showsToday, current == TAB_COS) { drawFirst() }
+        // The page is built while the lock is up, empty and in no window: its saved list is read only once it shows.
+        if (isLocked && prefs.paired && showsToday && Api.preview == null)
+            window.decorView.post { if (isLocked && !isDestroyed && prefs.paired) todayLazy.value }
+    }
+
+    fun fetchedToday(): String? = firstScreen.tag()
+
+    /** Never while the lock is up: the answer waits in memory until onUnlockedContent. */
+    private fun drawFirst() {
+        if (!prefs.paired) { firstScreen.drop(); return }
+        if (isLocked || !started || tabs.isEmpty()) return
+        val got = firstScreen.take() ?: return
+        got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
+        got.json.optJSONObject("today")?.let { if (showsToday) today.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("inbox")?.let { if (!showsToday) inbox.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("cos")?.let { cos.offer(it, got.asked) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -317,6 +341,8 @@ class MainActivity : LockedActivity() {
         if (prefs.paired) SmsReader.moment(this)   // texts, read only, once allowed (rt-28475dbb799d)
         publishShortcuts()
         if (!consumeIntent()) showHome()
+        FirstScreen.mark(window.decorView, "unlocked")
+        drawFirst()
         refreshStatus()
         startNetworkWatch()
         if (prefs.paired) outbox.kick()   // 1.8.4: anything held tries again on open
@@ -358,6 +384,7 @@ class MainActivity : LockedActivity() {
     override fun onStop() {
         readAloud.stop()   // leaving the screen (Home, another app, the power button) ends a read: review, rt-2b6ac204e34d
         if (current >= 0) tabs[current].hidden()
+        firstScreen.drop()
         stopNetworkWatch()
         super.onStop()
     }
@@ -767,6 +794,7 @@ class MainActivity : LockedActivity() {
         if (!prefs.todayPage || noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
         if (prefs.paired && prefs.base != null) {
             fillNav()
+            if (tabs.isEmpty() && showsToday && reopen == TAB_INBOX) today.askEarly()   // before the other tabs are built
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
                 TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED)))
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
@@ -1031,6 +1059,7 @@ class MainActivity : LockedActivity() {
                     prefs.lastEventId = -1
                     prefs.lastOkAt = 0
                     InboxCache.clearSaved(filesDir)   // 1.8.2: a new pairing never draws another laptop's lists
+                    ModesUi.forget()
                 }
                 prefs.inboxCookie = cookie
                 if (isFinishing || isDestroyed) {   // paired, but the screen is gone: store it, show it next open
@@ -1117,8 +1146,9 @@ class MainActivity : LockedActivity() {
         InboxWatchService.start(this)
         if (first) askBatteryExemption(force = false)
         refreshStatus()
-        showHome()
         Toast.makeText(this, "Paired", Toast.LENGTH_SHORT).show()
+        // Tabs from before belong to the last pairing, and may hold another laptop's lists: start the screen over (reviews).
+        if (first && tabs.isNotEmpty()) recreate() else showHome()
     }
 
     private fun forget() {
@@ -1135,6 +1165,8 @@ class MainActivity : LockedActivity() {
                 prefs.inboxCookie = null
                 prefs.lastEventId = -1
                 prefs.lastOkAt = 0
+                firstScreen.drop()
+                ModesUi.forget()
                 // 1.8.2: the saved Inbox, CoS and Workers lists go with the pairing.
                 InboxCache.clearSaved(filesDir)
                 outbox.clear()   // 1.8.4: and anything held on the phone (the dialog says so)
@@ -1143,8 +1175,9 @@ class MainActivity : LockedActivity() {
                 WmuxAssets.clear(this)
                 android.webkit.WebStorage.getInstance().deleteAllData()
                 wmux.destroy()
-                showSetup()
-                refreshStatus()
+                if (current >= 0) tabs[current].hidden()
+                current = -1   // the next pairing opens on the first tab
+                recreate()   // the tabs hold this laptop's lists in memory: a new screen has none, and opens on setup
             }
             .setNegativeButton("Cancel", null)
             .show())

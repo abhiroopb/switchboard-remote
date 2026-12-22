@@ -29,6 +29,15 @@ object ModesUi {
         }
     }
 
+    /** The last modes this laptop sent, in memory only, so the sheet opens at once (rt-b3aebf1cc019). Kept with the pairing
+     *  they came over: another laptop's never show. */
+    private var kept: Pair<String, JSONObject>? = null
+    fun keep(prefs: Prefs, json: JSONObject, askedOver: String? = prefs.inboxCookie) {
+        if (askedOver != null && prefs.paired && askedOver == prefs.inboxCookie && parse(json).isNotEmpty()) kept = askedOver to json
+    }
+    fun forget() { kept = null }
+    fun kept(prefs: Prefs): JSONObject? = kept?.takeIf { prefs.paired && it.first == prefs.inboxCookie }?.second
+
     /** The chip above the CoS composer. Hidden until the laptop says which mode CoS runs (an older laptop never does). */
     class CosChip(private val host: MainActivity, private val anchor: () -> View) {
         private val pal = Palette(host)
@@ -84,32 +93,62 @@ object ModesUi {
             inline.visibility = if (short.isBlank()) View.GONE else View.VISIBLE
         }
 
+        /** The modes as last seen open at once and say they are being checked. The laptop checks every pick again itself, so
+         *  a mode that closed meanwhile is refused there, in words. */
         private fun open() {
+            FirstScreen.mark(host.window.decorView, "modes tap")
+            val up = kept(host.prefs)?.let { had ->
+                val box = Ui.vbox(host, 24, 20)
+                fill(box, sheet(box), had, "Checking with the laptop…", live = false)
+                box
+            }
+            val over = host.prefs.inboxCookie
             Thread {
                 val got = try { host.api.getJson("/api/modes", 20) } catch (e: Exception) { null }
                 host.runOnUiThread {
+                    if (got != null) keep(host.prefs, got, over)
+                    if (up != null) {
+                        val d = showing?.takeIf { it.first === up }?.second ?: return@runOnUiThread   // he closed it or picked
+                        if (got != null) fill(up, d, got, "")
+                        else kept(host.prefs)?.let { fill(up, d, it, "The laptop did not answer, so this list may be old.", live = false) }
+                        return@runOnUiThread
+                    }
                     if (got == null) { host.snack(anchor(), "The laptop did not send its modes. Try again in a moment."); return@runOnUiThread }
-                    current = got.optJSONObject("cos")?.optString("mode")?.ifBlank { null } ?: current
-                    workersToo = got.optBoolean("workers_too")
-                    cosModel = got.optJSONObject("cos")?.optString("model").orEmpty()
-                    workersMode = if (workersToo) got.optString("default") else ""
-                    sheet(parse(got))
+                    if (!host.canShowDialog()) return@runOnUiThread
+                    val box = Ui.vbox(host, 24, 20)
+                    fill(box, sheet(box), got, "")
                 }
             }.start()
         }
 
-        private fun sheet(modes: List<ModesLogic.Mode>) {
-            val d = BottomSheetDialog(host)
-            val box = Ui.vbox(host, 24, 20)
+        private var showing: Pair<LinearLayout, BottomSheetDialog>? = null
+
+        /** `live`: straight from the laptop. The last known modes never overrule what the chat has said since. */
+        private fun fill(box: LinearLayout, d: BottomSheetDialog, got: JSONObject, note: String, live: Boolean = true) {
+            val said = got.optJSONObject("cos")?.optString("mode").orEmpty()
+            if (said.isNotBlank() && (live || current.isBlank())) current = said
+            workersToo = got.optBoolean("workers_too")
+            cosModel = if (said == current) got.optJSONObject("cos")?.optString("model").orEmpty() else ""
+            workersMode = if (workersToo) got.optString("default") else ""
+            box.removeAllViews()
             box.addView(Ui.text(host, "CoS mode", 22f, pal.ink, bold = true))
             box.addView(Ui.text(host, ModesLogic.sheetNote(workersToo), 14f, pal.muted).apply {
-                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 12)) })
-            for (m in modes) box.addView(modeRow(m) { d.dismiss(); confirm(m) })
+                setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 4)) })
+            // Its line stays when the check is done, so the rows never move under his finger.
+            box.addView(Ui.text(host, note, 13f, pal.muted).apply { setPadding(0, 0, 0, Ui.dp(host, 8)) })
+            for (m in parse(got)) box.addView(modeRow(m) { d.dismiss(); confirm(m) })
+        }
+
+        private fun sheet(box: LinearLayout): BottomSheetDialog {
+            val d = BottomSheetDialog(host)
             d.setContentView(ScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 40)); clipToPadding = false })
             d.behavior.state = BottomSheetBehavior.STATE_EXPANDED
             d.behavior.skipCollapsed = true
-            host.track(d)
+            showing = box to d
+            host.track(d) { if (showing?.second === d) showing = null }
             d.show()
+            d.window?.let { FirstScreen.mark(it.decorView, "modes sheet") }
+            return d
         }
 
         private fun modeRow(m: ModesLogic.Mode, onPick: () -> Unit): View {
@@ -157,11 +196,13 @@ object ModesUi {
         }
 
         private fun send(m: ModesLogic.Mode, now: Boolean, workers: Boolean) {
+            val over = host.prefs.inboxCookie
             Thread {
                 val text = try {
                     val (code, json) = host.api.postJson("/api/modes",
                         JSONObject().put("scope", "cos").put("mode", m.name).put("now", now).put("workers", workers), 20)
                     if (code == 200) {
+                        json.optJSONObject("modes")?.let { m -> host.runOnUiThread { keep(host.prefs, m, over) } }
                         json.optJSONObject("modes")?.optJSONObject("cos")?.let { host.runOnUiThread { update(it) } }
                     }
                     json.optString("text").ifBlank {

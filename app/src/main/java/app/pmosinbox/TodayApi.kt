@@ -9,7 +9,7 @@ import org.json.JSONObject
  * Inbox's own routes with the Inbox's own key, and an answer in either view closes both.
  */
 object TodayApi {
-    const val FEED = "/api/today?lite=1&details=1&brief=1"
+    const val FEED = "/api/today?lite=1&details=1&brief=1&tags=1"
     const val ACTION = "/api/today/action"
     const val CLEAR = "/api/today/clear"
     const val BACK = "/api/today/back"
