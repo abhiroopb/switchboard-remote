@@ -49,8 +49,8 @@ class DraftLogicTest {
         val dir = File("src/main/java/app/pmosinbox")
         assertTrue(File(dir, "DraftLogic.kt").readText().contains("MailLogic.plain(d.optString(\"note\"))"))
         val inside = File(dir, "DraftsActivity.kt").readText().substringAfter("private fun inside(")
-        val note = inside.indexOf("pal, d.note)")
-        assertTrue(note in 0 until inside.indexOf("d.body") && note < inside.indexOf("Review and send"))
+        assertTrue("first, for a hidden draft and while he types too",
+            inside.lineSequence().drop(1).first().trim().startsWith("if (d.note.isNotBlank()) col.addView(MailActivity.plainText(this, pal, d.note)"))
     }
 
     @Test fun aRefusalKeepsTheLaptopsWords() {

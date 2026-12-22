@@ -75,7 +75,8 @@ object MailPreview {
     private fun drafts(): JSONObject {
         val all = listOf(
             draft("p1", "Reply to Pat about the shed", "Garden Shed", "pat@shed.example", "Pat Invented", "Re: Shed measurements",
-                "Hi Pat,\n\nSaturday at 10 works. I'll bring the tape measure.\n\nAbhi"),
+                "Hi Pat,\n\nSaturday at 10 works. I'll bring the tape measure.\n\nAbhi")
+                .put("note", "Goes to pat@shed.example only. 2 others on the email won't get it."),
             draft("p2", "Ask the library to extend a loan", "Reading List", "", "The library desk", "A longer loan",
                 "Hello,\n\nCould I keep the atlas for two more weeks?\n\nThanks,\nAbhi"))
         return JSONObject().put("line", "Nothing is sent from this page.").put("drafts", JSONArray(all.filter { it.optString("id") !in dropped }))
