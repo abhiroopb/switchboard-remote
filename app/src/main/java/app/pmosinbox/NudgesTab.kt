@@ -212,6 +212,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
     private fun draw(json: JSONObject) {
         list.removeAllViews()
         drawNote()
+        // 1.9.3: a laptop that sends Today and Done (nudge_parts.py) gets the two segments; an older one, the 1.9.2 tab.
+        json.optJSONObject("parts")?.let { drawParts(json, it); return }
         val backlog = json.optJSONObject("backlog") ?: JSONObject()
         val total = backlog.optInt("total")
         // 1.9.3: Done today first, the first thing on the tab (rt-653a6d27828a).
@@ -989,7 +991,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             }
             host.runOnUiThread {
                 if (offline) { hold(); return@runOnUiThread }
-                val said = NudgesLogic.answerSaid(code, json.optString("error"), held = false)
+                val said = NudgesLogic.answerSaid(code, json.optString("error"), held = false, line = json.optString("line"))
                 host.snack(frame, said.text)
                 if (said.ok) {
                     if (detail === d) d.update(d.item.copy(answered = text.trim()))
@@ -1329,11 +1331,15 @@ class NudgesTab(private val host: MainActivity) : Tab {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    /** A small muted line TalkBack reads, for text no parent description already carries. */
+    private fun readable(text: String) = small(text).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+
     private fun radio(label: String) = RadioButton(host).apply {
         id = View.generateViewId()
         text = label
         textSize = 15f * scale
         setTextColor(pal.ink)
+        buttonTintList = Ui.tint(pal.accent)
         minHeight = Ui.touch(host)
     }
 
@@ -1358,6 +1364,514 @@ class NudgesTab(private val host: MainActivity) : Tab {
     private fun margins(top: Int = 0, bottom: Int = 0) =
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = Ui.dp(host, top); bottomMargin = Ui.dp(host, bottom)
+        }
+
+    // --- 1.9.3: Today and Done (rt-bce441e1aa84) --------------------------------------------------------------------
+    // Abhi picked (a) on the design card, Mon Dec 21 2026 10:28 AM MYT: "Today is a short brief plus only what needs
+    // you, with sign-ins you didn't make first. Done lists everything handled for you by group, with Bring back and a
+    // weekly score. Your rules open from any group." The laptop sends `parts` (nudge_parts.py); NudgesParts holds the
+    // rules. An alert answer and a rule change go only live, never from the phone's queue.
+
+    private var part = NudgesParts.TODAY
+    private var partRules: List<NudgesParts.Rule> = emptyList()
+    private val answering = HashSet<String>()
+
+    private fun drawParts(json: JSONObject, parts: JSONObject) {
+        val today = parts.optJSONObject("today") ?: JSONObject()
+        val done = parts.optJSONObject("done") ?: JSONObject()
+        partRules = parseRules(parts.optJSONArray("rules"))
+        part = NudgesParts.shown(part)
+        list.addView(segments(today.optInt("count")), margins(top = 4, bottom = 8))
+        if (part == NudgesParts.DONE) drawDone(json, done) else drawToday(json, today)
+    }
+
+    private fun segments(count: Int): View {
+        val group = com.google.android.material.button.MaterialButtonToggleGroup(host).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+        }
+        val ids = HashMap<Int, String>()
+        for (p in listOf(NudgesParts.TODAY, NudgesParts.DONE)) {
+            val b = MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                id = View.generateViewId()
+                text = NudgesParts.segment(p, count)
+                isAllCaps = false
+                textSize = 15f * scale
+                minHeight = Ui.touch(host)
+                minimumHeight = Ui.touch(host)
+                insetTop = 0
+                insetBottom = 0
+                contentDescription = NudgesParts.segmentSpoken(p, count)
+            }
+            ids[b.id] = p
+            group.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (p == part) group.check(b.id)
+        }
+        group.addOnButtonCheckedListener { _, id, checked ->
+            val p = ids[id] ?: return@addOnButtonCheckedListener
+            if (checked && p != part) { part = p; list.post { last?.let { draw(it) } } }
+        }
+        return group
+    }
+
+    private fun drawToday(json: JSONObject, today: JSONObject) {
+        for (a in parseAlerts(today.optJSONArray("alerts"))) list.addView(alertCard(a), margins(bottom = 10))
+        askBox = Ui.vbox(host).also { list.addView(it) }
+        drawAsk(json)
+        val needs = today.optJSONObject("needs") ?: JSONObject()
+        val arr = needs.optJSONArray("items")
+        val items = parseItems(arr)
+        val lines = HashMap<String, String>()
+        for (i in 0 until (arr?.length() ?: 0)) arr!!.optJSONObject(i)?.let { lines[it.optString("id")] = it.optString("line") }
+        list.addView(section(needs.optString("title").ifBlank { "Needs you" }))
+        if (items.isEmpty()) list.addView(plainCard(needs.optString("line").ifBlank { "Nothing needs you right now." }), margins(bottom = 10))
+        else list.addView(needsCard(items, lines), margins(bottom = 10))
+        // Chat questions need him too, so they sit with Needs you, above the calendar and the overnight summary.
+        if (chats.isNotEmpty()) {
+            list.addView(section(NudgesLogic.chatsTitle(chats.size)))
+            list.addView(chatsCard(), margins(bottom = 10))
+        }
+        val cal = today.optJSONObject("calendar")
+        if (cal != null) {
+            val ca = cal.optJSONArray("lines")
+            val calLines = (0 until (ca?.length() ?: 0)).mapNotNull { i ->
+                ca!!.optJSONObject(i)?.let { NudgesParts.CalLine(it.optString("time"), it.optString("what")) }
+            }
+            list.addView(section(cal.optString("title").ifBlank { "Today" }))
+            if (calLines.isEmpty()) list.addView(plainCard(cal.optString("line")), margins(bottom = 10))
+            else list.addView(calendarCard(calLines), margins(bottom = 10))
+        }
+        today.optJSONObject("overnight")?.let { list.addView(overnightCard(it), margins(top = 4, bottom = 10)) }
+        drawTexts(json)
+        if (sources.isNotEmpty()) list.addView(sourcesCard(), margins(top = 10, bottom = 4))
+    }
+
+    private fun alertCard(a: NudgesParts.Alert): View {
+        val red = com.google.android.material.color.MaterialColors.getColor(host,
+            com.google.android.material.R.attr.colorErrorContainer, pal.cardHigh)
+        val onRed = com.google.android.material.color.MaterialColors.getColor(host,
+            com.google.android.material.R.attr.colorOnErrorContainer, pal.ink)
+        val card = Ui.card(host, pal).apply { isClickable = false; setCardBackgroundColor(red) }
+        val col = Ui.vbox(host, 18, 14)
+        val top = Ui.hbox(host).apply {
+            contentDescription = NudgesParts.alertSpoken(a)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        top.addView(Ui.text(host, a.tag, 13f * scale, onRed, bold = true).apply { setPadding(0, 0, Ui.dp(host, 10), 0) })
+        top.addView(Ui.text(host, a.source, 13f * scale, onRed, maxLines = 1),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(Ui.text(host, a.time, 13f * scale, onRed, maxLines = 1))
+        col.addView(top)
+        col.addView(Ui.text(host, a.title, 18f * scale, onRed).apply {
+            setPadding(0, Ui.dp(host, 6), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        col.addView(Ui.text(host, a.line, 14f * scale, onRed).apply {
+            setPadding(0, Ui.dp(host, 2), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        if (a.buttons.isNotEmpty()) {
+            val row = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 10), 0, 0) }
+            a.buttons.forEachIndexed { i, o ->
+                val b = Ui.button(host, o.label, if (i == 0) "filled" else "outlined", compact = true) { sendAlert(a, o) }
+                b.contentDescription = "${o.label}. ${o.outcome}"
+                b.isEnabled = a.key !in answering
+                row.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = Ui.dp(host, 8)
+                })
+            }
+            col.addView(row)
+        }
+        card.addView(col)
+        return card
+    }
+
+    private fun sendAlert(a: NudgesParts.Alert, o: NudgesLogic.Option) {
+        if (!answering.add(a.key)) return
+        last?.let { draw(it) }
+        val body = JSONObject().put("key", a.key).put("said", o.key)
+        postLive(NudgesParts.ALERT, body) { said ->
+            answering.remove(a.key)
+            host.snack(frame, said.text)
+            if (said.reload) poller.now() else last?.let { draw(it) }
+        }
+    }
+
+    /** A tap that must reach the laptop now: no queue, a plain line when it can't. */
+    private fun postLive(path: String, body: JSONObject, done: (NudgesParts.Said) -> Unit) {
+        Thread {
+            val (code, json) = try {
+                host.api.postJson(path, body, 20)
+            } catch (e: Api.Unpaired) {
+                -1 to JSONObject()
+            } catch (e: Exception) {
+                0 to JSONObject()
+            }
+            val said = NudgesParts.said(code, json.optString("error"), json.optString("line"))
+            host.runOnUiThread { done(said) }
+        }.start()
+    }
+
+    private fun needsCard(items: List<NudgesLogic.Item>, lines: Map<String, String>): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host)
+        items.forEachIndexed { i, item ->
+            if (i > 0) col.addView(divider())
+            val row = Ui.hbox(host).apply {
+                setPadding(Ui.dp(host, 18), Ui.dp(host, 10), Ui.dp(host, 8), Ui.dp(host, 10))
+                minimumHeight = Ui.touch(host)
+                isClickable = true
+                isFocusable = true
+                background = ripple()
+                setOnClickListener { openDetail(item, "Today") }
+            }
+            val words = Ui.vbox(host)
+            words.addView(Ui.text(host, item.title.ifBlank { "An email" }, 16f * scale, pal.ink, maxLines = 2))
+            val line = lines[item.id].orEmpty()
+            if (line.isNotBlank()) words.addView(small(line).apply { maxLines = 2 })
+            NudgesLogic.answeredLine(item.answered)?.let { words.addView(Ui.text(host, it, 13f * scale, pal.accent, maxLines = 2)) }
+            row.contentDescription = listOf(item.title, line).filter { it.isNotBlank() }.joinToString(". ") + ". Opens the card."
+            row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chevron())
+            col.addView(row)
+        }
+        card.addView(col)
+        return card
+    }
+
+    private fun calendarCard(lines: List<NudgesParts.CalLine>): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host, 18, 12)
+        for (c in lines) {
+            val t = android.text.SpannableStringBuilder()
+            t.append(c.time, android.text.style.StyleSpan(android.graphics.Typeface.BOLD), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            t.append("  ").append(c.what)
+            col.addView(Ui.text(host, t, 15f * scale, pal.ink, maxLines = 2).apply {
+                setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 3))
+                contentDescription = NudgesParts.calendarText(c)
+            })
+        }
+        card.addView(col)
+        return card
+    }
+
+    private fun overnightCard(o: JSONObject): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host, 18, 14)
+        col.addView(Ui.text(host, o.optString("title").ifBlank { "Done for you" }, 16f * scale, pal.ink, bold = true).apply {
+            isAccessibilityHeading = true
+        })
+        col.addView(Ui.text(host, o.optString("line"), 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f) })
+        val link = o.optString("link")
+        if (link.isNotBlank()) col.addView(Ui.button(host, "$link ›", "text", compact = true) { showPart(NudgesParts.DONE) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Ui.dp(host, 4); marginStart = -Ui.dp(host, 12)
+            })
+        card.addView(col)
+        return card
+    }
+
+    private fun showPart(p: String) {
+        part = NudgesParts.shown(p)
+        last?.let { draw(it) }
+    }
+
+    private fun drawDone(json: JSONObject, done: JSONObject) {
+        val since = done.optString("since")
+        if (since.isNotBlank()) list.addView(Ui.text(host, since, 14f * scale, pal.ink, bold = true).apply {
+            setPadding(Ui.dp(host, 6), Ui.dp(host, 2), Ui.dp(host, 6), Ui.dp(host, 8))
+        })
+        val ga = done.optJSONArray("groups")
+        for (i in 0 until (ga?.length() ?: 0)) {
+            val o = ga!!.optJSONObject(i) ?: continue
+            val g = parseGroup(o) ?: continue
+            val sample = o.optJSONObject("sample")
+            val sampleItem = sample?.let { parseItems(JSONArray().put(it)).firstOrNull() }
+            list.addView(groupCard(g, sampleItem, sample?.optString("line").orEmpty()), margins(bottom = 10))
+        }
+        done.optJSONObject("week")?.let { list.addView(weekCard(it), margins(bottom = 10)) }
+        if (partRules.isNotEmpty()) list.addView(Ui.button(host, "All rules ›", "text", compact = true) { openAllRules() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // The 30-day test set stays one tap away, as in 1.9.2.
+        val backlog = json.optJSONObject("backlog") ?: JSONObject()
+        val rest = buckets(backlog.optJSONArray("buckets")).filter { it.bucket != "done" && it.count > 0 }
+        if (rest.isNotEmpty()) {
+            list.addView(section("What your rules would do · ${NudgesLogic.emails(rest.sumOf { it.count })}"))
+            for (b in rest) list.addView(bucketCard(b), margins(bottom = 10))
+        }
+    }
+
+    private fun groupCard(g: NudgesParts.Group, sample: NudgesLogic.Item?, sampleLine: String): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host)
+        val head = Ui.hbox(host).apply {
+            setPadding(Ui.dp(host, 18), Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 4))
+            minimumHeight = Ui.touch(host)
+            isClickable = true
+            isFocusable = true
+            background = ripple()
+            contentDescription = NudgesParts.groupSpoken(g)
+            setOnClickListener {
+                val k = NudgesLogic.Kind(g.key, g.name, g.count)
+                openPage(NudgesLogic.Bucket("done", g.name, g.line, g.count, 0, listOf(k)), k)
+            }
+        }
+        val words = Ui.vbox(host)
+        words.addView(Ui.text(host, g.name, 17f * scale, pal.ink, bold = true).apply { isAccessibilityHeading = true })
+        words.addView(Ui.text(host, g.line, 14f * scale, pal.muted).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+        head.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(Ui.text(host, NudgesParts.groupCount(g), 15f * scale, pal.ink, bold = true))
+        head.addView(chevron())
+        col.addView(head)
+        g.chart?.let { col.addView(chartView(it)) }
+        if (sample != null) {
+            val row = Ui.hbox(host).apply { setPadding(Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 8), Ui.dp(host, 2)) }
+            val w = Ui.vbox(host)
+            w.addView(Ui.text(host, sample.title.ifBlank { "An email" }, 15f * scale, pal.ink, maxLines = 2))
+            if (sampleLine.isNotBlank()) w.addView(readable(sampleLine))
+            row.addView(w, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            sample.options.firstOrNull { it.key == "needs" }?.let { back ->
+                row.addView(Ui.button(host, back.label, "text", compact = true) { bringBack(sample) }.apply {
+                    contentDescription = listOf("${back.label}: ${sample.title}.", sampleLine.trimEnd('.') + ".", back.outcome)
+                        .filter { it.isNotBlank() && it != "." }.joinToString(" ")
+                })
+            }
+            col.addView(row)
+        }
+        val rule = partRules.firstOrNull { it.key == g.rule }
+        if (rule != null) col.addView(Ui.button(host, "Change rule", "text", compact = true) { openRule(rule) }.apply {
+            contentDescription = "Change the ${g.name} rule"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = Ui.dp(host, 2)   // the text button's own padding brings its words to the 18 dp inset
+        })
+        else col.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 10)))
+        card.addView(col)
+        return card
+    }
+
+    /** Bring back from Done: the same tap as the card's Bring back option (nudge_done.tap, want "needs"). */
+    private fun bringBack(item: NudgesLogic.Item) {
+        val body = JSONObject().put("id", item.id).put("want", "needs").put("scope", "email").put("note", "")
+        sendMark(item, body, clear = false, wantName = "Bring back", sheet = null, save = null, error = null)
+    }
+
+    private fun chartView(c: NudgesParts.Chart): View {
+        val col = Ui.vbox(host, 18, 6)
+        col.contentDescription = NudgesParts.chartSpoken(c)
+        col.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        col.addView(Ui.text(host, c.line, 14f * scale, pal.ink).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        val maxPx = Ui.dp(host, 44)
+        val heights = NudgesParts.barHeights(c.bars, maxPx)
+        val peaks = NudgesParts.peaks(c.bars)
+        val bars = Ui.hbox(host).apply {
+            gravity = Gravity.BOTTOM
+            setPadding(0, Ui.dp(host, 8), 0, 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        heights.forEachIndexed { i, h ->
+            bars.addView(View(host).apply {
+                background = pal.rounded(if (peaks[i]) pal.goldContainer else pal.accentContainer, Ui.dpf(host, 2f))
+            }, LinearLayout.LayoutParams(0, h, 1f).apply { marginStart = Ui.dp(host, 1); marginEnd = Ui.dp(host, 1) })
+        }
+        col.addView(bars, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxPx + Ui.dp(host, 8)))
+        // Hour labels, each centred under its hour's bar and kept inside the row (the last one never cut off).
+        val labels = FrameLayout(host).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        val marks = c.labels.sortedBy { it.first }.filter { it.first in 0..23 }
+        val views = marks.map { m ->
+            Ui.text(host, m.second, 12f * scale, pal.muted, maxLines = 1).also {
+                labels.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        labels.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
+            val w = r - l
+            if (w <= 0) return@addOnLayoutChangeListener
+            marks.forEachIndexed { i, m ->
+                val t = views[i]
+                val centre = w * (m.first + 0.5f) / 24f
+                t.translationX = (centre - t.width / 2f).coerceIn(0f, (w - t.width).toFloat().coerceAtLeast(0f))
+            }
+            v.invalidate()
+        }
+        col.addView(labels, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return col
+    }
+
+    private fun weekCard(w: JSONObject): View {
+        val card = Ui.card(host, pal).apply { isClickable = false }
+        val col = Ui.vbox(host, 18, 14)
+        col.addView(Ui.text(host, w.optString("title").ifBlank { "This week" }, 16f * scale, pal.ink, bold = true).apply {
+            isAccessibilityHeading = true
+        })
+        col.addView(Ui.text(host, w.optString("line"), 14f * scale, pal.ink).apply { setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f) })
+        val note = w.optString("note")
+        if (note.isNotBlank()) col.addView(readable(note))
+        card.addView(col)
+        return card
+    }
+
+    private fun openAllRules() {
+        if (!host.canShowDialog()) return
+        val sheet = BottomSheetDialog(host)
+        val box = Ui.vbox(host, 20, 18)
+        box.addView(Ui.text(host, "Your rules", 22f * scale, pal.ink, bold = true).apply { isAccessibilityHeading = true })
+        box.addView(readable("Each one is something you said. Tap one to change it."))
+        for (r in partRules) {
+            val row = Ui.hbox(host).apply {
+                setPadding(0, Ui.dp(host, 10), 0, Ui.dp(host, 10))
+                minimumHeight = Ui.touch(host)
+                isClickable = true
+                isFocusable = true
+                background = ripple()
+                contentDescription = "${r.title}. ${NudgesParts.choiceLabel(r)}. Opens the rule."
+                setOnClickListener { sheet.dismiss(); openRule(r) }
+            }
+            val w = Ui.vbox(host)
+            w.addView(Ui.text(host, r.title, 16f * scale, pal.ink, bold = true))
+            w.addView(small(NudgesParts.choiceLabel(r)))
+            row.addView(w, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(chevron())
+            box.addView(row)
+        }
+        sheet.setContentView(ScrollView(host).apply { addView(box) })
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        host.track(sheet)
+        sheet.show()
+    }
+
+    private fun openRule(r: NudgesParts.Rule) {
+        if (!host.canShowDialog()) return
+        val sheet = BottomSheetDialog(host)
+        val box = Ui.vbox(host, 20, 18)
+        val head = Ui.hbox(host)
+        head.addView(Ui.text(host, r.title, 20f * scale, pal.ink, bold = true).apply { isAccessibilityHeading = true },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val onSwitch = com.google.android.material.materialswitch.MaterialSwitch(host).apply {
+            isChecked = r.on
+            text = if (r.on) "On" else "Off"
+            minHeight = Ui.touch(host)
+            setOnCheckedChangeListener { b, on -> b.text = if (on) "On" else "Off" }
+        }
+        head.addView(onSwitch)
+        box.addView(head)
+        box.addView(readable(listOf(r.from, r.used).filter { it.isNotBlank() }.joinToString(" ")))
+        val group = RadioGroup(host).apply { orientation = RadioGroup.VERTICAL; setPadding(0, Ui.dp(host, 6), 0, 0) }
+        val ids = HashMap<Int, String>()
+        for (c in r.choices) {
+            val t = android.text.SpannableStringBuilder(c.label)
+            if (c.outcome.isNotBlank()) {
+                t.append("\n")
+                val start = t.length
+                t.append(c.outcome)
+                t.setSpan(android.text.style.RelativeSizeSpan(0.85f), start, t.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                t.setSpan(android.text.style.ForegroundColorSpan(pal.muted), start, t.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val rb = radio("").apply { text = t; setPadding(paddingLeft, Ui.dp(host, 6), paddingRight, Ui.dp(host, 6)) }
+            ids[rb.id] = c.key
+            group.addView(rb)
+            if (c.key == r.choice) rb.isChecked = true
+        }
+        box.addView(group)
+        box.addView(sheetSection("Except"))
+        val exceptLayout = TextInputLayout(host, null, com.google.android.material.R.attr.textInputOutlinedStyle).apply {
+            hint = "In your words (optional)"
+            isCounterEnabled = true
+            counterMaxLength = NudgesParts.EXCEPT_MAX
+        }
+        val exceptBox = TextInputEditText(exceptLayout.context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            maxLines = 3
+            setText(r.except)
+        }
+        exceptLayout.addView(exceptBox)
+        box.addView(exceptLayout)
+        val error = Ui.text(host, "", 14f, pal.error).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+            setPadding(0, Ui.dp(host, 8), 0, 0)
+        }
+        box.addView(error)
+        box.addView(readable(r.saved.ifBlank { "Saving tells a nudges worker to set it. Nothing changes in Gmail from this tap." }).apply { maxLines = 4 })
+        val actions = Ui.hbox(host).apply { setPadding(0, Ui.dp(host, 14), 0, 0) }
+        actions.addView(Ui.button(host, "All rules ›", "text", compact = true) { sheet.dismiss(); openAllRules() })
+        actions.addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
+        lateinit var save: MaterialButton
+        save = Ui.button(host, "Save", "filled", R.drawable.ic_check, compact = true) {
+            val choice = ids[group.checkedRadioButtonId] ?: r.choice
+            val words = exceptBox.text?.toString().orEmpty().trim()
+            val blocked = NudgesParts.exceptBlocked(words)
+            when {
+                blocked != null -> { error.text = blocked; error.visibility = View.VISIBLE }
+                !NudgesParts.ruleDirty(r, choice, words, onSwitch.isChecked) -> sheet.dismiss()
+                else -> {
+                    save.isEnabled = false
+                    val body = JSONObject().put("group", r.key).put("choice", choice).put("except", words).put("on", onSwitch.isChecked)
+                    postLive(NudgesParts.RULE, body) { said ->
+                        save.isEnabled = true
+                        if (said.ok) {
+                            sheet.dismiss()
+                            host.snack(frame, said.text)
+                            poller.now()
+                        } else {
+                            error.text = said.text
+                            error.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            }
+        }
+        actions.addView(save)
+        box.addView(actions)
+        group.setOnCheckedChangeListener { _, _ -> error.visibility = View.GONE }
+        sheet.setContentView(ScrollView(host).apply { addView(box) })
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        host.track(sheet)
+        sheet.show()
+    }
+
+    private fun parseAlerts(arr: JSONArray?): List<NudgesParts.Alert> =
+        (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+            val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
+            val key = o.optString("key")
+            if (key.isBlank()) return@mapNotNull null
+            val bs = o.optJSONArray("buttons")
+            val buttons = (0 until (bs?.length() ?: 0)).mapNotNull { j ->
+                val b = bs!!.optJSONObject(j) ?: return@mapNotNull null
+                val k = b.optString("key")
+                if (k.isBlank()) null else NudgesLogic.Option(k, b.optString("label").ifBlank { k }, b.optString("outcome"))
+            }
+            NudgesParts.Alert(key, o.optString("tag"), o.optString("source"), o.optString("when"), o.optString("title"),
+                o.optString("line"), o.optString("said") == "not-me", buttons)
+        }
+
+    private fun parseGroup(o: JSONObject): NudgesParts.Group? {
+        val key = o.optString("key")
+        if (key.isBlank()) return null
+        val chart = o.optJSONObject("chart")?.let { c ->
+            val ba = c.optJSONArray("bars")
+            val bars = (0 until (ba?.length() ?: 0)).map { ba!!.optInt(it) }
+            val la = c.optJSONArray("labels")
+            val labels = (0 until (la?.length() ?: 0)).mapNotNull { j ->
+                la!!.optJSONArray(j)?.let { it.optInt(0) to it.optString(1) }
+            }
+            if (bars.size == 24) NudgesParts.Chart(c.optString("line"), bars, labels) else null
+        }
+        return NudgesParts.Group(key, o.optString("name"), o.optString("line"), o.optInt("count"), o.optInt("back"),
+            chart, o.optString("rule"))
+    }
+
+    private fun parseRules(arr: JSONArray?): List<NudgesParts.Rule> =
+        (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+            val o = arr!!.optJSONObject(i) ?: return@mapNotNull null
+            val key = o.optString("key")
+            if (key.isBlank()) return@mapNotNull null
+            val cs = o.optJSONArray("choices")
+            val choices = (0 until (cs?.length() ?: 0)).mapNotNull { j ->
+                val c = cs!!.optJSONObject(j) ?: return@mapNotNull null
+                val k = c.optString("key")
+                if (k.isBlank()) null else NudgesLogic.Option(k, c.optString("label").ifBlank { k }, c.optString("help"))
+            }
+            if (choices.isEmpty()) return@mapNotNull null
+            NudgesParts.Rule(key, o.optString("name"), o.optString("title"), o.optString("line"), o.optString("from"),
+                o.optString("used"), o.optBoolean("on", true), o.optString("choice"), choices, o.optString("except"),
+                o.optString("saved"))
         }
 
     companion object {

@@ -44,6 +44,13 @@ class NudgesCardTest {
         assertNull(NudgesLogic.answerBlocked("Keep only the Friday one"))
         assertTrue(NudgesLogic.answerBlocked("x".repeat(NudgesLogic.ANSWER_MAX + 1))!!.contains("under"))
         assertTrue(NudgesLogic.answerSaid(200, "", false).ok)
+        assertTrue(NudgesLogic.answerSaid(200, "", false).text.startsWith("Sent. A Nudges worker"))
+        // 1.9.3 (rt-12bfd55570dd): a typed redirect the laptop applied says what it did.
+        val applied = NudgesLogic.answerSaid(200, "", false, " Every new email from example.org is labelled and archived. ")
+        assertTrue(applied.ok && applied.reload)
+        assertEquals("Done. Every new email from example.org is labelled and archived.", applied.text)
+        assertTrue(NudgesLogic.answerSaid(200, "", false, "x".repeat(900)).text.length <= NudgesLogic.LINE_MAX + 6)
+        assertTrue(NudgesLogic.answerSaid(0, "", true, "ignored").text.startsWith("Held on the phone"))
         assertTrue(NudgesLogic.answerSaid(0, "", true).text.startsWith("Held on the phone"))
         assertFalse(NudgesLogic.answerSaid(400, "keep it under 1000 characters", false).ok)
         assertEquals("You said: Only Fridays", NudgesLogic.answeredLine(" Only Fridays "))
