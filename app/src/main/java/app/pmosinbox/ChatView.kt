@@ -106,6 +106,8 @@ class ChatView(
     /** The live feed answered since this opening (the cached list only showed until then). */
     private var liveSinceEnter = false
     private var liveAt = 0L   // when the laptop last answered
+    private var held: Pair<JSONObject, Long>? = null   // fetched behind the lock, waiting to be drawn, and when it was asked for
+    private val loader = Runnable { drawSaved() }
     /** The other device's read point answered (or was given up on) since this opening. */
     private var sharedDone = false
     /** He dragged the chat during this opening: it never moves under his finger after that. */
@@ -215,19 +217,21 @@ class ChatView(
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(composer.view)
         view = Ui.column(root, 820)
-        // Once the first screen is up: drawing 50 turns held up the page he opened (rt-b3aebf1cc019).
-        if (cacheFile != null) android.os.Looper.myQueue().addIdleHandler { loadSaved(); false }
+        if (cacheFile != null) host.window.decorView.postDelayed(loader, SETTLE_MS)
     }
 
-    /** The chat from last time, when nothing newer came first. */
-    private fun loadSaved() {
-        if (last != null || gone || host.isLocked || host.isDestroyed) return
+    /** The chat to start from, the one fetched behind the lock or else last time's. Drawn as CoS opens, or once the page he
+     *  did open has settled: drawing 50 turns held that page up (rt-b3aebf1cc019). */
+    private fun drawSaved() {
+        if (gone || host.isLocked || host.isDestroyed || !host.prefs.paired) return
+        held?.let { (json, asked) -> held = null; draw(json, asked) }
+        if (last != null) return
         cacheFile?.let { readCache(it) }?.let { it.remove("dialog"); render(it, cached = true) }
     }
 
     /** The chat comes on screen (opening the tab, or back from another tab or app). */
     fun start() {
-        loadSaved()
+        drawSaved()
         if (!active) enter()
         if (!gone) poller.start()
     }
@@ -300,6 +304,13 @@ class ChatView(
 
     /** The chat fetched while the app lock was up (FirstScreen): drawn as the saved one is, until the live feed answers. */
     fun offer(json: JSONObject, asked: Long) {
+        if (active) { draw(json, asked); return }
+        held = json to asked
+        host.window.decorView.removeCallbacks(loader)
+        host.window.decorView.postDelayed(loader, SETTLE_MS)
+    }
+
+    private fun draw(json: JSONObject, asked: Long) {
         if (gone || !FirstLogic.newer(asked, liveAt) || json.optString("version").isEmpty()) return
         json.remove("dialog")   // its buttons wait for the live feed
         render(json, cached = true)
@@ -889,7 +900,10 @@ class ChatView(
         File(host.filesDir, name).takeIf { it.isFile }?.readText()?.let { JSONObject(it) }
     } catch (e: Exception) { null }
 
-    private companion object { val SAVER: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor() }
+    private companion object {
+        const val SETTLE_MS = 1_500L
+        val SAVER: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+    }
     private var cachedVersion = ""
 
     private fun writeCache(name: String, json: JSONObject) {

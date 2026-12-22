@@ -296,13 +296,7 @@ class MainActivity : LockedActivity() {
         got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
         got.json.optJSONObject("today")?.let { if (showsToday) today.offer(it, got.asked, got.at) }
         got.json.optJSONObject("inbox")?.let { if (!showsToday) inbox.offer(it, got.asked, got.at) }
-        got.json.optJSONObject("cos")?.let { chat ->
-            if (current == TAB_COS) cos.offer(chat, got.asked)
-            else android.os.Looper.myQueue().addIdleHandler {
-                if (!isLocked && !isDestroyed && prefs.paired) cos.offer(chat, got.asked)
-                false
-            }
-        }
+        got.json.optJSONObject("cos")?.let { cos.offer(it, got.asked) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -800,6 +794,7 @@ class MainActivity : LockedActivity() {
         if (!prefs.todayPage || noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
         if (prefs.paired && prefs.base != null) {
             fillNav()
+            if (tabs.isEmpty() && showsToday && reopen == TAB_INBOX) today.askEarly()   // before the other tabs are built
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
                 TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED)))
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings

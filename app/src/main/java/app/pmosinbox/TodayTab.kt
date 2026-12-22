@@ -147,6 +147,11 @@ class TodayTab(private val host: MainActivity) : Tab {
     // --- the tab ------------------------------------------------------------------------------------------------------
 
     private var showing = false
+    private var askedEarly = false
+
+    /** The first request of an open, sent before the rest of the app is built. `show` follows in the same step, so the
+     *  answer always finds the page on screen. */
+    fun askEarly() { askedEarly = true; poller.start() }
 
     override fun shown() = show(Face.TODAY)
 
@@ -165,8 +170,8 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
         if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.reload() }
         showing = true
-        poller.stop()
-        poller.start()
+        if (!askedEarly) { poller.stop(); poller.start() }
+        askedEarly = false
         if (last == null) host.window.decorView.post(loadSaved)
         // Back after a while: what is here may be settled by now, so its buttons wait for the laptop (rt-b3aebf1cc019).
         if (last != null && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
