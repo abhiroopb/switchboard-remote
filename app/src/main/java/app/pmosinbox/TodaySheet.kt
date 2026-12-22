@@ -50,7 +50,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val undone = HashSet<String>()
     private val acts = ActionSheet(host, object : ActionSheet.Where {
         override val anchor: View get() = tab.anchor
-        override val stale get() = tab.onlySaved && !tab.away && !host.outbox.holdFirst()
+        override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
         override fun changed() = redraw()
         override fun ask() = tab.ask()
     })
@@ -84,7 +84,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun show(i: TodayItem, rise: Boolean = false) {
-        if (item?.key != i.key) { asking = null; wholeFailed.remove(i.key) }
+        if (item?.key != i.key) { park(); asking = parked.remove(i.key)?.let { i.key to it }; wholeFailed.remove(i.key) }
         item = i
         view.visibility = View.VISIBLE
         (tab.pageBehind).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -101,6 +101,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         item?.let { notes.remove(it.key) }
         item = null
         walk = null
+        park()
         asking = null
         guard(false)
         view.visibility = View.GONE
@@ -154,13 +155,14 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** The page has a new list: keep the open item true to it, and never take away one he is typing on. */
     fun follow() {
         val cur = item ?: return
-        val now = tab.find(cur.key)
+        val now = tab.find(cur.key)?.takeIf { it.open || it.briefing || cur.row.tier == TodayLogic.Tier.HANDLED } ?: tab.successor(cur.key) ?: tab.find(cur.key)
+        if (now != null && now.key != cur.key) { walk?.replace(cur.key, now.key); becomes(cur, now); return }
         val typing = composers[cur.key]?.box?.let { it.hasFocus() && it.text.isNotBlank() } == true
         val w = walk
         if (w != null && !typing) {
             val was = w.at
             w.sync(tab.steps().map { it.key }, undone)
-            undone.clear()
+            undone.removeAll(tab.steps().map { it.key }.toSet())   // one still in Later comes back at the next list
             if (w.at != was) {
                 if (now == null && was == cur.key) host.snack(tab.anchor, "That one was settled elsewhere.")
                 advance()
@@ -177,6 +179,22 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
         item = now
         if (!same) { build(); fetchWhole(now) }
+    }
+
+    /** A newer message took the open item's place. The sheet moves to it with what he typed, and says so. */
+    private fun becomes(cur: TodayItem, now: TodayItem) {
+        val old = composers.remove(cur.key)
+        val words = old?.box?.text?.toString().orEmpty()
+        val focused = old?.box?.hasFocus() == true
+        val ask = asking?.takeIf { it.first == cur.key }?.second?.let { a -> now.buttons.firstOrNull { it.id == a.id } }
+        old?.box?.setText("")
+        item = now
+        asking = ask?.let { now.key to it }
+        notes[now.key] = "Something new came in on this. Read it before you answer."
+        if (words.isNotBlank() && !cur.asksCode && !now.asksCode) composer(now).box.let { if (it.text.isBlank()) { it.setText(words); it.setSelection(it.text.length) } }
+        build()
+        fetchWhole(now)
+        if (focused && takesWords(now)) keyboard(composer(now))
     }
 
     // --- the whole card --------------------------------------------------------------------------------------------------------
@@ -206,7 +224,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 fetching.remove(i.key)
                 // One card may stand for several reports and carry a version of its own, so the copy takes the list's.
                 if (got != null) whole[i.key] = got.put("version", i.version) else wholeFailed.add(i.key)
-                if (item?.key == i.key) build()
+                val cur = item?.takeIf { it.key == i.key } ?: return@runOnUiThread
+                if (cur.version != i.version) wholeFailed.remove(i.key)
+                fetchWhole(cur)   // the card changed while its text was on the way: once more, for the new one
+                build()
             }
         }.start()
     }
@@ -522,6 +543,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         return c
     }
 
+    /** Buttons whose words are typed but not sent, so what he wrote for "Ask for a change" never goes as anything else. */
+    private val parked = HashMap<String, TodayLogic.Button>()
+    private fun park() { asking?.let { (k, b) -> if (composers[k]?.box?.text?.isNotBlank() == true) parked[k] = b } }
+
     private fun askFirst(i: TodayItem, b: TodayLogic.Button) {
         asking = i.key to b
         val c = composer(i)
@@ -545,8 +570,12 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             build()
             return
         }
-        val back = { comp?.restore(text, images); Unit }
-        val ask = asking?.takeIf { it.first == key }?.second
+        val ask = asking?.takeIf { it.first == key && !i.asksCode }?.second
+        val back = {
+            comp?.restore(text, images)
+            // The words come back with the button they were for (code review).
+            if (ask != null) { if (item?.key == key) { asking = key to ask; composer(i) } else parked[key] = ask }
+        }
         if (ask != null || !i.typed) {
             asking = null
             acts.run(i, ask ?: i.buttons.last(), text, back = back)

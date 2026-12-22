@@ -87,6 +87,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
         override fun refused(key: String) = sheet.forget(key)
         override fun undone(key: String) = sheet.undone(key)
+        override fun taken() { if (!savedOnly && last != null) { settle(); draw() } }
     })
 
     private val sheet = TodaySheet(host, this)
@@ -125,7 +126,10 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     // --- the tab ------------------------------------------------------------------------------------------------------
 
+    private var showing = false
+
     override fun shown() {
+        showing = true
         poller.stop()
         poller.start()
         drawState()
@@ -133,7 +137,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         sheet.screen(true)
     }
 
-    override fun hidden() { answers.hidden(); poller.stop() }
+    override fun hidden() { showing = false; answers.hidden(); poller.stop() }
     override fun textSizeChanged() { if (last != null) draw(); sheet.redraw() }
 
     override fun refresh() {
@@ -194,15 +198,16 @@ class TodayTab(private val host: MainActivity) : Tab {
         last = json
         items = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
-        // Only what is still open keeps an answer's local line: a card cleared here moves to Handled, and its line must
-        // end, or a new message in the same thread stays hidden under it (code review).
-        val keys = items.filter { it.row.tier in TodayLogic.PAGE || it.row.tier == TodayLogic.Tier.LATER }.flatMap { it.row.covers }.toSet()
         json.optJSONArray("answers")?.let { jobs ->
             answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet() }
         putOff.retainAll(items.filter { it.row.tier in TodayLogic.PAGE }.map { it.key }.toSet())
-        if (!savedOnly) { answers.settle(keys, own = true); sweepDrafts() }
+        if (!savedOnly) { settle(); sweepDrafts() }
         briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened with no laptop, or it missed the word
     }
+
+    /** Only what is still open keeps an answer's local line: a card cleared here moves to Handled, and its line must end, or
+     *  a new message in the same thread stays hidden under it (code review). */
+    private fun settle() { answers.settle(items.filter { it.open }.flatMap { it.row.covers }.toSet(), own = true) }
 
     /** Drafts typed on items that have left the list. Both views' drafts, since only one view is ever made. */
     private fun sweepDrafts() {
@@ -226,6 +231,9 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun steps(): List<TodayItem> = (live(TodayLogic.Tier.URGENT) + live(TodayLogic.Tier.TODO)).filter { it.row.step }
 
     fun find(key: String): TodayItem? = items.firstOrNull { it.key == key } ?: briefing?.takeIf { it.key == key }
+
+    /** The open item that took this one's place: a new message in a thread gives its item a new key. */
+    fun successor(key: String): TodayItem? = items.firstOrNull { it.open && it.key != key && key in it.row.covers }
 
     // --- drawing the page -------------------------------------------------------------------------------------------------
 
@@ -257,7 +265,8 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 24)))
         drawState()
         drawJump(sections.last().second.size)
-        if (!savedOnly) host.setBadge(MainActivity.TAB_INBOX, urgent + sections[1].second.size)
+        // Off screen the watch service keeps the number, and after a switch to the old Inbox this page must leave it be.
+        if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, urgent + sections[1].second.size)
         pinned = null
         scroller.post { scroller.scrollTo(0, y); follow() }
         sheet.follow()
@@ -550,7 +559,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Off the page for 3 hours, as the old Inbox's Later. */
     fun later(item: TodayItem) {
-        if (savedOnly) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
+        if (savedOnly && !away) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return }
         putOff.add(item.key)
         sheet.answered(item.key)
@@ -562,7 +571,7 @@ class TodayTab(private val host: MainActivity) : Tab {
                 host.snack(frame, TodayApi.said(json).ifBlank { if (code == 0) "Could not reach the laptop. It is still here." else "That one changed. Look again." })
             } else host.snackAction(frame, TodayApi.said(json).ifBlank { "Back in 3 hours, with a new notification." }, "Undo", 6000) {
                 swipePost(item, "undo") { c, _ ->
-                    if (c in 200..299) { putOff.remove(item.key); draw() }
+                    if (c in 200..299) { putOff.remove(item.key); sheet.undone(item.key); draw() }
                     else host.snack(frame, if (c == 0) "Could not reach the laptop to undo." else "Could not undo: that one changed.")
                 }
             }

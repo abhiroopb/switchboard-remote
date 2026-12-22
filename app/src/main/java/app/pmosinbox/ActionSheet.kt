@@ -25,8 +25,6 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         fun ask()
     }
 
-    private val busy = HashSet<String>()
-
     /** One of the laptop's buttons, outlined. `ask` is called when it needs his words first. */
     fun button(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone, sp: Float, filled: Boolean = false, minDp: Int = 48,
                ask: (TodayLogic.Button) -> Unit): View =
@@ -54,7 +52,10 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
      */
     fun run(i: TodayItem, b: TodayLogic.Button, text: String, undoing: Boolean = false, back: () -> Unit = {}) {
         val tag = tag(i, b)
-        fun no(line: String) { back(); host.snack(where.anchor, line) }
+        // The screen may be built again (dark mode) or closed before the reply. His words are still kept: held, or back in
+        // their draft, which the next screen reads. Only the messages need a screen (code review).
+        fun tell(line: String) { if (!host.isFinishing && !host.isDestroyed) host.snack(where.anchor, line) }
+        fun no(line: String) { back(); tell(line) }
         if (where.stale) { no(InboxCache.WAIT_FOR_LIVE); return }
         if (tag in busy) { back(); return }
         if (heldAlready(i, b, text)) { no("That already waits on the phone. It goes when the laptop is back."); return }
@@ -68,13 +69,14 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
             when (TodayLogic.away(typed = text.isNotEmpty(), asked = asked)) {
                 TodayLogic.Away.HOLD -> {
                     val why = host.outbox.hold("today", TodayApi.ACTION, body, "${b.label}: ${i.title.take(80)}", "text", tap = tap)
-                    if (why != null) no(why) else host.snack(where.anchor, HELD)
+                    if (why != null) no(why) else tell(HELD)
                 }
                 TodayLogic.Away.NOT_DONE -> no("The laptop is out of reach, so nothing was done. Try again when it is back.")
                 TodayLogic.Away.UNKNOWN -> no("The laptop didn't answer, so it may or may not be done. Look again before you tap.")
             }
         }
-        if (host.outbox.holdFirst()) { away(asked = false); return }
+        // Words keep their place behind what already waits. A button never waits, so only a laptop out of reach stops it.
+        if (if (text.isEmpty()) host.outbox.unreachable() else host.outbox.holdFirst()) { away(asked = false); return }
         busy.add(tag)
         where.changed()
         host.snack(where.anchor, "${b.label}…")
@@ -83,7 +85,6 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
                 catch (e: Api.Unpaired) { -1 to JSONObject() } catch (e: Exception) { 0 to JSONObject() }
             host.runOnUiThread {
                 busy.remove(tag)
-                if (host.isFinishing || host.isDestroyed) return@runOnUiThread
                 val said = TodayApi.said(json)
                 val undo = TodayLogic.Button(json.optString("undo"), json.optString("undo_label").ifBlank { "Undo" })
                 when {
@@ -91,13 +92,20 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
                     code == -1 -> no("Not paired. Open Settings and pick Pair again.")
                     // An error page too: queued, it would hold up everything behind it (code review).
                     code !in 200..299 -> no(said.ifBlank { "Not done (HTTP $code)." })
+                    host.isFinishing || host.isDestroyed -> {}
                     undo.id.isNotEmpty() -> host.snackAction(where.anchor, said.ifBlank { "Done: ${b.label}." }, undo.label.take(24), 8000) {
                         run(i, undo, "", undoing = true) }
-                    else -> host.snack(where.anchor, said.ifBlank { "Done: ${b.label}." })
+                    else -> tell(said.ifBlank { "Done: ${b.label}." })
                 }
+                if (host.isFinishing || host.isDestroyed) return@runOnUiThread
                 where.changed()
                 where.ask()
             }
         }.start()
+    }
+
+    private companion object {
+        /** Buttons on their way, for the whole app: a screen built again must not send one a second time. Main thread. */
+        val busy = HashSet<String>()
     }
 }

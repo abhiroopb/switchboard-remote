@@ -40,6 +40,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         fun elsewhere(item: JSONObject)
         /** The laptop refused an answer to this card, and may have changed what it says. Fetch it whole again. */
         fun refused(key: String)
+        /** An answer was taken [AnswerLogic.TAKEN_MS] ago, so its line may end with no new list to end it. */
+        fun taken() {}
         /** He took his own answer to this card back. */
         fun undone(key: String) {}
     }
@@ -160,6 +162,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         // words and images go back. 1.8.4: with the laptop out of reach the answer is held instead; the laptop checks
         // the card's version when it arrives and refuses it if the card changed meanwhile ("Not sent").
         if (screen.savedOnly && !screen.offline && !host.outbox.holdFirst()) { restore?.invoke(); say(InboxCache.WAIT_FOR_LIVE); return false }
+        // 2.0.0: a code is never kept on the phone, so with the laptop away it is not taken at all (security review).
+        if (secret(item) && (screen.savedOnly || host.outbox.holdFirst())) { restore?.invoke(); say(CODE_AWAY); return false }
         val key = item.optString("key")
         // 2.0.0: one tap per card until its outcome is known, across a screen that was built again.
         if (waiting(key)) { restore?.invoke(); say(AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return false }
@@ -264,6 +268,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                         mark.takenAt = SystemClock.uptimeMillis()
                         json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
                         redrawAll()
+                        Shared.handler.postDelayed({ if (pending[key] === mark) up()?.screen?.taken() }, AnswerLogic.TAKEN_MS + 500)
                         said?.invoke(json)
                     }
                     // The laptop's own answer row already showed up: that is the outcome, no extra line.
@@ -301,6 +306,12 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                      tap: AnswerLogic.Tap, restore: (() -> Unit)?, accepted: (() -> Unit)?) {
         val key = item.optString("key")
         if (pending[key] === mark) pending.remove(key)
+        if (secret(item)) {   // in either view: the queue is a file on the phone, and a code expires in minutes anyway
+            restore?.invoke()
+            say(CODE_LOST)
+            redrawAll()
+            return
+        }
         val field = if (body.has("text")) "text" else ""
         val title = OutboxLogic.titleFor(mark.line, item.optString("title").ifBlank { item.optString("summary") })
         val why = host.outbox.hold("answer", path, body, title, field, images.map { it.jpeg }, card = key, tap = tap)
@@ -322,6 +333,11 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
     companion object {
         /** How long a send waits with Undo before it goes. */
         const val UNDO_MS = 4_000L
+
+        const val CODE_AWAY = "The laptop is out of reach, and a code is never kept on the phone. Type it once the laptop is back."
+        const val CODE_LOST = "The laptop didn't answer, and a code is never kept on the phone. Look at the card before you send it again."
+
+        fun secret(item: JSONObject) = AnswerLogic.secret(item.optJSONObject("code")?.optString("format"))
 
         /** The tap being handled right now. Call it first, before anything slow. */
         fun now(c: Context) = AnswerLogic.Tap(System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot(c))

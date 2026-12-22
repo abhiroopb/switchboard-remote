@@ -54,7 +54,7 @@ class TodayItem(val json: JSONObject) {
 
     /** A card that asks for a code or key. Its box shows only while the laptop takes one, and what he types there is
      *  never kept, queued or passed on as ordinary words (security review). A "device" card only shows him a code. */
-    val asksCode: Boolean = json.optJSONObject("code")?.let { it.optString("format") != "device" } ?: false
+    val asksCode: Boolean = AnswerLogic.secret(json.optJSONObject("code")?.optString("format"))
 
     /** What the briefing may do comes from the laptop: without buttons of its own it has none. */
     val hasButtons: Boolean = (json.optJSONArray("buttons")?.length() ?: 0) > 0
@@ -76,6 +76,9 @@ class TodayItem(val json: JSONObject) {
             approval = kind == "purchase" || options.firstOrNull()?.optString("label").orEmpty().startsWith("Approve"),
             typed = typed, person = json.optString("person"))
     }
+
+    /** Still on his list, on the page or in Later. */
+    val open: Boolean = row.tier in TodayLogic.PAGE || row.tier == TodayLogic.Tier.LATER
 
     val buttons: List<TodayLogic.Button> = TodayLogic.buttons(TodayApi.list(json.optJSONArray("buttons"))
         .map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) })

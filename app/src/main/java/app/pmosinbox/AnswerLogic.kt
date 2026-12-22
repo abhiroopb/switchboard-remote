@@ -23,6 +23,10 @@ object AnswerLogic {
         }
     }
 
+    /** A card that asks him for a sign-in code or key, by its code format (null when it has none). What he types there is
+     *  never kept on the phone: no draft, no queue. A "device" card only shows him a code. */
+    fun secret(codeFormat: String?): Boolean = codeFormat != null && codeFormat != "device"
+
     /** How long an answer the laptop took keeps its local line on a list that has no answer row for it. */
     const val TAKEN_MS = 60_000L
 
@@ -40,8 +44,9 @@ object AnswerLogic {
         else -> listed
     }
 
-    /** Every route an approval can go by. The laptop reads the tap time on these. */
-    val TIMED = setOf("/api/inbox/answer", "/api/inbox/act", "/api/today/action")
+    /** Every route an approval can go by, and Got it or Done on a Today item, which may wait on the phone for days. The
+     *  laptop reads the tap time on these. */
+    val TIMED = setOf("/api/inbox/answer", "/api/inbox/act", "/api/today/action", "/api/today/clear")
 
     /** A pick made on a notification older than this is dropped, and the card opens instead. */
     const val PICK_MAX_MS = 120_000L

@@ -175,6 +175,23 @@ class TodayLogicTest {
         assertEquals("the last one refused comes back", "c", w.at)
     }
 
+    @Test fun aStepWithANewMessageKeepsItsPlace() {
+        val w = Walk(listOf("a", "b", "c"))
+        w.finish("a")
+        w.replace("b", "b2")
+        assertEquals("b2", w.at); assertEquals("2 of 3", w.place)
+        w.sync(listOf("b2", "c"))
+        assertEquals("b2", w.at)
+        w.finish("b2")
+        assertEquals("c", w.at)
+        w.replace("gone", "x")
+        assertEquals("c", w.at); assertEquals(3, w.total)
+        val v = Walk(listOf("a", "b"))
+        v.sync(listOf("a", "b", "a2"))
+        v.replace("a", "a2")
+        assertEquals("it had already joined at the end", "a2", v.at); assertEquals(2, v.total)
+    }
+
     // --- handled items ---
 
     @Test fun aHandledRowSaysWhatWasDone() {
@@ -206,6 +223,35 @@ class TodayLogicTest {
         assertEquals("a titled one (bad.example)", TodayLogic.plain("[a titled one](https://bad.example \"Your bank\")"))
         assertEquals("the note", TodayLogic.plain("[the note](/view?ref=a.md)"))
         assertEquals("no links here (really)", TodayLogic.plain("no links here (really)"))
+    }
+
+    @Test fun noTrickInAMessageLeavesANamedLink() {
+        val u = "https://bad.example/x"
+        val tricks = listOf("[a]($u)", "[a]( $u )", "[a]($u 'My bank')", "[a [b]($u)", "[z][(y]($u)", "[]($u)", "**[a]($u)**", "[**a**]($u)",
+            "\\[a]($u)", "[a]]($u)", "[a](HTTPS://bad.example/x)", "![a]($u)", "[a]($u", "[a\nb]($u)", "`[a]($u)`", "[" + "a".repeat(400) + "]($u)",
+            "[a](" + u + "y".repeat(3000) + ")", "](]($u)", "[a]($u)]($u)")
+        for (t in tricks) {
+            val said = TodayLogic.plain(t)
+            assertFalse(t.take(40), said.contains("]("))
+            assertTrue(t.take(40), said.contains("bad.example"))
+            for (s in Markdown.inline(said).spans.filter { it.style == Markdown.Style.LINK && it.url.orEmpty().contains("://") })
+                assertEquals("a link still there shows its own address", s.url, Markdown.inline(said).text.substring(s.start, s.end))
+        }
+    }
+
+    @Test fun aSiteIsReadTheWayAPhoneReadsIt() {
+        assertEquals("bad.example", TodayLogic.site("https://bank.example@bad.example/"))
+        assertEquals("bad.example", TodayLogic.site("HTTPS://BAD.example"))
+        assertEquals("", TodayLogic.site("/view?ref=a.md"))
+        assertEquals("", TodayLogic.site("http://obsidian.localhost:7472/c/1"))
+        assertEquals("//bad.example/x", TodayLogic.site("//bad.example/x"))
+        assertEquals("one that can't be read shows as it is", "https://bad.example\\@bank.example", TodayLogic.site("https://bad.example\\@bank.example"))
+    }
+
+    @Test fun aNameThatOnlyMentionsTheSiteDoesNotStandAlone() {
+        assertEquals("not-bad.example.org · bad.example", TodayLogic.linkLabel("not-bad.example.org", "https://bad.example/"))
+        assertEquals("https://bank.example/bad.example · bad.example", TodayLogic.linkLabel("https://bank.example/bad.example", "https://bad.example/"))
+        assertEquals("https://bad.example/x", TodayLogic.linkLabel("https://bad.example/x", "https://bad.example/x"))
     }
 
     @Test fun aLinkRowNamesTheSite() {

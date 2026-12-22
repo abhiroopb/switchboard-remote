@@ -10,6 +10,20 @@ import org.junit.Test
 
 /** Answering a card: the outcomes InboxTab always had, and the tap time (Switchboard 2.0.0), on invented cards. */
 class AnswerLogicTest {
+    @Test fun aHeldGotItSaysHowOldItsTapIs() {
+        val tap = AnswerLogic.Tap(at = 5_000L, up = 1_000L, boot = 3)
+        assertEquals(mapOf("tapped_at" to 5_000L, "tap_age_ms" to 9_000L), AnswerLogic.times(TodayApi.CLEAR, tap, 10_000L, 3))
+        assertTrue(AnswerLogic.times(TodayApi.BACK, tap, 10_000L, 3).isEmpty())
+    }
+
+    @Test fun onlyACardThatAsksForACodeIsSecret() {
+        assertTrue(AnswerLogic.secret(""))
+        assertTrue(AnswerLogic.secret("key"))
+        assertTrue(AnswerLogic.secret("port-and-code"))
+        assertFalse("it shows him a code", AnswerLogic.secret("device"))
+        assertFalse("no code on the card", AnswerLogic.secret(null))
+    }
+
     // --- how long an answer's own line stays ---
 
     @Test fun aClearedCardStopsHidingItsThread() {

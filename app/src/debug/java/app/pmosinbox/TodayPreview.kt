@@ -14,6 +14,7 @@ import java.time.ZonedDateTime
  * files/today-variant picks what the page shows: "calm" (nothing urgent), "clear" (nothing at all), "last" (one item
  * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late), "bare"
  * (a message step with no buttons), "code" and "codeshut" (a sign-in code card while the laptop takes one, and after),
+ * "newer" (another message came in on the first item, so it has a new key),
  * "mail" (three filed emails, still to read) and "moved" (the same three once they are Handled).
  */
 object TodayPreview {
@@ -90,6 +91,7 @@ object TodayPreview {
         ZonedDateTime.now(ZoneId.systemDefault()).plusDays(days).withHour(hour).withMinute(min).withSecond(if (min == 59) 59 else 0).toInstant().toString()
 
     private fun list(vararg o: JSONObject) = JSONArray(o.toList())
+    private fun list0(vararg s: String) = JSONArray(s.toList())
     private fun btn(id: String, label: String, asks: String = "") = JSONObject().put("id", id).put("label", label).put("asks", asks)
     private fun act(id: String, label: String, body: String) = JSONObject().put("id", id).put("label", label).put("body", body).put("style", "outlined")
     private fun opt(letter: String, label: String, does: String, lean: Boolean = false, reason: String = "") =
@@ -112,9 +114,9 @@ object TodayPreview {
     private var v = ""
 
     private fun all(): List<JSONObject> = listOf(
-        card("n:dinner", "urgent", "nudge", "💬", "Kiran Doshi asks if dinner on Thursday still works", "A person is waiting",
-            "Kiran needs a head count for the table by this afternoon.", "Kiran wrote this morning", "The table is held for four", next = "Tell Kiran yes or no.")
-            .put("person", "Kiran Doshi").put("due_at", at(0, 23, 30)).put("type", "message").put("message", "msg:gmail:preview1").put("source", "Email")
+        card(if (v == "newer") "n:dinner2" else "n:dinner", "urgent", "nudge", "💬", "Kiran Doshi asks if dinner on Thursday still works", "A person is waiting",
+            if (v == "newer") "Kiran wrote again: could it be Friday instead?" else "Kiran needs a head count for the table by this afternoon.", "Kiran wrote this morning", "The table is held for four", next = "Tell Kiran yes or no.")
+            .put("covers", list0("n:dinner", "n:dinner2")).put("person", "Kiran Doshi").put("due_at", at(0, 23, 30)).put("type", "message").put("message", "msg:gmail:preview1").put("source", "Email")
             .apply { if (v != "bare") put("buttons", list(btn("reply", "Have a reply drafted"), btn("remind", "Remind me tomorrow"), btn("else", "Something else", "What should happen with this?"))) },
         card("a:lamp", "urgent", "purchase", "🛒", "Buy the desk lamp for $38.40", "Waits on your yes",
             "The lamp you picked is in stock at Alder and Pine.", "Price checked 10 minutes ago", "Arrives Friday")

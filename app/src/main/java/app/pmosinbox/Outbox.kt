@@ -44,6 +44,9 @@ class Outbox private constructor(private val app: Context) {
     fun headerCount(): String = synchronized(this) { OutboxLogic.headerCount(items) }
 
     /** Hold a new send instead of trying it now (OutboxLogic.holdFirst). */
+    /** The laptop missed its last check, whatever waits here. */
+    fun unreachable(): Boolean = OutboxLogic.holdFirst(prefs.lastOkAt, prefs.reachFailSince, 0)
+
     fun holdFirst(): Boolean = OutboxLogic.holdFirst(prefs.lastOkAt, prefs.reachFailSince, waitingCount())
 
     /** Inbox card keys with an answer held here (or sent in the last minute, until the laptop's list moves the card),
@@ -65,11 +68,12 @@ class Outbox private constructor(private val app: Context) {
     fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
              card: String = "", tap: AnswerLogic.Tap? = null): String? {
         val id = body.optString("client_id")
-        // Held after a Forget, it could go to the next laptop he pairs (security review).
-        if (!prefs.paired) return "Not paired. Open Settings and pick Pair again."
         if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
         if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
         synchronized(this) {
+            // Held after a Forget, it could go to the next laptop he pairs (security review). Read inside the lock:
+            // Forget unpairs first and clears under the same lock, so nothing slips in between.
+            if (!prefs.paired) return "Not paired. Open Settings and pick Pair again."
             if (items.any { it.id == id }) return null   // already held (a second tap)
             if (items.count { it.state != OutboxLogic.SENT } >= OutboxLogic.MAX_ITEMS)
                 return "${OutboxLogic.MAX_ITEMS} items are already held on the phone. Send or cancel some first."
@@ -116,8 +120,10 @@ class Outbox private constructor(private val app: Context) {
         return true
     }
 
-    /** Forget and a revoke from the laptop: nothing held may go to a laptop this phone is no longer paired with. */
+    /** Forget, a revoke from the laptop, and a pairing with another one: nothing held may go to a laptop this phone is no
+     *  longer paired with. What he had typed on its cards goes too (2.0.0, security review). */
     fun clear() {
+        for (k in prefs.draftKeys("inbox:") + prefs.draftKeys("today:")) prefs.setDraft(k, "")
         synchronized(this) {
             items.clear()
             dir.listFiles()?.forEach { it.delete() }

@@ -174,24 +174,52 @@ object TodayLogic {
 
     // --- text from messages ---------------------------------------------------------------------------------------------
 
-    private val LINK = Regex("!?\\[([^\\]\\n]{0,300})\\]\\(([^)\\s]{1,2000})(?:\\s+\"[^\"\\n]{0,200}\")?\\)")
-
-    /** Text that may quote someone's message, with every link spelled out: a label alone can hide where it goes
-     *  (security review). "[your bill](https://pay.example)" becomes "your bill (pay.example)". */
-    fun plain(text: String): String = LINK.replace(text) { m ->
-        val host = host(m.groupValues[2])
-        if (host.isEmpty()) m.groupValues[1] else "${m.groupValues[1]} ($host)".trim()
+    /**
+     * Text that may quote someone's message, with every named link spelled out, since a name alone can hide where it goes
+     * (security review): "[your bill](https://pay.example)" becomes "your bill (pay.example)". Markdown.inline makes a
+     * named link only from "](", so no "](" is ever left in what comes back, whatever is around it. Bare addresses stay:
+     * they show themselves.
+     */
+    fun plain(text: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (true) {
+            val cut = text.indexOf("](", i)
+            if (cut < 0) { out.append(text, i, text.length); break }
+            out.append(text, i, cut)
+            val open = out.lastIndexOf("[")
+            if (open > out.lastIndexOf("\n")) out.deleteCharAt(open)
+            val end = text.indexOf(')', cut + 2)
+            val url = (if (end < 0) text.substring(cut + 2) else text.substring(cut + 2, end)).trim().substringBefore(' ')
+            val to = site(url)
+            if (to.isNotEmpty()) out.append(" (").append(to).append(')')
+            if (end < 0) break
+            i = end + 1
+        }
+        return out.toString().replace("](", "] (")
     }
 
-    /** The site a web link goes to, or "" for the laptop's own pages. */
-    fun host(url: String): String =
-        try { java.net.URI(url).takeIf { it.scheme == "https" || it.scheme == "http" }?.host.orEmpty() } catch (e: Exception) { "" }
+    /** Where a link goes, for him to read: the site of a web address, "" for the laptop's own pages, else the address as
+     *  it is, so one that can't be read is never passed off as safe. */
+    fun site(url: String): String {
+        val u = url.trim()
+        if (u.isEmpty() || (u.startsWith("/") && !u.startsWith("//") && !u.contains('\\'))) return ""
+        val uri = try { java.net.URI(u) } catch (e: Exception) { return u.take(80) }
+        val host = uri.host?.lowercase().orEmpty()
+        return when (uri.scheme?.lowercase()) {
+            "https", "http" -> if (host == "obsidian.localhost") "" else host.ifEmpty { u.take(80) }
+            "obsidian" -> ""
+            else -> u.take(80)
+        }
+    }
 
-    /** A link's name on its row, with the site when it leaves the laptop. */
+    /** A link's name on its row, with the site when it leaves the laptop. Only a name that is exactly the site, or an
+     *  address on it, stands alone. */
     fun linkLabel(label: String, url: String): String {
-        val h = host(url)
-        val name = label.ifBlank { "Open" }
-        return if (h.isEmpty() || name.contains(h, ignoreCase = true)) name else "$name · $h"
+        val to = site(url)
+        val name = label.trim().ifBlank { "Open" }
+        val same = name.equals(to, ignoreCase = true) || (name.contains("://") && !name.contains(' ') && site(name) == to)
+        return if (to.isEmpty() || same) name else "$name · $to"
     }
 
     // --- One by one -----------------------------------------------------------------------------------------------------
@@ -229,6 +257,16 @@ object TodayLogic {
             done.add(key)
             skipped.remove(key)
             if (at == key) at = next(key)
+        }
+
+        /** A step whose key changed (a new message in its thread) keeps its place. */
+        fun replace(old: String, new: String) {
+            if (old !in order || old == new) return
+            order.remove(new)
+            order[order.indexOf(old)] = new
+            if (done.remove(old)) done.add(new)
+            if (skipped.remove(old)) skipped.add(new)
+            if (at == old) at = new
         }
 
         /** Not now. It comes round again after the others. */
