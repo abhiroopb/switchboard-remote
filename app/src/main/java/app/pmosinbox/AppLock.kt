@@ -110,7 +110,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         // The prompt is left alone here: on Android 10 the PIN screen is a separate activity that stops this one, and
         // cancelling would loop. The system ends the prompt itself when the app leaves (onAuthenticationError).
         if (!keepDialogs) dismissDialogs()
-        popups.forEach { it.dismiss() }
+        popups.toList().forEach { it.dismiss() }
         popups.clear()
         super.onStop()
     }
