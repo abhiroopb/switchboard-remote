@@ -16,7 +16,7 @@ object TableLogic {
     }
 
     /** Past this many cells in one text, a table keeps the plain one-line-per-row drawing: a view per cell is slow. */
-    const val MAX_CELLS = 240
+    const val MAX_CELLS = 120
 
     private val DASHES = Regex("^:?-+:?$")
 

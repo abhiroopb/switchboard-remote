@@ -1,11 +1,15 @@
 package app.pmosinbox
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.Layout
 import android.text.Spanned
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -15,6 +19,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /** Markdown with its tables drawn as tables (2.0.0). The words between them, and in each cell, are the caller's own text. */
 object MdView {
@@ -93,11 +98,14 @@ object MdView {
             setWillNotDraw(false)
             val padH = Ui.dp(ctx, 8)
             val padV = Ui.dp(ctx, 6)
+            val look = make("")
             val heads = table.head.map { TableLogic.words(it).text }
             (listOf(table.head) + table.rows).forEachIndexed { r, row ->
                 row.forEachIndexed { c, cell ->
-                    addView(make("").apply {
-                        text = Render.cell(cell, onLink, pal.accent, pal.code)
+                    val words = Render.cell(cell, onLink, pal.accent, pal.code)
+                    val link = !(words as? Spanned)?.getSpans(0, words.length, Render.Link::class.java).isNullOrEmpty()
+                    addView((if (link) make("") else light(ctx, look)).apply {
+                        text = words
                         setPadding(padH, padV, padH, padV)
                         gravity = Gravity.TOP or when (table.align[c]) {
                             TableLogic.Align.CENTER -> Gravity.CENTER_HORIZONTAL
@@ -106,24 +114,40 @@ object MdView {
                         }
                         if (r == 0) setTypeface(typeface, Typeface.BOLD)
                         // A cell with a link keeps its own words, so TalkBack can still open the link.
-                        else if ((text as? Spanned)?.getSpans(0, text.length, Render.Link::class.java).isNullOrEmpty())
-                            contentDescription = TableLogic.spoken(heads[c], text.toString())
+                        else if (!link) contentDescription = TableLogic.spoken(heads[c], words.toString())
                     })
                 }
             }
             // About nine letters of this screen's own text, so large text keeps readable columns too.
-            floor = ((getChildAt(0) as TextView).textSize * 5.5f).toInt() + 2 * padH
+            floor = (look.textSize * 5.5f).toInt() + 2 * padH
+        }
+
+        /** A cell with this screen's own look and none of the cost of selectable text: 240 of those took seconds to draw
+         *  on the emulator. Holding a cell copies it. */
+        private fun light(ctx: Context, look: TextView) = TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, look.textSize)
+            setTextColor(look.textColors)
+            typeface = look.typeface
+            setLineSpacing(look.lineSpacingExtra, look.lineSpacingMultiplier)
+            setOnLongClickListener {
+                ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("", text.toString()))
+                true
+            }
+        }
+
+        /** Each column's widest cell on one line. The words never change, so this is asked once. */
+        private val natural by lazy {
+            MutableList(cols) { 0 }.also { w ->
+                for (i in 0 until childCount) (getChildAt(i) as TextView).let {
+                    w[i % cols] = maxOf(w[i % cols], ceil(Layout.getDesiredWidth(it.text, it.paint)).toInt() + 1 + it.paddingLeft + it.paddingRight)
+                }
+            }
         }
 
         fun fit(px: Int) { if (px != room) { room = px; forceLayout() } }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            val natural = MutableList(cols) { 0 }
-            for (i in 0 until childCount) {
-                getChildAt(i).measure(free, free)
-                natural[i % cols] = maxOf(natural[i % cols], getChildAt(i).measuredWidth)
-            }
             widths = TableLogic.widths(natural, room, floor)
             heights.fill(0)
             for (i in 0 until childCount) {
