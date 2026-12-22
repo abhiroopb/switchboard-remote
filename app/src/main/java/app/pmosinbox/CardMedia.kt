@@ -126,8 +126,28 @@ object CardMedia {
         }
     }
 
-    private fun load(host: MainActivity, path: String, size: Int, into: ImageView) {
-        synchronized(cache) { cache.get(path) }?.let { into.setImageBitmap(it); return }
+    /** One picture, cropped to its frame, that opens large on a tap. */
+    fun picture(host: MainActivity, pal: Palette, m: Media, radiusDp: Float, sizeDp: Int = THUMB_DP): View = ImageView(host).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = pal.rounded(pal.cardHigh, Ui.dpf(host, radiusDp))
+        clipToOutline = true
+        isClickable = true
+        isFocusable = true
+        contentDescription = "Open picture: ${m.label}"
+        setOnClickListener { host.openLink(m.url) }
+        load(host, m.thumb, Ui.dp(host, sizeDp), this)
+    }
+
+    /** Pictures side by side in equal parts of the width, no captions (2.0.0). */
+    fun shelf(host: MainActivity, pal: Palette, items: List<Media>, heightDp: Int, radiusDp: Float): View = LinearLayout(host).apply {
+        items.forEachIndexed { i, m -> addView(picture(host, pal, m, radiusDp),
+            LinearLayout.LayoutParams(0, Ui.dp(host, heightDp), 1f).apply { if (i > 0) marginStart = Ui.dp(host, 8) }) }
+    }
+
+    private fun load(host: MainActivity, file: String, size: Int, into: ImageView) {
+        val path = file
+        val kept = "$size $file"
+        synchronized(cache) { cache.get(kept) }?.let { into.setImageBitmap(it); return }
         loader.execute {
             val bmp = try {
                 val (_, bytes) = host.api.getBytes(path, THUMB_BYTES)
@@ -140,7 +160,7 @@ object CardMedia {
             } catch (e: OutOfMemoryError) {   // a picture too big to decode shows no thumbnail, never a crash
                 null
             }
-            if (bmp != null) synchronized(cache) { cache.put(path, bmp) }
+            if (bmp != null) synchronized(cache) { cache.put(kept, bmp) }
             host.runOnUiThread { if (bmp != null && !host.isFinishing && !host.isDestroyed) into.setImageBitmap(bmp) }
         }
     }

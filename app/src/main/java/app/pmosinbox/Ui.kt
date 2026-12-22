@@ -27,15 +27,16 @@ class Palette(private val context: Context) {
     private fun attr(id: Int) = MaterialColors.getColor(context, id, 0)
     private fun res(id: Int) = ContextCompat.getColor(context, id)
 
-    val bg get() = attr(android.R.attr.colorBackground)
-    val surface get() = attr(com.google.android.material.R.attr.colorSurface)
-    val card get() = attr(com.google.android.material.R.attr.colorSurfaceContainerLow)
-    val cardHigh get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHigh)
-    val ink get() = attr(com.google.android.material.R.attr.colorOnSurface)
-    val muted get() = attr(com.google.android.material.R.attr.colorOnSurfaceVariant)
-    val line get() = attr(com.google.android.material.R.attr.colorOutlineVariant)
-    val accent get() = attr(androidx.appcompat.R.attr.colorPrimary)
-    val onAccent get() = attr(com.google.android.material.R.attr.colorOnPrimary)
+    private val skin = TodayLook.skin(night)
+    val bg get() = skin.bg
+    val surface get() = skin.bg
+    val card get() = skin.surface
+    val cardHigh get() = skin.high
+    val ink get() = skin.ink
+    val muted get() = skin.quiet
+    val line get() = skin.line
+    val accent get() = skin.accent
+    val onAccent get() = skin.onAccent
     val accentContainer get() = attr(com.google.android.material.R.attr.colorPrimaryContainer)
     val onAccentContainer get() = attr(com.google.android.material.R.attr.colorOnPrimaryContainer)
     val gold get() = attr(com.google.android.material.R.attr.colorSecondary)
@@ -45,7 +46,7 @@ class Palette(private val context: Context) {
     val mine get() = res(R.color.chat_mine)
     val mineInk get() = res(R.color.chat_mine_ink)
     val report get() = res(R.color.chat_report)
-    val code get() = attr(com.google.android.material.R.attr.colorSurfaceContainerHighest)
+    val code get() = skin.high
     val running get() = res(R.color.state_running)
     val waiting get() = res(R.color.state_waiting)
     val idle get() = res(R.color.state_idle)
@@ -100,7 +101,7 @@ object Ui {
             text = value
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             setTextColor(color)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = TodayLook.face(c, if (bold) 600 else 400)
             if (maxLines > 0) {
                 this.maxLines = maxLines
                 ellipsize = android.text.TextUtils.TruncateAt.END

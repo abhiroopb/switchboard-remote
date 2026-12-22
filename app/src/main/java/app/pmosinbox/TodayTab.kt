@@ -8,6 +8,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,8 +32,13 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private val pal = Palette(host)
     private val dark = TodayLook.dark(host)
-    private val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
-    private val quiet = if (dark) TodayLook.QUIET_DARK else TodayLook.QUIET_LIGHT
+    private val skin = TodayLook.skin(dark)
+    private val ink = skin.ink
+    private val quiet = skin.quiet
+    private val kind = TodayLook.kind
+    /** Where words on the page start: level with the row's icon in A, with the headings in B and C. */
+    private val raised = if (dark) skin.sheet else skin.high
+    private val edge = Ui.dp(host, skin.margin + if (kind == TodayLook.Kind.A) 4 else 0)
     private val scale get() = host.prefs.textPercent / 100f
     /** Large text: a row's button goes under its words, so neither is squeezed. */
     private val large get() = scale * host.resources.configuration.fontScale > 1.3f
@@ -46,8 +52,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(pal.accent) }
     /** The header of the section in view, kept on top of the list. */
     private val pin = FrameLayout(host).apply { visibility = View.GONE }
-    private val sub = Ui.text(host, "", 16f, quiet, maxLines = 2)
-    private val title = Ui.text(host, "Today", 26f, ink, bold = true).apply { isAccessibilityHeading = true }
+    private val sub = Ui.text(host, "", 15f, quiet, maxLines = 2)
+    private val title = Ui.text(host, "Today", TITLE, ink, bold = true).apply { isAccessibilityHeading = true }
     private val jump = Ui.hbox(host)
     private val page = Ui.vbox(host)
 
@@ -93,13 +99,14 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val sheet = TodaySheet(host, this)
 
     init {
-        val bar = Ui.hbox(host).apply { setPadding(Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 6), Ui.dp(host, 6)) }
-        val words = if (large) Ui.vbox(host) else Ui.hbox(host)
-        words.addView(title)
-        words.addView(sub.apply { setPadding(if (large) 0 else Ui.dp(host, 10), 0, 0, 0) })
+        val bar = Ui.hbox(host).apply { setPadding(edge, Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12)) }
+        val words = Ui.vbox(host)
+        words.addView(title.apply { includeFontPadding = false; typeface = TodayLook.face(host, 700) })
+        words.addView(sub.apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
+        bar.gravity = Gravity.TOP
         bar.addView(words, TodayLook.fill())
         bar.addView(Ui.iconButton(host, R.drawable.ic_settings, "Files, refresh and settings") { v -> host.menu(v) }.apply {
-            iconTint = Ui.tint(quiet) })
+            iconTint = Ui.tint(quiet); translationY = -Ui.dpf(host, 6f) })   // level with the title
         page.addView(bar)
         val stage = FrameLayout(host)
         stage.addView(swipe, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -117,7 +124,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         })
         scroller.setOnScrollChangeListener { _, _, _, _, _ -> follow() }
         scroller.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scroller.post { follow() } }
-        list.addView(Ui.text(host, "Loading…", 16f, quiet).apply { setPadding(Ui.dp(host, 18), Ui.dp(host, 24), 0, 0) })
+        list.addView(Ui.text(host, "Loading…", 16f, quiet).apply { setPadding(edge, Ui.dp(host, 24), 0, 0) })
         host.onOutbox { answers.outboxMoved(); if (last != null) draw() else drawState() }
         host.window.decorView.post {
             if (last == null) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
@@ -272,7 +279,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         sheet.follow()
     }
 
-    private fun gap() = TodayLook.wide().apply { bottomMargin = Ui.dp(host, 12) }
+    private fun gap() = TodayLook.wide().apply { bottomMargin = Ui.dp(host, 20) }
 
     /** The line beside the title: a problem first, then what waits on the phone, then the next thing in his day. */
     private fun drawState() {
@@ -284,11 +291,17 @@ class TodayTab(private val host: MainActivity) : Tab {
             problem.isNotEmpty() -> if (listAt > 0) "$problem List from ${TodayLogic.clock(listAt, zone, h24)}." else problem
             savedOnly -> "Refreshing the list from ${TodayLogic.clock(listAt, zone, h24)}"
             next != null && at > System.currentTimeMillis() ->
-                "${next.optString("emoji")} ${next.optString("title")}, ${TodayLogic.clock(at, zone, h24)}".trim()
+                "${next.optString("title")}, ${TodayLogic.clock(at, zone, h24)}"
             else -> ""
         }
-        title.textSize = 26f * scale
-        sub.textSize = 16f * scale
+        // His next event, marked by a clock (its emoji all but vanished on the dark page). The clear page says it itself.
+        val event = held.isEmpty() && problem.isEmpty() && !savedOnly && text.isNotEmpty()
+        sub.setCompoundDrawablesRelative(if (event) androidx.core.content.ContextCompat.getDrawable(host, R.drawable.ic_schedule)?.mutate()?.apply {
+            setTint(quiet); val d = Ui.dp(host, (17 * scale).toInt()); setBounds(0, 0, d, d) } else null, null, null, null)
+        sub.compoundDrawablePadding = Ui.dp(host, 6)
+        title.textSize = TITLE * scale
+        sub.textSize = 15f * scale
+        sub.visibility = if (text.isEmpty() || (event && had == 0 && finished)) View.GONE else View.VISIBLE
         if (sub.text.toString() != text) sub.text = text
         sub.maxLines = if (problem.isNotEmpty()) 4 else 2
         if (held.isNotEmpty()) sub.setOnClickListener { OutboxSheet(host).show() } else { sub.setOnClickListener(null); sub.isClickable = false }
@@ -302,7 +315,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val out = ArrayList<View>()
         fun note(text: String, bad: Boolean, tap: (() -> Unit)? = null) {
             out.add(Ui.text(host, text, 16f * scale, if (bad) pal.error else quiet).apply {
-                setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 8))
+                setPadding(edge, Ui.dp(host, 8), edge, Ui.dp(host, 8))
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                 if (tap != null) { minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL; TodayLook.ripple(this); setOnClickListener { tap() } }
             })
@@ -314,26 +327,71 @@ class TodayTab(private val host: MainActivity) : Tab {
         return out
     }
 
+    /** A section's name and count, on the page itself. The color is in the count (A), the name (B) or the label (C). */
     private fun headView(tier: TodayLogic.Tier, n: Int, forPin: Boolean = false): View {
         val tone = TodayLook.tone(tier, dark)
+        val solo = importantOff()
+        val name = Ui.hbox(host).apply {
+            contentDescription = "${tier.title}, $n"
+            isAccessibilityHeading = true
+            isFocusable = true
+            when (kind) {
+                TodayLook.Kind.A -> {
+                    addView(Ui.text(host, tier.emoji, 17f * scale, ink).apply(solo))
+                    addView(Ui.text(host, tier.title, 19f * scale, tone.word, bold = true).apply { solo(); setPadding(Ui.dp(host, 8), 0, Ui.dp(host, 8), 0) })
+                    addView(Ui.text(host, "$n", 14f * scale, tone.word, bold = true).apply {
+                        solo()
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        minWidth = Ui.dp(host, 26); minHeight = Ui.dp(host, 24)
+                        setPadding(Ui.dp(host, 7), 0, Ui.dp(host, 7), 0)
+                        background = TodayLook.round(host, tone.body, 8f)
+                    })
+                }
+                TodayLook.Kind.B -> {
+                    addView(Ui.text(host, tier.emoji, 20f * scale, ink).apply { solo(); setPadding(0, 0, Ui.dp(host, 8), 0) })
+                    addView(Ui.text(host, tier.title, 25f * scale, tone.word).apply { solo(); typeface = TodayLook.face(host, 700) })
+                    addView(Ui.text(host, "$n", 25f * scale, quiet).apply { solo(); setPadding(Ui.dp(host, 8), 0, 0, 0) })
+                }
+                TodayLook.Kind.C -> {
+                    background = TodayLook.round(host, tone.head, 18f)
+                    minimumHeight = Ui.dp(host, 36)
+                    setPadding(Ui.dp(host, 12), Ui.dp(host, 4), Ui.dp(host, 14), Ui.dp(host, 4))
+                    addView(Ui.text(host, tier.emoji, 16f * scale, tone.onHead).apply(solo))
+                    addView(Ui.text(host, "${tier.title}  $n", 16f * scale, tone.onHead).apply {
+                        solo(); typeface = TodayLook.face(host, 700); setPadding(Ui.dp(host, 7), 0, 0, 0) })
+                }
+            }
+        }
         return Ui.hbox(host).apply {
-            setBackgroundColor(tone.head)
-            minimumHeight = Ui.dp(host, 48)
-            setPadding(Ui.dp(host, 18), Ui.dp(host, 6), Ui.dp(host, 10), Ui.dp(host, 6))
-            addView(Ui.text(host, tier.emoji, 19f * scale, tone.onHead).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
-            addView(Ui.text(host, "${tier.title}  $n", 19f * scale, tone.onHead, bold = true).apply {
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(Ui.dp(host, 10), 0, Ui.dp(host, 8), 0)
-                contentDescription = "${tier.title}, $n"
-                isAccessibilityHeading = true
-            }, TodayLook.fill())
-            if (tier == TodayLogic.Tier.TODO && steps().size > 1) addView(TodayLook.button(host, "One by one ›",
-                TodayLook.Tone(tone.onHead, tone.head, tone.head, tone.onHead, tone.line), filled = true, sp = 16f * scale) { oneByOne() }.apply {
+            // C's header sits inside its card; pinned, it stands on the page like the others.
+            val inCard = kind == TodayLook.Kind.C && !forPin
+            if (!inCard) setBackgroundColor(skin.bg)
+            if (kind == TodayLook.Kind.C && forPin) background = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(skin.bg),
+                TodayLook.part(host, skin.surface, skin.radius, 0f))).apply { setLayerInset(1, Ui.dp(host, skin.margin), 0, Ui.dp(host, skin.margin), 0) }
+            minimumHeight = Ui.dp(host, if (kind == TodayLook.Kind.C) 60 else 52)
+            val side = Ui.dp(host, when { inCard -> 14; kind == TodayLook.Kind.A -> skin.margin + 4; kind == TodayLook.Kind.C -> skin.margin + 14; else -> skin.margin })
+            setPadding(side, 0, if (kind == TodayLook.Kind.C) side else Ui.dp(host, skin.margin), 0)
+            addView(name, TodayLook.wrap())
+            addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
+            if (tier == TodayLogic.Tier.TODO && steps().size > 1) addView(Ui.hbox(host).apply {
+                minimumHeight = Ui.touch(host)
+                setPadding(Ui.dp(host, 12), 0, 0, 0)
+                isClickable = true
+                isFocusable = true
+                TodayLook.ripple(this)
+                ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
                 contentDescription = "One by one, through your ${steps().size} steps"
-            }, TodayLook.wrap())
+                setOnClickListener { oneByOne() }
+                val color = if (kind == TodayLook.Kind.B) ink else tone.word
+                addView(Ui.text(host, "One by one", 15f * scale, color, bold = true).apply(solo))
+                addView(TodayLook.chevron(host, color), LinearLayout.LayoutParams(Ui.dp(host, 20), Ui.dp(host, 20)))
+            })
             if (forPin) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
     }
+
+    private fun importantOff(): TextView.() -> Unit = { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
 
     private fun sectionView(tier: TodayLogic.Tier, rows: List<TodayItem>): View {
         val tone = TodayLook.tone(tier, dark)
@@ -341,51 +399,72 @@ class TodayTab(private val host: MainActivity) : Tab {
         val head = headView(tier, rows.size)
         heads.add(head to tier)
         box.addView(head, TodayLook.wide())
-        val body = Ui.vbox(host).apply { setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0) }
-        if (tier == TodayLogic.Tier.READ) body.addView(Ui.text(host, "Nothing here needs an answer", 16f * scale, quiet).apply {
-            setPadding(0, Ui.dp(host, 10), 0, Ui.dp(host, 2)) })
+        val side = Ui.dp(host, if (kind == TodayLook.Kind.A) skin.margin else 0)
+        val body = Ui.vbox(host).apply { setPadding(side, 0, side, 0) }
         rows.forEachIndexed { i, item ->
-            if (i > 0) body.addView(View(host).apply { setBackgroundColor(tone.line) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 1)))
-            body.addView(rowView(item, tone), TodayLook.wide())
+            val first = i == 0
+            val last = i == rows.lastIndex
+            if (!first && kind == TodayLook.Kind.B) body.addView(View(host).apply { setBackgroundColor(skin.line) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 1)).apply { marginStart = Ui.dp(host, skin.margin + 48); marginEnd = Ui.dp(host, skin.margin) })
+            body.addView(rowView(item, tone, ground(first, last), last), TodayLook.wide(if (first || kind != TodayLook.Kind.A) 0 else Ui.dp(host, 2)))
         }
-        // The colored edge runs down the whole section, so its end is as clear as its start.
-        box.addView(LinearLayout(host).apply {
-            setBackgroundColor(tone.body)
-            addView(View(host).apply { setBackgroundColor(tone.head) }, LinearLayout.LayoutParams(Ui.dp(host, 8), ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(body, TodayLook.fill())
-        }, TodayLook.wide())
-        return box
+        box.addView(body, TodayLook.wide())
+        if (kind != TodayLook.Kind.C) return box
+        box.background = TodayLook.round(host, skin.surface, skin.radius)
+        return FrameLayout(host).apply { setPadding(Ui.dp(host, skin.margin), 0, Ui.dp(host, skin.margin), 0); addView(box) }
     }
 
-    private fun rowView(item: TodayItem, tone: TodayLook.Tone): View {
+    /** What a row sits on. A: a group of cards with a hair between them. B: the page. C: its section's one card. */
+    private fun ground(first: Boolean, last: Boolean): android.graphics.drawable.GradientDrawable {
+        val r = skin.radius
+        return when (kind) {
+            TodayLook.Kind.A -> TodayLook.part(host, skin.surface, if (first) r else 4f, if (last) r else 4f)
+            TodayLook.Kind.B -> TodayLook.part(host, skin.bg, 0f, 0f)
+            TodayLook.Kind.C -> TodayLook.part(host, skin.surface, 0f, if (last) r else 0f)
+        }
+    }
+
+    private fun rowView(item: TodayItem, tone: TodayLook.Tone, ground: android.graphics.drawable.GradientDrawable, last: Boolean): View {
         val r = item.row
         val under = line(item)
+        val pics = if (r.step) thumbs(item) else null
+        val padH = Ui.dp(host, if (kind == TodayLook.Kind.B) skin.margin else 14)
         val row = Ui.hbox(host).apply {
-            minimumHeight = Ui.dp(host, 74)
-            setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 8))
-            setBackgroundColor(tone.body)
+            if (large) gravity = Gravity.TOP   // its picture stays beside the name
+            minimumHeight = Ui.dp(host, 72)
+            setPadding(padH, Ui.dp(host, 12), padH, Ui.dp(host, 12))
             isClickable = true
             isFocusable = true
-            TodayLook.ripple(this)
             contentDescription = TodayLogic.spoken(r, under)
             setOnClickListener { sheet.open(item) }
+            if (pics == null) background = TodayLook.pressable(ink, ground) else TodayLook.ripple(this)
         }
         val words = Ui.vbox(host).apply {
-            setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 10), 0)
+            setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(Ui.text(host, r.title, 17.5f * scale, ink, bold = true, maxLines = if (large) 5 else 3))
-            if (under.isNotBlank()) addView(Ui.text(host, under, 16f * scale, quiet, maxLines = if (large) 4 else 2).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+            val size = if (kind == TodayLook.Kind.B) 17f else 16.5f
+            addView(Ui.text(host, item.short, size * scale, ink, bold = true, maxLines = if (large) 4 else if (item.short == item.title) 3 else 2).apply { if (item.short == item.title) TodayLook.balance(this) })
+            if (under.isNotBlank()) addView(Ui.text(host, under, 14.5f * scale, quiet, maxLines = if (large) 3 else 1).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
         }
-        // The row and its button open the same item, so a screen reader meets it once.
-        val button = TodayLook.button(host, TodayLogic.button(r), tone, filled = r.tier == TodayLogic.Tier.URGENT, sp = 16f * scale) { sheet.open(item) }
+        row.addView(TodayLook.icon(host, item.emoji, tone, if (kind == TodayLook.Kind.B) 36 else 44))
+        // The row and its button open the same item, so a screen reader meets it once. What is only to read has no verb.
+        val end = if (!r.step) TodayLook.chevron(host, quiet) else TodayLook.verb(host, TodayLogic.button(r), tone, filled = r.tier == TodayLogic.Tier.URGENT, scale = scale) { sheet.open(item) }
             .apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        row.addView(TodayLook.icon(host, item.emoji, TodayLook.shape(r.tier), tone.head))
-        if (large) words.addView(button, TodayLook.wrap().apply { topMargin = Ui.dp(host, 8) })
+        // Under the words at large sizes, as wide as its own word, so it is never cut.
+        if (large && r.step) words.addView((end as TextView).apply {
+            val bare = kind == TodayLook.Kind.B && r.tier != TodayLogic.Tier.URGENT
+            minWidth = Ui.dp(host, if (bare) 48 else 96)
+            minHeight = Ui.dp(host, 48)
+            gravity = Gravity.CENTER_VERTICAL or if (bare) Gravity.START else Gravity.CENTER_HORIZONTAL
+            if (!bare) setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
+        }, TodayLook.wrap().apply { topMargin = Ui.dp(host, 10) })
         row.addView(words, TodayLook.fill())
-        if (!large) row.addView(button, TodayLook.wrap())
-        val pics = if (r.step) thumbs(item) else null
-        val whole = if (pics == null) row else Ui.vbox(host).apply { addView(row, TodayLook.wide()); addView(pics, TodayLook.wide().apply { bottomMargin = Ui.dp(host, 10) }) }
+        if (!r.step) row.addView(end) else if (!large) row.addView(end, TodayLook.verbSize(host, scale))
+        val whole = if (pics == null) row else Ui.vbox(host).apply {
+            background = ground
+            addView(row, TodayLook.wide())
+            addView(pics, TodayLook.wide().apply { marginStart = padH; marginEnd = padH; bottomMargin = Ui.dp(host, 14) })
+        }
         if (r.step) return whole
         // Only to read: a swipe is Got it too, and a screen reader gets it as an action.
         ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
@@ -394,69 +473,65 @@ class TodayTab(private val host: MainActivity) : Tab {
             tone.head to tone.onHead, go, go)
     }
 
-    /** The pictures to choose from, right on the page. A tap on one opens it large. */
+    /** The pictures to choose from, right on the page, in equal parts of its width. A tap on one opens it large. */
     private fun thumbs(item: TodayItem): View? =
-        item.media.filter { it.thumb.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { CardMedia.strip(host, pal, it, scale) }
+        item.media.filter { it.thumb.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { CardMedia.shelf(host, pal, it.take(4), 84, skin.small) }
 
     private fun briefingStrip(item: TodayItem): View {
         val tone = TodayLook.brief(dark)
         val evening = TodayLogic.evening(item.title)
         val under = item.brief?.summary.orEmpty().ifBlank { item.json.optString("situation") }.ifBlank { item.json.optString("summary") }
             .replace("**", "").lineSequence().firstOrNull().orEmpty().takeIf { it != item.title }.orEmpty()
-        val row = if (large) Ui.vbox(host) else Ui.hbox(host)
-        val icon = TodayLook.icon(host, if (evening) "🌙" else "☀️", TodayLook.Shape.SUN, tone.head)
-        val words = Ui.vbox(host).apply {
-            setPadding(if (large) 0 else Ui.dp(host, 12), if (large) Ui.dp(host, 6) else 0, Ui.dp(host, 10), 0)
-            addView(Ui.text(host, item.title, 17.5f * scale, ink, bold = true, maxLines = 3))
-            if (under.isNotBlank()) addView(Ui.text(host, under, 16f * scale, quiet, maxLines = 2))
-        }
-        val button = TodayLook.button(host, "Open", tone, filled = true, sp = 16f * scale) { openBriefing(item) }
-            .apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        row.addView(icon)
-        row.addView(words, if (large) TodayLook.wide() else TodayLook.fill())
-        row.addView(button, TodayLook.wrap().apply { if (large) topMargin = Ui.dp(host, 8) })
-        return LinearLayout(host).apply {
-            setBackgroundColor(tone.body)
+        val row = Ui.hbox(host).apply {
+            minimumHeight = Ui.dp(host, 72)
+            val padH = Ui.dp(host, if (kind == TodayLook.Kind.B) 8 else 14)   // B: its icon stays in line with the rows
+            setPadding(padH, Ui.dp(host, 12), padH, Ui.dp(host, 12))
+            // The one raised thing on B's page, so it never reads as a third urgent item.
+            background = TodayLook.pressable(ink, TodayLook.round(host, if (kind == TodayLook.Kind.B) raised else skin.surface, skin.radius))
             isClickable = true
             isFocusable = true
-            TodayLook.ripple(this)
+            ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
             contentDescription = "${item.title}. $under"
             setOnClickListener { openBriefing(item) }
-            addView(View(host).apply { setBackgroundColor(tone.head) }, LinearLayout.LayoutParams(Ui.dp(host, 8), ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(row.apply {
-                minimumHeight = Ui.dp(host, 72)
-                setPadding(Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12), Ui.dp(host, 8))
+            addView(TodayLook.icon(host, if (evening) "🌙" else "☀️", tone, if (kind == TodayLook.Kind.B) 36 else 44))
+            addView(Ui.vbox(host).apply {
+                setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0)
+                addView(Ui.text(host, item.title, 17f * scale, if (kind == TodayLook.Kind.B) tone.word else ink, bold = true, maxLines = 2))
+                if (under.isNotBlank()) addView(Ui.text(host, under, 14.5f * scale, quiet, maxLines = 2).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
             }, TodayLook.fill())
+            addView(TodayLook.chevron(host, if (kind == TodayLook.Kind.C) tone.word else quiet))
         }
+        val side = Ui.dp(host, if (kind == TodayLook.Kind.B) 12 else skin.margin)
+        return FrameLayout(host).apply { setPadding(side, 0, side, 0); addView(row) }
     }
 
     /** The page with nothing left on it. */
     private fun clear(json: JSONObject, how: TodayLogic.Finish): View {
-        val box = Ui.vbox(host)
-        for (tier in TodayLogic.PAGE) {
-            val tone = TodayLook.tone(tier, dark)
-            box.addView(Ui.hbox(host).apply {
-                minimumHeight = Ui.dp(host, 56)
-                contentDescription = "${tier.title}, clear"
-                addView(View(host).apply { setBackgroundColor(tone.head) }, LinearLayout.LayoutParams(Ui.dp(host, 8), ViewGroup.LayoutParams.MATCH_PARENT))
-                addView(Ui.text(host, "${tier.emoji}  ${tier.title}", 17f * scale, ink, bold = true).apply { setPadding(Ui.dp(host, 18), 0, 0, 0) }, TodayLook.fill())
-                addView(Ui.text(host, "✓ Clear", 16f * scale, if (dark) tone.head else tone.word, bold = true).apply { setPadding(0, 0, Ui.dp(host, 18), 0) })
-            }, gap())
-        }
         val next = json.optJSONObject("next")
-        val hill = Ui.text(host, "⛰️", 72f, ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        val done = Ui.vbox(host, 24, 0).apply {
+        val hill = Ui.text(host, "⛰️", 64f, ink).apply { gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        val done = Ui.vbox(host, 32, 0).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(paddingLeft, Ui.dp(host, 48), paddingRight, Ui.dp(host, 24))
+            setPadding(paddingLeft, Ui.dp(host, 104), paddingRight, Ui.dp(host, 40))
             addView(hill)
-            addView(Ui.text(host, "Page clear", 32f * scale, ink, bold = true).apply {
-                gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 12), 0, Ui.dp(host, 6))
+            addView(Ui.text(host, "Page clear", 28f * scale, ink).apply {
+                typeface = TodayLook.face(host, 700)
+                gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 6))
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             })
             addView(Ui.text(host, TodayLogic.nextLine(next?.optString("title").orEmpty(), TodayApi.time(next?.optString("at").orEmpty()),
-                System.currentTimeMillis(), zone, h24), 17f * scale, quiet).apply { gravity = Gravity.CENTER })
+                System.currentTimeMillis(), zone, h24), 16f * scale, quiet).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) })
         }
-        box.addView(done, TodayLook.wide())
+        // The three sections, ticked, in one quiet line.
+        val ticks = (if (large) Ui.vbox(host) else Ui.hbox(host)).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 28), 0, 0) }
+        for (tier in TodayLogic.PAGE) {
+            val tone = TodayLook.tone(tier, dark)
+            ticks.addView(Ui.text(host, "✓ ${tier.title}", 14.5f * scale, tone.word, bold = true).apply {
+                contentDescription = "${tier.title}, clear"
+                if (kind != TodayLook.Kind.B) background = TodayLook.round(host, tone.body, if (kind == TodayLook.Kind.C) 18f else 10f)
+                setPadding(Ui.dp(host, 12), Ui.dp(host, 7), Ui.dp(host, 12), Ui.dp(host, 7))
+            }, TodayLook.wrap().apply { marginStart = Ui.dp(host, 4); marginEnd = Ui.dp(host, 4); if (large) topMargin = Ui.dp(host, 8) })
+        }
+        done.addView(ticks)
         // One small rise and a soft tick, once, and neither when the phone's animations are off.
         if (how == TodayLogic.Finish.CELEBRATE) {
             hill.scaleX = 0.6f; hill.scaleY = 0.6f; hill.translationY = Ui.dpf(host, 24f); hill.alpha = 0f
@@ -464,7 +539,7 @@ class TodayTab(private val host: MainActivity) : Tab {
                 .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
             frame.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
-        return box
+        return done
     }
 
     // --- the header in view, and the jump to To read ----------------------------------------------------------------------
@@ -495,11 +570,15 @@ class TodayTab(private val host: MainActivity) : Tab {
     private fun drawJump(n: Int) {
         val tone = TodayLook.tone(TodayLogic.Tier.READ, dark)
         jump.removeAllViews()
-        jump.setBackgroundColor(tone.body)
-        jump.minimumHeight = Ui.dp(host, 52)
-        jump.setPadding(Ui.dp(host, 18), Ui.dp(host, 4), Ui.dp(host, 18), Ui.dp(host, 4))
-        jump.addView(Ui.text(host, "📖  $n to read", 16f * scale, ink, bold = true), TodayLook.fill())
-        jump.addView(Ui.text(host, "Jump ↓", 16f * scale, tone.word, bold = true))
+        jump.gravity = Gravity.CENTER_VERTICAL
+        jump.minimumHeight = Ui.dp(host, 48)
+        jump.setPadding(edge, 0, Ui.dp(host, skin.margin), 0)
+        // One hair on top, so the row it covers is plainly under it.
+        jump.background = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(skin.higher),
+            android.graphics.drawable.ColorDrawable(if (kind == TodayLook.Kind.B) raised else skin.surface))).apply { setLayerInset(1, 0, Ui.dp(host, 1), 0, 0) }
+        jump.addView(Ui.text(host, "📖", 16f * scale, ink))
+        jump.addView(Ui.text(host, "$n to read", 15f * scale, tone.word, bold = true).apply { setPadding(Ui.dp(host, 8), 0, 0, 0) }, TodayLook.fill())
+        jump.addView(ImageView(host).apply { setImageResource(R.drawable.ic_expand_more); imageTintList = Ui.tint(tone.word) }, LinearLayout.LayoutParams(Ui.dp(host, 24), Ui.dp(host, 24)))
         jump.contentDescription = "$n to read. Jump to them"
         TodayLook.ripple(jump)
         jump.setOnClickListener {
@@ -641,6 +720,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     companion object {
+        private const val TITLE = 30f
         private val SAVER = java.util.concurrent.Executors.newSingleThreadExecutor()
         fun newId(): String = java.util.UUID.randomUUID().toString().replace("-", "")
     }

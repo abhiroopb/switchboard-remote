@@ -32,10 +32,8 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
             if (b.asks.isNotEmpty()) ask(b) else run(i, b, "")
         }.apply { alpha = if (tag(i, b) in busy) 0.5f else 1f }
 
-    /** Buttons side by side, wrapped onto as many lines as they need. */
-    fun flow(views: List<View>): View = Ui.FlowRow(host, Ui.dp(host, 8), end = false).apply {
-        for (v in views) addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
+    /** Second buttons in the one grid: two equal halves to a line. */
+    fun flow(views: List<View>): View = TodayLook.Grid(host, Ui.dp(host, 8)).apply { for (v in views) addView(v) }
 
     private fun tag(i: TodayItem, b: TodayLogic.Button) = "${i.key} ${b.id}"
 

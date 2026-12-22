@@ -538,7 +538,7 @@ class MainActivity : LockedActivity() {
     private fun buildShell() {
         val pal = Palette(this)
         val tablet = Ui.isTablet(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = edges }
         // 1.5.7 (rt-32c7f3a31907; Abhi, Dec 11 2026: "Theres a lot at the top and bottom here which minimizes what I
         // can view on the page itself. Cut out the extra stuff or combine into a single row"): one slim row, the name
         // and the laptop's state on one line. The wmux tab hides it and keeps only wmux's own pane bar.
@@ -567,16 +567,20 @@ class MainActivity : LockedActivity() {
         snackLayer = SnackLayer(this)
         snackLayer.viewTreeObserver.addOnGlobalLayoutListener { reanchor() }
         val stage = FrameLayout(this).apply {
+            setBackgroundColor(pal.bg)
             addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
         // 1.9.0: Nudges sits next to the Inbox, as in design B (Abhi, Wed Dec 16 2026: "Lean b"). This is the bottom
         // bar's limit: BottomNavigationView takes at most 5 items and throws on a sixth.
-        listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("Nudges", R.drawable.ic_nudges, TAB_NUDGES),
+        // Pictures only (debug builds): the four tabs of the plan, before the lead's More menu lands.
+        (if (BuildConfig.DEBUG && prefs.todayPage) listOf(Triple("Today", R.drawable.ic_bolt, TAB_INBOX), Triple("Later", R.drawable.ic_schedule, TAB_NUDGES),
+            Triple("Handled", R.drawable.ic_done_all, TAB_WORKERS), Triple("CoS", R.drawable.ic_chat, TAB_COS))
+        else listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("Nudges", R.drawable.ic_nudges, TAB_NUDGES),
             Triple("CoS", R.drawable.ic_chat, TAB_COS), Triple("Workers", R.drawable.ic_workers, TAB_WORKERS),
-            Triple("wmux", R.drawable.ic_terminal, TAB_WMUX)).forEach { (label, icon, id) ->
-            nav.menu.add(Menu.NONE, id, id, label).setIcon(icon)
+            Triple("wmux", R.drawable.ic_terminal, TAB_WMUX))).forEach { (label, icon, id) ->
+            nav.menu.add(Menu.NONE, id, Menu.NONE, label).setIcon(icon)   // in the order listed
         }
         // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
         // (design review). The item view carries the item's id; posted so the item views exist.
@@ -596,6 +600,7 @@ class MainActivity : LockedActivity() {
         nav.setOnItemSelectedListener { select(it.itemId); true }
         nav.setOnItemReselectedListener { refreshTab() }
         nav.visibility = View.GONE
+        TodayLook.nav(nav)
         if (tablet) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             (nav as NavigationRailView).menuGravity = Gravity.CENTER_VERTICAL
@@ -611,6 +616,7 @@ class MainActivity : LockedActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             // 1.9.3: the nav steps aside while the keyboard is up (KeyboardNav).
             keyboardUp = KeyboardNav.keyboardUp(bars.bottom, Ui.barInsets(insets, withIme = false).bottom, dp(100))
+            edges.foot = bars.bottom
             applyNav()
             Ui.consumed(insets)
         }
@@ -619,7 +625,11 @@ class MainActivity : LockedActivity() {
 
     /** The count on the Inbox item: the live asks and steps, the same number the laptop shows. */
     fun setBadge(tab: Int, count: Int) {
-        if (count > 0) nav.getOrCreateBadge(tab).apply { number = count; isVisible = true }
+        if (count > 0) nav.getOrCreateBadge(tab).apply {
+            number = count; isVisible = true; horizontalOffset = -dp(3)
+            val tone = TodayLook.tone(TodayLogic.Tier.URGENT, TodayLook.dark(this@MainActivity))
+            backgroundColor = tone.head; badgeTextColor = tone.onHead
+        }
         else nav.removeBadge(tab)
     }
 
@@ -710,12 +720,21 @@ class MainActivity : LockedActivity() {
     /** The nav belongs on screen (home, not setup), and the keyboard is up (1.9.3, KeyboardNav). */
     private var navWanted = false
     private var keyboardUp = false
+    val typing: Boolean get() = keyboardUp
 
     private fun applyNav() {
         if (!::nav.isInitialized) return
-        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this))) View.VISIBLE else View.GONE
+        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this)) && (!sheet || Ui.isTablet(this))) View.VISIBLE else View.GONE
         if (nav.visibility != want) nav.visibility = want
+        val skin = TodayLook.skin(TodayLook.dark(this))
+        edges.set(top = if (sheet) androidx.core.graphics.ColorUtils.compositeColors(TodayLook.SCRIM, skin.bg) else skin.bg,
+            bottom = if (sheet) skin.sheet else if (want == View.VISIBLE) TodayLook.navGround(this) else skin.bg)
     }
+
+    /** An item is open over the page: the tab bar steps aside, and the screen's edges take the sheet's colors. */
+    fun sheetUp(on: Boolean) { if (sheet != on) { sheet = on; applyNav() } }
+    private var sheet = false
+    private val edges = TodayLook.Edges()
 
     fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
 

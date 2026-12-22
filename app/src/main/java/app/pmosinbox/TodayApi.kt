@@ -52,6 +52,9 @@ class TodayItem(val json: JSONObject) {
     val title: String = (brief?.title.orEmpty().ifBlank { json.optString("title") }.ifBlank { json.optString("situation") }
         .ifBlank { json.optString("ask") }).replace("**", "").trim()
 
+    /** Its name on a row: the laptop's short form where it sent one, else the whole title. */
+    val short: String = json.optString("short").replace("**", "").trim().ifBlank { title }
+
     /** A card that asks for a code or key. Its box shows only while the laptop takes one, and what he types there is
      *  never kept, queued or passed on as ordinary words (security review). A "device" card only shows him a code. */
     val asksCode: Boolean = AnswerLogic.secret(json.optJSONObject("code")?.optString("format"))

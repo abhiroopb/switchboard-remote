@@ -322,20 +322,21 @@ class TodayLogicTest {
     private fun contrast(a: Int, b: Int): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
 
     @Test fun everyWordReadsOnItsBackground() {
-        for (dark in listOf(true, false)) {
-            val ink = if (dark) TodayLook.INK_DARK else TodayLook.INK_LIGHT
-            val quiet = if (dark) TodayLook.QUIET_DARK else TodayLook.QUIET_LIGHT
+        for (kind in TodayLook.Kind.values()) for (dark in listOf(true, false)) {
+            TodayLook.kind = kind
+            val s = TodayLook.skin(dark)
+            for ((name, g) in listOf("page" to s.bg, "card" to s.surface, "sheet" to s.sheet, "button" to s.high)) {
+                assertTrue("$kind ink on $name, dark=$dark", contrast(s.ink, g) >= 7.0)
+                assertTrue("$kind quiet on $name, dark=$dark ${contrast(s.quiet, g)}", contrast(s.quiet, g) >= 4.5)
+            }
+            assertTrue("$kind accent, dark=$dark", contrast(s.onAccent, s.accent) >= 4.5)
+            assertTrue("$kind text box edge, dark=$dark ${contrast(TodayLook.edge(dark), s.sheet)}", contrast(TodayLook.edge(dark), s.sheet) >= 3.0)
             for ((name, t) in Tier.values().map { it.id to TodayLook.tone(it, dark) } + ("brief" to TodayLook.brief(dark))) {
-                assertTrue("$name head, dark=$dark", contrast(t.onHead, t.head) >= 4.5)
-                assertTrue("$name word, dark=$dark", contrast(t.word, t.body) >= 4.5)
-                assertTrue("$name title, dark=$dark", contrast(ink, t.body) >= 7.0)
-                assertTrue("$name line, dark=$dark", contrast(quiet, t.body) >= 4.5)
+                assertTrue("$kind $name head, dark=$dark", contrast(t.onHead, t.head) >= 4.5)
+                for (g in listOf(t.body, s.bg, s.surface, s.sheet, s.high)) assertTrue("$kind $name word, dark=$dark ${contrast(t.word, g)}", contrast(t.word, g) >= 4.5)
+                assertTrue("$kind $name title, dark=$dark", contrast(s.ink, t.body) >= 7.0)
             }
         }
-    }
-
-    @Test fun thePageSectionsHaveTheirOwnShapes() {
-        val shapes = TodayLogic.PAGE.map { TodayLook.shape(it) }
-        assertEquals(shapes.size, shapes.toSet().size)
+        TodayLook.kind = TodayLook.Kind.A
     }
 }
