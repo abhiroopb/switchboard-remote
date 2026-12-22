@@ -34,6 +34,13 @@ object TodayPreview {
             val card = (if (v == "look") look() else all()).firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
             return JSONObject().put("ok", true).put("card", card.apply { remove("lite"); put("details", LONG) })
         }
+        if (path.startsWith("/api/today/handled")) {
+            fun q(name: String) = java.net.URLDecoder.decode(path.substringAfter("$name=", "").substringBefore("&"), "UTF-8")
+            val words = q("search").lowercase().split(" ").filter { it.isNotBlank() }
+            val rows = handled().filter { r -> words.all { it in r.toString().lowercase() } }
+            val from = q("offset").toIntOrNull() ?: 0
+            return JSONObject().put("total", rows.size).put("items", JSONArray(rows.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
+        }
         val left = (if (v == "look") look() else all()).filter { i ->
             val tier = i.optString("tier")
             i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
@@ -155,6 +162,11 @@ object TodayPreview {
             .put("code", JSONObject().put("site", "alderandpine.example").put("open", v != "codeshut"))
             .put("composer", JSONObject().put("enabled", v != "codeshut").put("mode", "code")
                 .put("hint", if (v != "codeshut") "The code" else "The laptop stopped waiting")),
+        card("t:passport", "later", "todo", "🛂", "Book the passport photo", "It isn't due for more than a week.", "The shop near the station does them while you wait.")
+            .put("due_at", at(12, 18)).put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
+        card("t:boiler", "later", "todo", "🔧", "Have the boiler looked at before the cold starts", "It has to wait until you're home.", "Port Alder Heating has mornings free.")
+            .put("due_at", at(45, 9)).put("actions", list(act("done", "Done", "Marks the to-do done."))),
+        card("t:shelf", "later", "todo", "📚", "Pick a shelf for the hallway", "You set this aside.", "Three fit the wall."),
         filed("m:order", "🧾", "Your order from Fern and Kettle", "Archived in Receipts", "Two bags of coffee, delivered Tuesday. [See your order](https://shop.example/o/1) any time.",
             btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is")),
         filed("m:statement", "🏦", "Your June statement is ready", "Filed in Statements", "Port Alder Water posted your June statement. It is paid from your account on the 20th.",
@@ -185,8 +197,19 @@ object TodayPreview {
             of("n:parcel").short("Alder and Pine parcel shipped"),
             of("n:day"),
             of("d:garden").short("Watering plan is ready"),
-        )
+        ) + by.values.filter { it.optString("tier") == "later" }
     }
+    /** The Handled page: three to look at, then enough to page through. */
+    private fun handled(): List<JSONObject> = (listOf(
+        filed("m:order", "🧾", "Your order from Fern and Kettle", "Archived in Receipts", "Two bags of coffee, delivered Tuesday.",
+            btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is")),
+        card("q:paint", "handled", "question", "🎨", "Which green for the garden shed?", "", "You picked the darker one.")
+            .put("closed", JSONObject().put("why", "You answered: the darker one.")).put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
+        card("d:tyres", "handled", "report", "🚲", "Winter tyres for the bike, compared", "", "The mid-price pair wins.")
+            .put("closed", JSONObject().put("why", "You cleared it.")).put("buttons", list(btn("todo", "Make a to-do"), btn("else", "Something else", "What should happen with this?"))),
+    ) + (1..42).map { n -> filed("m:old$n", "🗞️", "Port Alder weekly, issue $n", "Filed in Newsletters", "Local news.", btn("inbox", "Move it to my inbox")) })
+        .mapIndexed { n, c -> c.put("tier", "handled").put("id", c.optString("key")).apply {
+            put("closed", (optJSONObject("closed") ?: JSONObject()).put("at", ZonedDateTime.now().minusHours(n * 9L).toInstant().toString())) } }
 
     private fun filed(key: String, emoji: String, title: String, did: String, text: String, vararg b: JSONObject) =
         card(key, if (v == "moved") "handled" else if (key == "m:signin") "urgent" else "read", "nudge", emoji, title, "Nothing needed", text)

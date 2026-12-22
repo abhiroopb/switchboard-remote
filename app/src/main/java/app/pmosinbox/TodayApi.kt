@@ -13,6 +13,7 @@ object TodayApi {
     const val ACTION = "/api/today/action"
     const val CLEAR = "/api/today/clear"
     const val BACK = "/api/today/back"
+    fun handled(offset: Int, n: Int, search: String): String = "/api/today/handled?offset=$offset&n=$n&search=" + enc(search)
     /** The last list, on the phone, for the next open. */
     const val FILE = "today-cache.json"
 

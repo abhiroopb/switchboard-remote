@@ -110,7 +110,7 @@ object TodayLogic {
 
     /** What a screen reader says for a row: the title, its line, and whether it is his step. */
     fun spoken(r: Row, line: String): String {
-        val end = if (r.step) "Your step" else "Nothing to do, only to read"
+        val end = if (r.tier == Tier.HANDLED) "Handled" else if (r.step) "Your step" else "Nothing to do, only to read"
         return listOf(r.title, line, end).filter { it.isNotBlank() }.joinToString(" ") { if (it.last() in ".?!") it else "$it." }
     }
 

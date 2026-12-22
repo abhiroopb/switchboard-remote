@@ -407,6 +407,7 @@ class MainActivity : LockedActivity() {
         when (val tab = tabs.getOrNull(current)) {
             null, wmux -> {}
             is TodayTab -> tab.reload()
+            is TodayTab.FaceTab -> tab.reconnect()
             is InboxTab -> tab.reload()
             else -> tab.reconnect()
         }
@@ -429,13 +430,16 @@ class MainActivity : LockedActivity() {
         override fun handleOnBackPressed() {
             val handled = when (val tab = tabs.getOrNull(current)) {
                 is TodayTab -> tab.back()
+                is TodayTab.FaceTab -> tab.back()
                 is InboxTab -> tab.back()
                 nudges -> nudges.back()
                 workers -> workers.back()
                 wmux -> wmux.back()
                 else -> false
             }
-            if (!handled) {
+            // A screen opened from More goes back to Today, and Today leaves the app.
+            if (!handled && current >= 0 && BarPlan.lit(current, prefs.todayPage) == BarPlan.MORE) select(TAB_INBOX)
+            else if (!handled) {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
@@ -572,33 +576,16 @@ class MainActivity : LockedActivity() {
             addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
-        // 1.9.0: Nudges sits next to the Inbox, as in design B (Abhi, Wed Dec 16 2026: "Lean b"). This is the bottom
-        // bar's limit: BottomNavigationView takes at most 5 items and throws on a sixth.
-        // Pictures only (debug builds): the four tabs of the plan, before the lead's More menu lands.
-        (if (BuildConfig.DEBUG && prefs.todayPage) listOf(Triple("Today", R.drawable.ic_bolt, TAB_INBOX), Triple("Later", R.drawable.ic_schedule, TAB_NUDGES),
-            Triple("Handled", R.drawable.ic_done_all, TAB_WORKERS), Triple("CoS", R.drawable.ic_chat, TAB_COS))
-        else listOf(Triple("Inbox", R.drawable.ic_inbox, TAB_INBOX), Triple("Nudges", R.drawable.ic_nudges, TAB_NUDGES),
-            Triple("CoS", R.drawable.ic_chat, TAB_COS), Triple("Workers", R.drawable.ic_workers, TAB_WORKERS),
-            Triple("wmux", R.drawable.ic_terminal, TAB_WMUX))).forEach { (label, icon, id) ->
-            nav.menu.add(Menu.NONE, id, Menu.NONE, label).setIcon(icon)   // in the order listed
-        }
-        // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
-        // (design review). The item view carries the item's id; posted so the item views exist.
-        nav.post {
-            val ids = listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX)
-            val found = ids.count { id ->
-                val item = nav.findViewById<View>(id) ?: return@count false
-                androidx.core.view.ViewCompat.addAccessibilityAction(item, MenuPlan.REFRESH) { _, _ ->
-                    if (current == id) refreshTab() else select(id)
-                    true
-                }
-                true
-            }
-            if (BuildConfig.DEBUG) android.util.Log.d("Switchboard", "tab refresh actions: $found of ${ids.size}")
-        }
+        fillNav()
         nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-        nav.setOnItemSelectedListener { select(it.itemId); true }
-        nav.setOnItemReselectedListener { refreshTab() }
+        nav.setOnItemSelectedListener {
+            when {
+                syncingNav -> true
+                it.itemId == BarPlan.MORE -> { openMore(); false }   // a sheet: the bar keeps the open tab lit
+                else -> { select(it.itemId); true }
+            }
+        }
+        nav.setOnItemReselectedListener { if (it.itemId == BarPlan.MORE) openMore() else refreshTab() }
         nav.visibility = View.GONE
         TodayLook.nav(nav)
         if (tablet) {
@@ -623,8 +610,69 @@ class MainActivity : LockedActivity() {
         setContentView(root)
     }
 
+    /** What the bar holds now, so it is filled again only after a switch in Settings. */
+    private var navIds: List<Int> = emptyList()
+    private val badges = HashMap<Int, Int>()
+
+    /** The bar's places (BarPlan): Today, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today page
+     *  off. BottomNavigationView takes at most 5 items and throws on a sixth. */
+    private fun fillNav() {
+        val ids = BarPlan.ids(prefs.todayPage)
+        if (ids == navIds) return
+        for (id in navIds) nav.removeBadge(id)
+        navIds = ids
+        syncingNav = true   // the first item added lights itself, which is not a pick
+        try {
+            nav.menu.clear()
+            ids.forEachIndexed { n, id ->
+                val (label, icon) = when (id) {
+                    TAB_INBOX -> if (prefs.todayPage) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
+                    TAB_LATER -> "Later" to R.drawable.ic_schedule
+                    TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
+                    TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
+                    TAB_COS -> "CoS" to R.drawable.ic_chat
+                    TAB_WORKERS -> "Workers" to R.drawable.ic_workers
+                    TAB_WMUX -> "wmux" to R.drawable.ic_terminal
+                    else -> "More" to R.drawable.ic_more
+                }
+                nav.menu.add(Menu.NONE, id, n, label).setIcon(icon)
+            }
+        } finally { syncingNav = false }
+        TodayLook.nav(nav)   // new item views, so their type again
+        for ((id, count) in badges.toMap()) setBadge(id, count)
+        // 1.9.x: refresh has no menu item, and TalkBack cannot pull down, so each tab offers it as an action
+        // (design review). The item view carries the item's id; posted so the item views exist.
+        nav.post {
+            val ids = navIds - BarPlan.MORE
+            val found = ids.count { id ->
+                val item = nav.findViewById<View>(id) ?: return@count false
+                androidx.core.view.ViewCompat.addAccessibilityAction(item, MenuPlan.REFRESH) { _, _ ->
+                    if (current == id) refreshTab() else select(id)
+                    true
+                }
+                true
+            }
+            if (BuildConfig.DEBUG) android.util.Log.d("Switchboard", "tab refresh actions: $found of ${ids.size}")
+        }
+    }
+
+    /** More: what left the bar, then Files and Settings (Today's own top row has them too). */
+    private fun openMore() {
+        val places = BarPlan.MORE_TABS.map { id ->
+            when (id) {
+                TAB_WORKERS -> MoreSheet.Row(R.drawable.ic_workers, "Workers", "What each worker is doing, and new ones") { select(id) }
+                TAB_WMUX -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
+                else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
+            }
+        }
+        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_folder, MenuPlan.FILES, "Notes and files on the laptop") { openFiles() } +
+            MoreSheet.Row(R.drawable.ic_settings, MenuPlan.SETTINGS, "Alerts, the app lock and pairing") { settings() })
+    }
+
     /** The count on the Inbox item: the live asks and steps, the same number the laptop shows. */
     fun setBadge(tab: Int, count: Int) {
+        badges[tab] = count
+        if (tab !in navIds) return
         if (count > 0) nav.getOrCreateBadge(tab).apply {
             number = count; isVisible = true; horizontalOffset = -dp(3)
             val tone = TodayLook.tone(TodayLogic.Tier.URGENT, TodayLook.dark(this@MainActivity))
@@ -699,11 +747,14 @@ class MainActivity : LockedActivity() {
 
     private fun showHome() {
         if (prefs.paired && prefs.base != null) {
-            if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux))   // in TAB_ order
+            fillNav()
+            if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
+                TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED)))
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
                 tabs[TAB_INBOX].hidden()
                 tabs[TAB_INBOX] = first
-                if (current == TAB_INBOX) { current = -1; select(TAB_INBOX) }
+                if (current == TAB_INBOX || (current >= 0 && !BarPlan.reachable(current, prefs.todayPage))) { current = -1; select(TAB_INBOX) }
+                else if (current >= 0) light(current)
             }
             navWanted = true
             applyNav()
@@ -744,10 +795,7 @@ class MainActivity : LockedActivity() {
 
     fun select(n: Int) {
         if (tabs.isEmpty() || syncingNav) return
-        if (nav.selectedItemId != n) {
-            syncingNav = true
-            try { nav.selectedItemId = n } finally { syncingNav = false }
-        }
+        light(n)
         header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
         if (n == current) { tabs[n].shown(); return }
         if (current >= 0) tabs[current].hidden()
@@ -756,6 +804,14 @@ class MainActivity : LockedActivity() {
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
+    }
+
+    /** The place in the bar for a tab: its own, or More. */
+    private fun light(tab: Int) {
+        val at = BarPlan.lit(tab, prefs.todayPage)
+        if (nav.selectedItemId == at) return
+        syncingNav = true
+        try { nav.selectedItemId = at } finally { syncingNav = false }
     }
 
     private fun showSetup(message: String = "") {
@@ -1100,5 +1156,7 @@ class MainActivity : LockedActivity() {
         const val TAB_COS = 2
         const val TAB_WORKERS = 3
         const val TAB_WMUX = 4
+        const val TAB_LATER = 5
+        const val TAB_HANDLED = 6
     }
 }
