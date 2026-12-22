@@ -75,8 +75,9 @@ class NudgesPartsTest {
         val done = NudgesLogic.Bucket("done", "Done today", "", 36, 0, emptyList(), done = true)
         val test = NudgesLogic.Bucket("testset", "Test set", "", 690, 0, emptyList())
         val (first, rest) = NudgesLogic.splitDone(listOf(test, done))
-        assertEquals(listOf(done), NudgesParts.doneFallback(0, first))
-        assertEquals(emptyList<NudgesLogic.Bucket>(), NudgesParts.doneFallback(3, first))   // the group cards show it
+        assertEquals(listOf(done), NudgesParts.doneFallback(0, "", first))
+        assertEquals(emptyList<NudgesLogic.Bucket>(), NudgesParts.doneFallback(3, "", first))   // the group cards show it
+        assertEquals(emptyList<NudgesLogic.Bucket>(), NudgesParts.doneFallback(0, "Nothing handled for you yet.", first))
         assertEquals(listOf(test), rest)
     }
 }

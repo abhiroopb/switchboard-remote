@@ -6,7 +6,7 @@ package app.pmosinbox
  * everything handled for you by group, with Bring back and a weekly score. Your rules open from any group."
  *
  * The laptop sends a `parts` block in the overview (nudge_parts.py, feed protocol 4). This app draws two segments from
- * it; an overview without it (an older laptop) draws the tab as 1.9.2 did. Every text arrives phone-masked.
+ * it; an overview without it (an older laptop) draws the tab as 1.9.3 did. Every text arrives phone-masked.
  *
  * Pure logic on plain values, so it is unit tested; NudgesTab reads the JSON and draws.
  */
@@ -31,9 +31,10 @@ object NudgesParts {
                     val except: String, val saved: String)
     data class Said(val ok: Boolean, val text: String, val reload: Boolean)
 
-    /** The Done today bucket cards to draw on top of Done when no group card was drawn; none when the groups show. */
-    fun doneFallback(groupsDrawn: Int, doneToday: List<NudgesLogic.Bucket>): List<NudgesLogic.Bucket> =
-        if (groupsDrawn == 0) doneToday else emptyList()
+    /** The Done today bucket cards to draw on top of Done when the laptop's Done part failed: no groups and no Since
+     *  line. A Since line with no groups means nothing was handled yet, so no card repeats what Today lists. */
+    fun doneFallback(groupsDrawn: Int, since: String, doneToday: List<NudgesLogic.Bucket>): List<NudgesLogic.Bucket> =
+        if (groupsDrawn == 0 && since.isBlank()) doneToday else emptyList()
 
     /** The part to show: what he picked last, else Today. */
     fun shown(part: String?): String = if (part == DONE) DONE else TODAY

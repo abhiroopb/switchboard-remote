@@ -212,7 +212,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
     private fun draw(json: JSONObject) {
         list.removeAllViews()
         drawNote()
-        // 1.9.4: a laptop that sends Today and Done (nudge_parts.py) gets the two segments; an older one, the 1.9.2 tab.
+        // 1.9.4: a laptop that sends Today and Done (nudge_parts.py) gets the two segments; an older one, the 1.9.3 tab.
         json.optJSONObject("parts")?.let { drawParts(json, it); return }
         val backlog = json.optJSONObject("backlog") ?: JSONObject()
         val total = backlog.optInt("total")
@@ -1591,8 +1591,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val sampleItem = sample?.let { parseItems(JSONArray().put(it)).firstOrNull() }
             list.addView(groupCard(g, sampleItem, sample?.optString("line").orEmpty()), margins(bottom = 10))
         }
-        // 1.9.4: the laptop sends no groups when its Done part failed; its Done today bucket still shows, first.
-        for (b in NudgesParts.doneFallback(drawn, doneToday)) list.addView(bucketCard(b), margins(bottom = 10))
+        // 1.9.4: a Done part that failed on the laptop comes empty; its Done today bucket still shows, first.
+        for (b in NudgesParts.doneFallback(drawn, since, doneToday)) list.addView(bucketCard(b), margins(bottom = 10))
         done.optJSONObject("week")?.let { list.addView(weekCard(it), margins(bottom = 10)) }
         if (partRules.isNotEmpty()) list.addView(Ui.button(host, "All rules ›", "text", compact = true) { openAllRules() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
