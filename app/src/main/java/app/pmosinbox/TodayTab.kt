@@ -240,7 +240,8 @@ class TodayTab(private val host: MainActivity) : Tab {
         liveAt = listAt
         // "Nothing new": the list on screen stands, and it is live again.
         if (json.optBoolean("unchanged")) {
-            if (last != null && (savedOnly || was.isNotEmpty())) { savedOnly = false; settle(); sweepDrafts(); draw() } else drawState()
+            if (last != null && (savedOnly || was.isNotEmpty())) { savedOnly = false; settle(); sweepDrafts(); draw() }
+            else { drawState(); FirstScreen.mark(list, "list saved=false") }
         } else {
             // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
             savedOnly = json.optBoolean("stale")
