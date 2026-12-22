@@ -1,0 +1,977 @@
+{
+ "version": "p192-1",
+ "protocol": 16,
+ "asks": [
+  {
+   "key": "q:rt-0000000000a1:q1",
+   "version": "v1",
+   "kind": "question",
+   "emoji": "🏨",
+   "workstream_name": "Trip Planning",
+   "title": "Pick a hotel for the lake weekend",
+   "ask": "Three rooms are free for Fri Jan 8 to Sun Jan 10. Each option books it after your Approve tap.",
+   "summary": "Three rooms are free for Fri Jan 8 to Sun Jan 10. Each option books it after your Approve tap.",
+   "situation": "Three rooms are free for Fri Jan 8 to Sun Jan 10. Each option books it after your Approve tap.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "12 min",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [
+    {
+     "letter": "a",
+     "label": "Harbour view, US$212 for two nights",
+     "sentence": "The worker holds the harbour view room.",
+     "body": "The worker holds the harbour view room.",
+     "reply": "Go with (a): Harbour view, US$212 for two nights",
+     "lean": true,
+     "default": false,
+     "record_only": false,
+     "effect": "starts a worker to continue",
+     "reason": "Best reviews and free cancellation",
+     "owner_only": false,
+     "needs_work": true
+    },
+    {
+     "letter": "b",
+     "label": "Old town shophouse, US$168",
+     "sentence": "The worker holds the shophouse room.",
+     "body": "The worker holds the shophouse room.",
+     "reply": "Go with (b): Old town shophouse, US$168",
+     "lean": false,
+     "default": false,
+     "record_only": false,
+     "effect": "starts a worker to continue",
+     "reason": "",
+     "owner_only": false,
+     "needs_work": true
+    }
+   ],
+   "dismissable": false,
+   "section": "needs_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "media": [
+    {
+     "option": "a",
+     "label": "Room with a balcony",
+     "url": "/view?ref=workstreams%2Ftrip-planning%2Froom-a.png",
+     "thumb": "/file?ref=workstreams%2Ftrip-planning%2Froom-a.png"
+    },
+    {
+     "option": "b",
+     "label": "Corner room",
+     "url": "/view?ref=workstreams%2Ftrip-planning%2Froom-b.png",
+     "thumb": "/file?ref=workstreams%2Ftrip-planning%2Froom-b.png"
+    }
+   ]
+  },
+  {
+   "key": "q:rt-0000000000a2:q1",
+   "version": "v1",
+   "kind": "purchase",
+   "emoji": "🚲",
+   "workstream_name": "Bike Gear",
+   "title": "Approve the bike lock purchase, US$34",
+   "ask": "The lock you picked is back in stock. Approve buys it once with a single-use card capped at US$34.",
+   "summary": "The lock you picked is back in stock. Approve buys it once with a single-use card capped at US$34.",
+   "situation": "The lock you picked is back in stock. Approve buys it once with a single-use card capped at US$34.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "40 min",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "needs_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "body": "Buys it once, capped at US$34.",
+     "style": "filled"
+    },
+    {
+     "id": "not_now",
+     "label": "Not now",
+     "body": "Nothing is bought.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "purchase": true
+  }
+ ],
+ "steps": [],
+ "done": [
+  {
+   "key": "d:rt-0000000000b1",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "📱",
+   "workstream_name": "Phone Setup",
+   "title": "The tablet now syncs photos every night",
+   "ask": "It uploads at 2 AM on Wi-Fi only, so the trip data plan is safe.",
+   "summary": "It uploads at 2 AM on Wi-Fi only, so the trip data plan is safe.",
+   "situation": "It uploads at 2 AM on Wi-Fi only, so the trip data plan is safe.",
+   "body": "[See the 3 images](/view?ref=workstreams%2Fsample%2Fassets%2Fcompare%2Fsync.html) · [Open the note](/view?ref=workstreams%2Fsample%2Fnote.md)\n\n**What happened:**\n- **Schedule:** nightly at 2 AM, Wi-Fi only.\n- **First run:** 812 photos, all present.",
+   "context": "[See the 3 images](/view?ref=workstreams%2Fsample%2Fassets%2Fcompare%2Fsync.html) · [Open the note](/view?ref=workstreams%2Fsample%2Fnote.md)\n\n**What happened:**\n- **Schedule:** nightly at 2 AM, Wi-Fi only.\n- **First run:** 812 photos, all present.",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "1 h",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "read_group": "read"
+  },
+  {
+   "key": "d:rt-0000000000b2",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "🍳",
+   "workstream_name": "Recipes",
+   "title": "Weeknight dinner plan for next week",
+   "ask": "Five dinners under 30 minutes, one shop on Sunday.",
+   "summary": "Five dinners under 30 minutes, one shop on Sunday.",
+   "situation": "Five dinners under 30 minutes, one shop on Sunday.",
+   "body": "[Open the plan](/view?ref=workstreams%2Fsample%2Fplan.md)\n\n**What happened:**\n- **Shop list:** 22 items, one store.",
+   "context": "[Open the plan](/view?ref=workstreams%2Fsample%2Fplan.md)\n\n**What happened:**\n- **Shop list:** 22 items, one store.",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "3 h",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "read_group": "read"
+  },
+  {
+   "key": "d:rt-0000000000b3",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "🛠️",
+   "workstream_name": "Upkeep",
+   "title": "Fixed a typo in the weekly summary",
+   "ask": "Nothing to read.",
+   "summary": "Nothing to read.",
+   "situation": "Nothing to read.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "5 h",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "read_group": "fyi"
+  },
+  {
+   "key": "d:rt-0000000000b4",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "🛠️",
+   "workstream_name": "Upkeep",
+   "title": "Restarted the nightly sync",
+   "ask": "Nothing to read.",
+   "summary": "Nothing to read.",
+   "situation": "Nothing to read.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "6 h",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "read_group": "fyi"
+  }
+ ],
+ "todos": [
+  {
+   "key": "t:aa01",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "🏠",
+   "workstream_name": "Home Admin",
+   "title": "Sign the lease renewal",
+   "ask": "Sign the lease renewal",
+   "summary": "Sign the lease renewal",
+   "situation": "Sign the lease renewal",
+   "body": "**Tomorrow** · P1",
+   "context": "**Tomorrow** · P1",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P1 · Tomorrow",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa01",
+   "due": "2026-12-21",
+   "priority": "P1"
+  },
+  {
+   "key": "t:aa02",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "🚗",
+   "workstream_name": "Car",
+   "title": "Renew the car registration",
+   "ask": "Renew the car registration",
+   "summary": "Renew the car registration",
+   "situation": "Renew the car registration",
+   "body": "**Due Wed Dec 23 PT** · P2",
+   "context": "**Due Wed Dec 23 PT** · P2",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P2 · Due Wed Dec 23 PT",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa02",
+   "due": "2026-12-23",
+   "priority": "P2"
+  },
+  {
+   "key": "t:aa03",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "🦷",
+   "workstream_name": "Health",
+   "title": "Call the dentist to move the cleaning",
+   "ask": "Call the dentist to move the cleaning",
+   "summary": "Call the dentist to move the cleaning",
+   "situation": "Call the dentist to move the cleaning",
+   "body": "**Due Thu Dec 24** · P2",
+   "context": "**Due Thu Dec 24** · P2",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P2 · Due Thu Dec 24",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa03",
+   "due": "2026-12-24",
+   "priority": "P2"
+  },
+  {
+   "key": "t:aa04",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "📦",
+   "workstream_name": "Returns",
+   "title": "Return the spare charger",
+   "ask": "Return the spare charger",
+   "summary": "Return the spare charger",
+   "situation": "Return the spare charger",
+   "body": "**Due Sat Dec 26** · P2",
+   "context": "**Due Sat Dec 26** · P2",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P2 · Due Sat Dec 26",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa04",
+   "due": "2026-12-26",
+   "priority": "P2"
+  },
+  {
+   "key": "t:aa05",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "🏨",
+   "workstream_name": "Trip Planning",
+   "title": "Plan the spring trip",
+   "ask": "Plan the spring trip",
+   "summary": "Plan the spring trip",
+   "situation": "Plan the spring trip",
+   "body": "**Due Mon Feb 1** · P3",
+   "context": "**Due Mon Feb 1** · P3",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P3 · Due Mon Feb 1",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa05",
+   "due": "2027-02-01",
+   "priority": "P3"
+  },
+  {
+   "key": "t:aa06",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "📱",
+   "workstream_name": "Phone Setup",
+   "title": "CoS publishes the release",
+   "ask": "CoS publishes the release",
+   "summary": "CoS publishes the release",
+   "situation": "CoS publishes the release",
+   "body": "**Tomorrow** · P2",
+   "context": "**Tomorrow** · P2",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P2 · Tomorrow",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "do_later",
+     "label": "Do later",
+     "body": "Moves it to the Do later list to look at when you like. No reminders.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa06",
+   "due": "2026-12-21",
+   "priority": "P2"
+  }
+ ],
+ "do_later": [
+  {
+   "key": "d:rt-0000000000c1",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "🏨",
+   "workstream_name": "Trip Planning",
+   "title": "Compare two travel insurance plans",
+   "ask": "Both cover the January trip. One adds gear cover for US$9 more.",
+   "summary": "Both cover the January trip. One adds gear cover for US$9 more.",
+   "situation": "Both cover the January trip. One adds gear cover for US$9 more.",
+   "body": "[Open the comparison](/view?ref=workstreams%2Fsample%2Finsurance.md)",
+   "context": "[Open the comparison](/view?ref=workstreams%2Fsample%2Finsurance.md)",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "2 d",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "undo_later",
+     "label": "Back to the Inbox",
+     "body": "Puts it back where it was.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "do_later_at": "2026-12-19T08:10:00Z"
+  },
+  {
+   "key": "t:aa07",
+   "version": "v1",
+   "kind": "todo",
+   "emoji": "🧾",
+   "workstream_name": "Home Admin",
+   "title": "Book the boiler service",
+   "ask": "Book the boiler service",
+   "summary": "Book the boiler service",
+   "situation": "Book the boiler service",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "P0 · Overdue",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "todo",
+   "links": [],
+   "actions": [
+    {
+     "id": "done",
+     "label": "Done",
+     "body": "It is handled. It leaves the Inbox.",
+     "style": "filled"
+    },
+    {
+     "id": "dismiss",
+     "label": "Dismiss",
+     "body": "Removes it. Nothing is sent and nothing else happens.",
+     "style": "outlined"
+    },
+    {
+     "id": "undo_later",
+     "label": "Back to the Inbox",
+     "body": "Puts it back where it was.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": false,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "todo_id": "aa07",
+   "due": "2026-12-18",
+   "priority": "P0",
+   "overdue": true,
+   "do_later_at": "2026-12-18T02:00:00Z"
+  }
+ ],
+ "dismissed": [
+  {
+   "key": "d:rt-0000000000d1",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "📶",
+   "workstream_name": "Router",
+   "title": "Upgrade the router firmware",
+   "ask": "Dismissed.",
+   "summary": "Dismissed.",
+   "situation": "Dismissed.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "1 d",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "dismissed_at": "2026-12-19T03:00:00Z"
+  }
+ ],
+ "read": [
+  {
+   "key": "d:rt-0000000000e1",
+   "version": "v1",
+   "kind": "report",
+   "emoji": "📚",
+   "workstream_name": "Reading List",
+   "title": "Three books match what you asked for",
+   "ask": "All three are on the library app.",
+   "summary": "All three are on the library app.",
+   "situation": "All three are on the library app.",
+   "body": "",
+   "context": "",
+   "note": "",
+   "group": "",
+   "group_title": "",
+   "age": "1 d",
+   "state": "blocked",
+   "tab": "",
+   "continues": false,
+   "options": [],
+   "dismissable": false,
+   "section": "done_for_you",
+   "links": [],
+   "actions": [
+    {
+     "id": "unread",
+     "label": "Mark unread",
+     "body": "Puts it back.",
+     "style": "text"
+    }
+   ],
+   "composer": {
+    "enabled": true,
+    "hint": "Answer in your own words"
+   },
+   "swipe": {
+    "dismiss": false,
+    "later": false
+   },
+   "read_at": "2026-12-19T05:00:00Z"
+  }
+ ],
+ "answers": [],
+ "later": [],
+ "later_line": "",
+ "folded": "",
+ "sent": [],
+ "counts": {
+  "waiting": 2,
+  "needs_you": 2,
+  "done_for_you": 4,
+  "dismissed": 1,
+  "todo": 6
+ },
+ "overview": {
+  "version": "d6848b9e814d",
+  "sections": [
+   {
+    "id": "action",
+    "title": "Needs your action",
+    "count": 3,
+    "keys": [
+     "q:rt-0000000000a1:q1",
+     "q:rt-0000000000a2:q1",
+     "t:aa01"
+    ],
+    "tab": "Action"
+   },
+   {
+    "id": "read",
+    "title": "For you to read",
+    "count": 2,
+    "keys": [
+     "d:rt-0000000000b1",
+     "d:rt-0000000000b2"
+    ],
+    "tab": "To read"
+   },
+   {
+    "id": "later",
+    "title": "Later",
+    "tab": "Later",
+    "keys": [
+     "t:aa02",
+     "t:aa03",
+     "t:aa04"
+    ],
+    "groups": {
+     "after": [],
+     "nodate": [],
+     "saved": [
+      "d:rt-0000000000c1",
+      "t:aa07"
+     ],
+     "waiting": [
+      "t:aa06"
+     ]
+    },
+    "lines": [
+     {
+      "id": "saved",
+      "lead": "Saved for later",
+      "text": "Cards you set aside with Do later. No reminders.",
+      "count": 2
+     },
+     {
+      "id": "waiting",
+      "lead": "Waiting on others",
+      "text": "Nothing to do until someone else moves.",
+      "count": 1
+     }
+    ],
+    "count": 5,
+    "due": 1
+   },
+   {
+    "id": "other",
+    "title": "Everything else",
+    "count": 7,
+    "keys": [
+     "d:rt-0000000000b3",
+     "d:rt-0000000000b4"
+    ],
+    "lines": [
+     {
+      "id": "fyi",
+      "lead": "Upkeep",
+      "short": "2 done with nothing to read",
+      "text": "2 finished with nothing to read, fixes and answers you already gave"
+     }
+    ],
+    "closed": [],
+    "groups": {}
+   }
+  ],
+  "summary": "3 need you · 2 to read · 5 for later",
+  "tabs": true,
+  "tabs3": true
+ }
+}

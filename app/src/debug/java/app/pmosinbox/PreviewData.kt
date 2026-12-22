@@ -201,7 +201,10 @@ object PreviewData {
     /** 1.9.2 (rt-ae8edcee21a6): the Inbox as five tabs, invented, from assets/inbox-tabs-preview.json (shaped by the
      *  laptop's inbox_overview and inbox_tabs). A files/tabs-variant file turns it on. */
     private fun tabsVariant(): JSONObject? = try {
-        if (!java.io.File(appContext!!.filesDir, "tabs-variant").isFile) null
+        // 1.9.4: files/tabs3-variant shows the three tabs, made by the laptop's inbox_tabs.tabs3 from the same sample.
+        if (java.io.File(appContext!!.filesDir, "tabs3-variant").isFile)
+            JSONObject(appContext!!.assets.open("inbox-tabs3-preview.json").bufferedReader().readText())
+        else if (!java.io.File(appContext!!.filesDir, "tabs-variant").isFile) null
         else JSONObject(appContext!!.assets.open("inbox-tabs-preview.json").bufferedReader().readText())
     } catch (e: Exception) { null }
 
@@ -312,8 +315,8 @@ object PreviewData {
                             offered: Boolean, reason: String = "") = JSONObject().put("name", name).put("label", label)
         .put("blurb", blurb).put("harness", harness).put("model", model).put("effort", effort).put("offered", offered).put("reason", reason)
 
-    private fun previewModes() = JSONObject().put("default", "smart")
-        .put("cos", previewCosMode())
+    private fun previewModes() = JSONObject().put("default", "smart").put("workers_too", true)
+        .put("cos", previewCosMode().put("model", if (previewCos == "smart") "opus-old" else ""))   // Smart's row stays on
         .put("modes", JSONArray()
             .put(previewMode("smart", "Smart", "Opus at high effort. What every PM OS session ran on before modes.", "claude", "opus", "high", true))
             .put(previewMode("deep", "Deep", "Fable at extra-high effort for the hardest problems.", "claude", "fable", "xhigh", true))
