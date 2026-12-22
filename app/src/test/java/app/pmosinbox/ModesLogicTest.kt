@@ -36,6 +36,30 @@ class ModesLogicTest {
         assertEquals("Mode: Smart", ModesLogic.chip("Smart", false, "Smart"))
     }
 
+    @Test fun theSheetSaysWhoMoves() {
+        assertTrue(ModesLogic.sheetNote(true).endsWith("Workers already open keep their model."))
+        assertTrue("an older laptop moves CoS only", ModesLogic.sheetNote(false).endsWith("New workers keep their own mode."))
+    }
+
+    @Test fun aRowIsOffOnlyWhenATapWouldChangeNothing() {
+        val smart = mode("smart", "Opus 5.6", "high")
+        assertTrue(ModesLogic.settled(smart, "smart", "Opus 5.6", "smart"))
+        assertTrue("an older laptop names no model", ModesLogic.settled(smart, "smart", "", ""))
+        assertFalse("CoS still runs the older Opus", ModesLogic.settled(smart, "smart", "Opus 5.5", "smart"))
+        assertFalse("new workers are on another mode", ModesLogic.settled(smart, "smart", "Opus 5.6", "fast"))
+        assertFalse(ModesLogic.settled(smart, "fast", "Sonnet 5.6", "fast"))
+        assertEquals("  (now)", ModesLogic.nowTag(smart, "smart", "Opus 5.6"))
+        assertEquals("  (now on Opus 5.5)", ModesLogic.nowTag(smart, "smart", "Opus 5.5"))
+        assertEquals("", ModesLogic.nowTag(smart, "fast", "Sonnet 5.6"))
+    }
+
+    @Test fun theLaptopsExactModelPrintsAsItIs() {
+        val smart = mode("smart", "Opus 5.6", "high")
+        assertEquals("Opus 5.6, high effort", ModesLogic.runs(smart))
+        assertEquals("On Smart (Opus 5.6, high effort)", ModesLogic.confirmLine(smart, false))
+        assertEquals("Mode: Smart · Opus 5.6", ModesLogic.chip("Smart · Opus 5.6", false))
+    }
+
     @Test fun greyedModesAreNeverPickable() {
         assertEquals(listOf("smart", "deep", "fast", "rush"), ModesLogic.pickable(modes).map { it.name })
     }
