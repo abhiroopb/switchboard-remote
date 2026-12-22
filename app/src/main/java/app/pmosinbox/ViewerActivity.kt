@@ -254,6 +254,7 @@ class ViewerActivity : LockedActivity() {
 
     private fun showPage(url: String) {
         val w = CommentWebView(this)
+        w.setBackgroundColor(Palette(this).bg)   // no white flash while the page loads
         if (intent.getStringExtra(EXTRA_KIND) == "note") {
             w.onComment = { mode -> commentOnSelection(mode) }
             w.canComment = { isMarkdownView(w.url) }
