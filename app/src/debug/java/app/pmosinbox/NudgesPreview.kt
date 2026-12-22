@@ -333,6 +333,9 @@ object NudgesPreview {
         return when (path) {
             NudgesLogic.WRONG -> {
                 val id = body.optString("id")
+                // Bring back on a Done email: the laptop's own answer (nudge_done.tap), 409 with the line to show.
+                if (id.startsWith("done-") && body.optString("want") == "needs") return 409 to JSONObject().put("ok", true)
+                    .put("applied", true).put("state", "applied").put("error", "Back in your Inbox with its labels from before. Pull down to see it here.")
                 val m = MAIL.firstOrNull { it.id == id } ?: return 404 to JSONObject().put("ok", false).put("error", "not in the backlog run")
                 if (body.optBoolean("clear")) {
                     marks.entries.removeAll { it.key == id || (it.value.optString("scope") == "sender" && m.from.isNotEmpty() && it.value.optString("from") == m.from) }
