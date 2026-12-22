@@ -29,8 +29,23 @@ object MailLogic {
     } catch (e: Exception) { "" }
 
     /** Text as it is, without characters that reorder or hide words on the screen. */
-    fun plain(s: String): String = s.filterNot { it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' || it in '\u200B'..'\u200F' ||
-        (it < ' ' && it != '\n' && it != '\t') }
+    fun plain(s: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val c = s.codePointAt(i)
+            if (shows(c)) out.appendCodePoint(c)
+            i += Character.charCount(c)
+        }
+        return out.toString()
+    }
+
+    /** The same rule as mail_whole.clean on the laptop: controls, format marks, tags and letters that draw nothing. */
+    private fun shows(c: Int): Boolean = c == '\n'.code || c == '\t'.code || !(Character.getType(c).toByte() in HIDDEN ||
+        c in 0xFE00..0xFE0E || c in 0xE0000..0xE0FFF || c in BLANKS)
+    private val HIDDEN = setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+        Character.PRIVATE_USE, Character.SURROGATE)
+    private val BLANKS = setOf(0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x180B, 0x180C, 0x180D, 0x180F, 0x17B4, 0x17B5)
 
     fun strings(j: JSONObject, name: String): List<String> {
         val a = j.optJSONArray(name) ?: return emptyList()
