@@ -31,7 +31,13 @@ object PreviewData {
                 path.startsWith("/api/today") -> TodayPreview.get(app, path)     // 2.0.0 Today page, after the mail routes
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
-                path.startsWith("/api/cos") -> cos().put("mode", previewCosMode())
+                path.startsWith("/api/cos") -> cos().put("mode", previewCosMode()).apply {
+                    // files/today-variant "dialog": CoS waits on a permission dialog at the laptop
+                    if (try { java.io.File(app.filesDir, "today-variant").readText().trim() == "dialog" } catch (e: Exception) { false })
+                        put("dialog", JSONObject().put("id", "dlg-preview").put("question", "Allow the worker to read the shed folder?").put("cursor", 0)
+                            .put("options", JSONArray().put("Yes").put("Yes, and don't ask again").put("No"))
+                            .put("phone_ok", JSONArray().put(true).put(false).put(true)))
+                }
                 path.startsWith("/api/modes") -> previewModes()
                 path.startsWith("/api/session/older") -> older("s")
                 path.startsWith("/api/session") -> session()

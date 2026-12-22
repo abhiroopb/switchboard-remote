@@ -286,8 +286,11 @@ class ViewerActivity : LockedActivity() {
                 if (u.scheme == "data") return null
                 if (request.method != "GET" || !LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port)) return refused()
                 val path = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
+                if (path == TodayLook.NOTE_FONT) return WebResourceResponse("font/ttf", null, 200, "OK", emptyMap(),
+                    resources.openRawResource(R.font.hanken_grotesk))
                 return try {
-                    val (type, bytes) = api.getBytes(path, 16 * 1024 * 1024)
+                    val (type, got) = api.getBytes(path, 16 * 1024 * 1024)
+                    val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
                     WebResourceResponse(mime, charset, 200, "OK", mapOf("Cache-Control" to "no-store"), bytes.inputStream())

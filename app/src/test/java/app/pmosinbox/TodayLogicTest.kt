@@ -354,6 +354,12 @@ class TodayLogicTest {
         }
     }
 
+    @Test fun aNoteTakesTheAppsColors() {
+        assertTrue(TodayLook.noteCss(true).contains("--bg:#0f1113"))
+        assertTrue(TodayLook.noteCss(false).contains("--card:#ffffff"))
+        assertTrue(TodayLook.noteCss(true).contains("url(/switchboard-font.ttf)"))
+    }
+
     /** ChatView draws the saved chat in init, and Kotlin sets fields in the order they are written. */
     @Test fun openFoldsExistBeforeTheSavedChatIsDrawn() {
         val src = java.io.File("src/main/java/app/pmosinbox/ChatView.kt").readText()

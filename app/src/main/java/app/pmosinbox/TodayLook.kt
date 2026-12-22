@@ -235,6 +235,22 @@ object TodayLook {
         }
     }
 
+    /** Added to the laptop's stylesheet for a note, so it reads as a page of this app: the same grounds, ink, link color and
+     *  type. `:root:root` outranks the laptop's own light and dark rules, since the app may be set apart from the phone. */
+    fun noteCss(dark: Boolean): String = skin(dark).let { s ->
+        fun hex(v: Int) = "#%06x".format(v and 0xFFFFFF)
+        "\n@font-face{font-family:Switchboard;src:url($NOTE_FONT);font-weight:100 900}" +
+            ":root:root{--bg:${hex(s.bg)};--card:${hex(s.surface)};--ink:${hex(s.ink)};--muted:${hex(s.quiet)};--line:${hex(s.line)};" +
+            "--accent:${hex(s.accent)};font-family:Switchboard,system-ui,sans-serif}" +
+            "main{padding:8px 20px 48px}h1{font-size:26px;font-weight:700;line-height:1.2}h2{font-size:20px;font-weight:600;margin-top:28px}" +
+            "h3,h4{font-weight:600}b,strong,th{font-weight:600}img{border-radius:14px}pre{border-radius:14px;border:0;padding:14px}" +
+            "table{border-collapse:separate;border-spacing:0;background:var(--card);border-radius:14px;overflow:hidden}" +
+            "td,th{border:0;border-bottom:1px solid var(--line);padding:10px 14px;text-align:left}tr:last-child td{border-bottom:0}"
+    }
+
+    /** Where a note's page asks for the app's typeface. The viewer answers it from the app itself. */
+    const val NOTE_FONT = "/switchboard-font.ttf"
+
     /** Says "button" for a text that acts as one. */
     object ButtonRole : androidx.core.view.AccessibilityDelegateCompat() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {

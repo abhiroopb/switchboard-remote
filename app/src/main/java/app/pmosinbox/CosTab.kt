@@ -109,16 +109,17 @@ class CosTab(private val host: MainActivity) : Tab {
     private fun dialogCard(d: JSONObject): View {
         val opts = d.optJSONArray("options") ?: JSONArray()
         val box = Ui.vbox(host).apply {
-            setPadding(Ui.dp(host, 14), Ui.dp(host, 12), Ui.dp(host, 14), Ui.dp(host, 10))
-            background = pal.rounded(pal.accentContainer, Ui.dpf(host, 14f))
+            setPadding(Ui.dp(host, 16), Ui.dp(host, 14), Ui.dp(host, 16), Ui.dp(host, 16))
+            background = pal.rounded(pal.card, TodayLook.skin(pal.night).let { Ui.dpf(host, it.radius) })
         }
-        box.addView(Ui.text(host, "CoS is waiting on a choice at the laptop", 13f, pal.ink, bold = true))
-        box.addView(Ui.text(host, d.optString("question"), 14f, pal.ink).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 8)) })
+        // Gold, as everywhere else: this waits on him.
+        box.addView(Ui.text(host, "CoS is waiting on a choice at the laptop", 14.5f, pal.gold, bold = true))
+        box.addView(Ui.text(host, d.optString("question"), 16.5f, pal.ink).apply { setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6)) })
         // The laptop says which options a tap may press: never one that keeps a permission for good, and on a dialog
         // too long for the phone only the ones that decline (security review). The rest wait for the laptop.
         val ok = d.optJSONArray("phone_ok")
         if (d.optBoolean("cut")) box.addView(Ui.text(host, "Part of this dialog is cut off here. Read it at the laptop to say yes.",
-            12f, pal.muted).apply { setPadding(0, 0, 0, Ui.dp(host, 6)) })
+            14.5f, pal.muted).apply { setPadding(0, 0, 0, Ui.dp(host, 6)) })
         for (i in 0 until opts.length()) {
             val label = opts.optString(i)
             val allowed = ok?.optBoolean(i, false) ?: false
@@ -126,8 +127,7 @@ class CosTab(private val host: MainActivity) : Tab {
                 if (allowed && i == d.optInt("cursor")) "filled" else "tonal") { confirmChoice(d.optString("id"), i, label) }
             b.isEnabled = allowed
             if (!allowed) b.alpha = 0.5f   // a disabled tonal button looks like the others otherwise
-            box.addView(b, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            box.addView(b, TodayLook.wide(Ui.dp(host, 8)))
         }
         return android.widget.FrameLayout(host).apply {
             setPadding(Ui.dp(host, 4), Ui.dp(host, 8), Ui.dp(host, 4), Ui.dp(host, 4))

@@ -503,7 +503,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }, TodayLook.wrap().apply { topMargin = Ui.dp(host, 10) })
         row.addView(words, TodayLook.fill())
         if (act != null) words.addView(act, TodayLook.wrap())
-        if (!r.step) row.addView(end, LinearLayout.LayoutParams(end.layoutParams).apply { if (act != null) topMargin = Ui.dp(host, 11) })   // level with the picture
+        if (!r.step) row.addView(end, LinearLayout.LayoutParams(end.layoutParams).apply { if (act != null || large) topMargin = Ui.dp(host, 11) })   // level with the picture
         else if (!large) row.addView(end, TodayLook.verbSize(host, scale))
         val whole = if (pics == null) row else Ui.vbox(host).apply {
             background = ground
