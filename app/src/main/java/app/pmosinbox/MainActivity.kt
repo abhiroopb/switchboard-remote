@@ -258,7 +258,17 @@ class MainActivity : LockedActivity() {
     /** 2.0.0: the Today page, in the Inbox's place while New Today page is on. Only the one in use is ever made. */
     private val todayLazy = lazy { TodayTab(this) }
     private val today by todayLazy
-    private val first: Tab get() = if (prefs.todayPage) today else inbox
+    private val first: Tab get() = if (showsToday) today else inbox
+    /** When the laptop last said it has no Today page (switched off there, or older): the 1.9.4 Inbox stands in, so he can
+     *  still answer. Asked again TODAY_AGAIN_MS later, when the app is next opened. */
+    private var noTodayAt = 0L
+    private val showsToday get() = prefs.todayPage && noTodayAt == 0L
+
+    fun todayGone() {
+        if (isDestroyed || !showsToday) return
+        noTodayAt = android.os.SystemClock.elapsedRealtime()
+        if (tabs.isNotEmpty() && !isLocked) showHome()      // locked: showHome runs when it opens
+    }
     /** 1.9.0 (nudges task 9, rt-24f8c2241fca): the Nudges tab, Backlog only. */
     private val nudges by lazy { NudgesTab(this) }
     private val cos by lazy { CosTab(this) }
@@ -270,7 +280,7 @@ class MainActivity : LockedActivity() {
     override fun onStart() {
         super.onStart()
         FirstScreen.mark(window.decorView, "start locked=$isLocked")
-        firstScreen.ask(isLocked, current == TAB_COS) { drawFirst() }
+        firstScreen.ask(isLocked, showsToday, current == TAB_COS) { drawFirst() }
     }
 
     fun fetchedToday(): String? = firstScreen.tag()
@@ -280,8 +290,8 @@ class MainActivity : LockedActivity() {
         if (isLocked || !started || tabs.isEmpty() || !prefs.paired) return
         val got = firstScreen.take() ?: return
         got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
-        got.json.optJSONObject("today")?.let { if (prefs.todayPage) today.offer(it, got.asked, got.at) }
-        got.json.optJSONObject("inbox")?.let { if (!prefs.todayPage) inbox.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("today")?.let { if (showsToday) today.offer(it, got.asked, got.at) }
+        got.json.optJSONObject("inbox")?.let { if (!showsToday) inbox.offer(it, got.asked, got.at) }
         got.json.optJSONObject("cos")?.let { cos.offer(it, got.asked) }
     }
 
@@ -357,7 +367,7 @@ class MainActivity : LockedActivity() {
         // Back from Settings with the microphone allowed: a later refusal starts over, never a stale "for good".
         if (prefs.micDeniedForGood && micAllowed()) prefs.micDeniedForGood = false
         // 1.5.6: the Inbox badge follows the watch service's count while another tab is open.
-        InboxWatchService.onWaiting = { n -> runOnUiThread { if (prefs.todayPage && tabs.isNotEmpty()) today.recount(n) else if (current != TAB_INBOX) setBadge(TAB_INBOX, n) } }
+        InboxWatchService.onWaiting = { n -> runOnUiThread { if (showsToday && tabs.isNotEmpty()) today.recount(n) else if (current != TAB_INBOX) setBadge(TAB_INBOX, n) } }
     }
 
     override fun onPause() {
@@ -466,7 +476,7 @@ class MainActivity : LockedActivity() {
                 else -> false
             }
             // A screen opened from More goes back to Today, and Today leaves the app.
-            if (!handled && current >= 0 && BarPlan.lit(current, prefs.todayPage) == BarPlan.MORE) select(TAB_INBOX)
+            if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
             else if (!handled) {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
@@ -646,7 +656,7 @@ class MainActivity : LockedActivity() {
     /** The bar's places (BarPlan): Today, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today page
      *  off. BottomNavigationView takes at most 5 items and throws on a sixth. */
     private fun fillNav() {
-        val ids = BarPlan.ids(prefs.todayPage)
+        val ids = BarPlan.ids(showsToday)
         if (ids == navIds) return
         for (id in navIds) nav.removeBadge(id)
         navIds = ids
@@ -655,7 +665,7 @@ class MainActivity : LockedActivity() {
             nav.menu.clear()
             ids.forEachIndexed { n, id ->
                 val (label, icon) = when (id) {
-                    TAB_INBOX -> if (prefs.todayPage) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
+                    TAB_INBOX -> if (showsToday) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
                     TAB_LATER -> "Later" to R.drawable.ic_schedule
                     TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
                     TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
@@ -776,6 +786,8 @@ class MainActivity : LockedActivity() {
     } catch (e: Exception) { true }
 
     private fun showHome() {
+        // Turning New Today page off and on in Settings asks the laptop again at once.
+        if (!prefs.todayPage || noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
         if (prefs.paired && prefs.base != null) {
             fillNav()
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
@@ -783,7 +795,7 @@ class MainActivity : LockedActivity() {
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
                 tabs[TAB_INBOX].hidden()
                 tabs[TAB_INBOX] = first
-                if (current == TAB_INBOX || (current >= 0 && !BarPlan.reachable(current, prefs.todayPage))) { current = -1; select(TAB_INBOX) }
+                if (current == TAB_INBOX || (current >= 0 && !BarPlan.reachable(current, showsToday))) { current = -1; select(TAB_INBOX) }
                 else if (current >= 0) light(current)
             }
             navWanted = true
@@ -793,10 +805,12 @@ class MainActivity : LockedActivity() {
                 current = -1
                 val at = reopen
                 reopen = TAB_INBOX
-                select(if (at in tabs.indices && BarPlan.reachable(at, prefs.todayPage)) at else TAB_INBOX)
+                select(if (at in tabs.indices && BarPlan.reachable(at, showsToday)) at else TAB_INBOX)
             } else {
                 tabs[current].shown()
             }
+            // A tap on a notification that Today never got to: the Inbox standing in for it takes it (code review).
+            if (!showsToday && todayLazy.isInitialized()) today.handOver()?.let { inbox.fromNotification(it) }
         } else {
             showSetup()
         }
@@ -841,7 +855,7 @@ class MainActivity : LockedActivity() {
 
     /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
     private fun nameHeader(tab: Int) {
-        val name = if (!prefs.todayPage) "" else when (tab) { TAB_COS -> "CoS"; TAB_WORKERS -> "Workers"; TAB_NUDGES -> "Nudges"; else -> "" }
+        val name = if (!showsToday) "" else when (tab) { TAB_COS -> "CoS"; TAB_WORKERS -> "Workers"; TAB_NUDGES -> "Nudges"; else -> "" }
         headerMark.visibility = if (name.isEmpty()) View.VISIBLE else View.GONE
         headerName.text = name.ifEmpty { getString(R.string.app_name) }
         headerName.textSize = if (name.isEmpty()) 17f else 30f
@@ -850,7 +864,7 @@ class MainActivity : LockedActivity() {
 
     /** The place in the bar for a tab: its own, or More. */
     private fun light(tab: Int) {
-        val at = BarPlan.lit(tab, prefs.todayPage)
+        val at = BarPlan.lit(tab, showsToday)
         if (nav.selectedItemId == at) return
         syncingNav = true
         try { nav.selectedItemId = at } finally { syncingNav = false }
@@ -1179,6 +1193,7 @@ class MainActivity : LockedActivity() {
     }
 
     companion object {
+        private const val TODAY_AGAIN_MS = 30 * 60_000L
         const val EXTRA_OPEN_INBOX = "open_inbox"
         const val EXTRA_INBOX_KEY = "inbox_key"
         const val EXTRA_INBOX_ACTION = "inbox_action"

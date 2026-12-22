@@ -22,13 +22,13 @@ class FirstScreen(private val host: MainActivity) {
 
     /** Main thread, as the app comes on screen. When no lock is up the open tab asks for itself, so only what it does not
      *  ask for is fetched here. */
-    fun ask(locked: Boolean, onCos: Boolean, done: () -> Unit) {
+    fun ask(locked: Boolean, today: Boolean, onCos: Boolean, done: () -> Unit) {
         drop()
         val cookie = host.prefs.inboxCookie
         if (!host.prefs.paired || cookie == null || Api.preview != null || !NetState.get(host).online()) return
         if (!locked && (onCos || NetState.get(host).saver())) return
         val g = gen
-        val path = FirstLogic.path(if (!locked) "" else if (host.prefs.todayPage) "today" else "inbox")
+        val path = FirstLogic.path(if (!locked) "" else if (today) "today" else "inbox")
         val asked = System.currentTimeMillis()
         Thread({
             // The tab's own request says what is wrong, so this one never does.
