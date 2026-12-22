@@ -67,6 +67,10 @@ class SendLogicTest {
         assertEquals(10, email(top - "minutes")!!.minutes)
     }
 
+    @Test fun everyoneItGoesToIsNamedAboveTheButton() =
+        assertEquals("To pat@example.com\nCc lee@example.com\nBcc kim@example.com",
+            SendLogic.terms(email(f = fields + mapOf("to" to "pat@example.com", "cc" to "lee@example.com", "bcc" to "kim@example.com"))!!))
+
     @Test fun aCharacterThisPhoneDoesNotKnowIsNeverSigned() = assertNull(email(f = fields + ("body" to "Friday\u2065 works")))
 
     @Test fun theLineAboveTheButtonNamesEveryoneItGoesTo() {

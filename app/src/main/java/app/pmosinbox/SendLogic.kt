@@ -73,12 +73,12 @@ object SendLogic {
     private val OURS = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED)
 
     /** What the Sent folder holds: the laptop's words, and each email there as (subject, time). */
-    data class Held(val message: String, val rows: List<Pair<String, Long>>, val missing: Boolean)
+    data class Held(val message: String, val rows: List<Pair<String, Long>>, val missing: Boolean, val sent: Boolean)
 
     fun held(j: JSONObject): Held {
         val a = j.optJSONArray("rows")
         return Held(MailLogic.plain(j.optString("message")), (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
-            .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") }, j.optString("state") == "missing")
+            .map { MailLogic.plain(it.optString("subject")).ifBlank { "No subject" } to it.optLong("at") }, j.optString("state") == "missing", j.opt("ok") == true && j.optString("state") == "sent")
     }
 
     /** This phone's key as 16 letters and digits. He checks that CoS says the same ones (phone_key.code). */

@@ -118,7 +118,16 @@ class DraftsActivity : LockedActivity() {
         val open = d.id == openId
         val card = Ui.card(this, pal)
         val col = Ui.vbox(this, 16, 14)
-        col.addView(Ui.text(this, d.title, if (open) 18f else 16.5f, pal.ink, bold = true, maxLines = if (open) 0 else 2))
+        col.addView(Ui.hbox(this).apply {
+            gravity = Gravity.TOP
+            addView(Ui.text(context, d.title, if (open) 18f else 16.5f, pal.ink, bold = true, maxLines = if (open) 0 else 2), TodayLook.fill())
+            addView(android.widget.ImageView(context).apply {
+                setImageResource(R.drawable.ic_expand_more)
+                imageTintList = Ui.tint(pal.muted)
+                rotation = if (open) 180f else 0f
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(8) })
+        })
         val at = if (d.at == 0L) "" else FilesLogic.shortTime(java.time.Instant.ofEpochMilli(d.at).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
             .toString(), System.currentTimeMillis(), java.util.TimeZone.getDefault())
         col.addView(muted(listOf(DraftLogic.under(d), at).filter { it.isNotBlank() }.joinToString(" · ")))
@@ -126,6 +135,7 @@ class DraftsActivity : LockedActivity() {
         card.addView(col)
         card.isClickable = typing.isEmpty()
         card.contentDescription = if (open) null else "${d.title}. Tap to read it."
+        androidx.core.view.ViewCompat.setStateDescription(card, if (open) "Expanded" else "Collapsed")
         if (typing.isEmpty()) card.setOnClickListener { openId = if (open) "" else d.id; draw() }
         return card
     }

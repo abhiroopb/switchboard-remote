@@ -6,7 +6,8 @@ import org.json.JSONObject
 /** Invented emails and drafts for the preview build only (2.0.0, rt-31cfdc5bba6f). Nobody here is real, and nothing sends.
  *
  * files/today-variant "send-refused" and "send-unknown" pick what comes of a send, "send-old" gives an approval of one
- * minute, "send-long" a long email. A new key is let in on the second look, as if CoS had said yes. */
+ * minute, "send-long" a long email, "send-cc" one with two more people on it, "send-found" one the Sent folder turns out to
+ * hold, "send-going" one that is on its way. A new key is let in on the second look, as if CoS had said yes. */
 object MailPreview {
     private var dropped = mutableSetOf<String>()
     private val changed = mutableMapOf<String, String>()
@@ -19,16 +20,20 @@ object MailPreview {
     /** GET /api/today/send and /sent. */
     private fun look(app: android.content.Context, path: String): JSONObject {
         val v = variant(app)
+        if (path.startsWith("/api/today/sent") && v == "send-found") return JSONObject().put("ok", true).put("state", "sent").put("rows", JSONArray())
+            .put("message", "It's in your Sent folder, so it went out. You can drop the draft.")
         if (path.startsWith("/api/today/sent")) return JSONObject().put("ok", true).put("state", "missing")
-            .put("message", "It isn't in your Sent folder yet. Gmail can take a few minutes, so check again before you do anything else. These did go to pat@shed.example since the draft was made:")
+            .put("message", "It isn't in your Sent folder yet. Gmail can take a few minutes, so check again before you do anything else. Other emails you sent to pat@shed.example since the draft was made:")
             .put("rows", JSONArray().put(JSONObject().put("subject", "Re: Parking").put("at", 1797840000000L).put("same", false)))
         val waits = code.isNotEmpty() && looks++ < 1
         if (code.isEmpty() || waits) throw Api.Failed("HTTP 409", 409, JSONObject().put("ok", false).put("key", if (waits) "waiting" else "none")
             .put("code", code).put("message", "This phone isn't set up to send yet."))
+        if (v == "send-going") throw Api.Failed("HTTP 409", 409, JSONObject().put("ok", false).put("state", "going").put("message", "Give it a minute, then look again."))
         val d = drafts().getJSONArray("drafts").getJSONObject(0)
         val body = d.getString("body") + if (v == "send-long") "\n\n" + "One more line about the shed, its door and its roof.\n".repeat(60).trim() else ""
         val fields = JSONObject().put("from", "me@preview.example").put("links", "").put("attachments", "").put("body", body)
         listOf("to", "cc", "bcc", "subject").forEach { fields.put(it, d.getString(it)) }
+        if (v == "send-cc") fields.put("cc", "lee.marsh@shed.example, ines@garden.example")
         return JSONObject().put("ok", true).put("key", "ready").put("draft", d.getString("id")).put("nonce", "preview-" + System.nanoTime() + "-0123456789")
             .put("reply_to", "m1").put("fields", fields).put("minutes", if (v == "send-old") 1 else 10)
             .put("note", "You haven't written to pat@shed.example before.")
@@ -44,7 +49,7 @@ object MailPreview {
         Thread.sleep(1500)
         return when (variant(app)) {
             "send-refused" -> 409 to JSONObject().put("ok", false).put("message", "The draft changed since you opened it. Look at it again first. This tap sent nothing.")
-            "send-unknown" -> 409 to JSONObject().put("ok", false).put("state", "unknown").put("message", "Gmail didn't say whether it went out.")
+            "send-unknown", "send-found" -> 409 to JSONObject().put("ok", false).put("state", "unknown").put("message", "Gmail didn't say whether it went out.")
             else -> { dropped.add(body.optString("id")); 200 to JSONObject().put("ok", true).put("state", "sent").put("message", "Sent.") }
         }
     }

@@ -33,7 +33,7 @@ import org.json.JSONObject
 class SendActivity : LockedActivity() {
 
     /** A send that has left the phone. It outlives the page, so turning dark mode on never loses what came of it. */
-    private class Run(val draft: String, val to: String) {
+    private class Run(val draft: String, val to: String, val terms: String, val subject: String) {
         @Volatile var end: SendLogic.End? = null
         @Volatile var message = ""
         var seen: (() -> Unit)? = null       // these two on the main thread only
@@ -124,7 +124,7 @@ class SendActivity : LockedActivity() {
 
     // --- reading it --------------------------------------------------------------------------------------------------
 
-    private fun load() {
+    private fun load(checking: Boolean = false) {
         drop()
         val mine = seq
         val asked = SystemClock.elapsedRealtime()      // the laptop's clock starts later than this one, so ours runs out first
@@ -140,24 +140,33 @@ class SendActivity : LockedActivity() {
                 box.removeAllViews()
                 when (SendLogic.page(got?.opt("ok") == true, got?.optString("key").orEmpty(), got?.optString("code").orEmpty(), own)) {
                     SendLogic.Page.SET_UP -> setUp()
-                    SendLogic.Page.WAITING -> waiting(own)
+                    SendLogic.Page.WAITING -> { waiting(own); if (checking) say("Not on yet. Tell CoS first.") }
                     SendLogic.Page.EMAIL -> SendLogic.parse(got!!, id)?.let { show(it, asked) }
-                        ?: trouble("This one can't be sent from here", "Part of it can't be shown on this screen, so it can't be approved. CoS can send it.")
-                    SendLogic.Page.NO -> trouble("It can't be sent now", MailLogic.plain(got?.optString("message").orEmpty()).ifBlank { said })
+                        ?: box.addView(TodayLook.blank(this, 1f, "✋", "This one can't be sent from here",
+                            "Part of it can't be shown on this screen, so it can't be approved. CoS can send it.").apply {
+                            addView(main("Back to drafts") { finish() }, TodayLook.wide(dp(28)))
+                        })
+                    SendLogic.Page.NO -> MailLogic.plain(got?.optString("message").orEmpty()).ifBlank { said }.let {
+                        if (got?.optString("state") == "going") trouble("It's going out now", it, "✉️", "Look again") else trouble("It can't be sent now", it)
+                    }
                 }
             }
         }.start()
     }
 
-    private fun trouble(name: String, words: String, mark: String = "🔌") { box.addView(TodayLook.trouble(this, 1f, name, words, mark) { load() }) }
+    private fun trouble(name: String, words: String, mark: String = "🔌", again: String = "Try again") {
+        box.addView(TodayLook.trouble(this, 1f, name, words, mark, again) { load() })
+    }
+
+    /** What he should know before he sends: the laptop's own warnings and letters from another alphabet. */
+    private fun warning(words: String): TextView = Ui.text(this, words, 16f, pal.error).apply { setPadding(dp(4), dp(8), dp(4), 0); setLineSpacing(0f, 1.2f) }
 
     private fun show(e: SendLogic.Email, asked: Long) {
         email = e
         endsAt = asked + e.minutes * 60_000L
         box.addView(Ui.text(this, "Read it to the end", 24f, pal.ink, bold = true).apply { isAccessibilityHeading = true; setPadding(dp(4), 0, dp(4), 0) })
-        listOf(e.note, SendLogic.odd(e)).filter { it.isNotBlank() }.joinToString("\n").let {
-            if (it.isNotBlank()) box.addView(Ui.text(this, it, 16f, pal.error).apply { setPadding(dp(4), dp(8), dp(4), 0); setLineSpacing(0f, 1.2f) })
-        }
+        val warn = listOf(e.note, SendLogic.odd(e)).filter { it.isNotBlank() }.joinToString("\n")
+        if (warn.isNotBlank()) box.addView(warning(warn))
         box.addView(Ui.group(this).apply { e.lines.forEach { (name, value) -> addView(line(name, value)) } }, TodayLook.wide(dp(12)))
         box.addView(MailActivity.plainText(this, pal, e.body).apply {
             background = TodayLook.round(context, pal.card, TodayLook.skin(pal.night).radius)
@@ -166,19 +175,26 @@ class SendActivity : LockedActivity() {
         listOf(e.answersFrom, e.answersSubject, e.answersDate).filter { it.isNotBlank() }.joinToString(" · ").let {
             if (it.isNotBlank()) box.addView(muted("The email it answers, not part of what goes out: $it"))
         }
-        // Who it goes to again, right above the button that sends it.
+        // The warnings and who it goes to again, right above the button that sends it.
+        if (warn.isNotBlank()) box.addView(warning(warn))
         box.addView(Ui.text(this, SendLogic.terms(e), 16f, pal.ink, bold = true).apply { setPadding(dp(4), dp(20), dp(4), 0) })
         go = sendButton(e).also { box.addView(it, TodayLook.wide(dp(8))) }
-        box.addView(muted("Nothing goes out until your fingerprint. This approval ends in ${e.minutes} minutes, or when you leave this page.")
+        box.addView(muted("Nothing goes out until your fingerprint. This page works until ${clock(endsAt)}, or until you leave it.")
             .apply { setPadding(dp(4), dp(8), dp(4), dp(24)) })
         scroll.scrollTo(0, 0)
         hand.postDelayed({
-            if (email === e) { drop(); trouble("That approval ran out", "Nothing was sent. Look at the email again to approve it.", "⌛") }
+            if (email === e) { drop(); trouble("Time ran out", "Nothing was sent. Read the email again to send it.", "⌛", "Look at it again") }
         }, (endsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
         scroll.post { atEnd() }
     }
 
-    private fun line(name: String, value: String): View = Ui.hbox(this).apply {
+    private fun clock(at: Long): String = DateUtils.formatDateTime(this, System.currentTimeMillis() + at - SystemClock.elapsedRealtime(), DateUtils.FORMAT_SHOW_TIME)
+
+    /** One field. With large text the name goes above, so an address gets the whole width and breaks less. */
+    private fun line(name: String, value: String): View = if (resources.configuration.fontScale >= 1.3f) Ui.vbox(this, 16, 12).apply {
+        addView(Ui.text(context, name, 14.5f, pal.muted))
+        addView(Ui.text(context, value, 15.5f, pal.ink))
+    } else Ui.hbox(this).apply {
         gravity = Gravity.TOP
         setPadding(dp(16), dp(12), dp(16), dp(12))
         addView(Ui.text(context, name, 14.5f, pal.muted),
@@ -231,8 +247,8 @@ class SendActivity : LockedActivity() {
         if (signer == null) { load(); return }         // the key is gone, so the page for a new one comes up
         val signal = CancellationSignal()
         signing = signal
-        val prompt = BiometricPrompt.Builder(this).setTitle("Send this email").setSubtitle("To " + e.fields.getValue("to"))
-            .setDescription(e.fields.getValue("subject")).setConfirmationRequired(true)
+        val prompt = BiometricPrompt.Builder(this).setTitle("Send this email").setSubtitle(SendLogic.terms(e).substringBefore('\n'))
+            .setDescription((SendLogic.terms(e).split('\n').drop(1) + e.fields.getValue("subject")).joinToString("\n")).setConfirmationRequired(true)
             .setNegativeButton("Cancel", mainExecutor) { _, _ -> if (signing === signal) signing = null }
         if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         prompt.build().authenticate(BiometricPrompt.CryptoObject(signer), signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -256,7 +272,7 @@ class SendActivity : LockedActivity() {
     }
 
     private fun send(e: SendLogic.Email, signed: ByteArray) {
-        val r = Run(e.draft, e.fields.getValue("to"))
+        val r = Run(e.draft, e.fields.getValue("to"), SendLogic.terms(e), e.fields.getValue("subject"))
         val laptop = api
         run = r
         r.seen = seen
@@ -279,8 +295,8 @@ class SendActivity : LockedActivity() {
         drop()
         r.shown = r.end != null
         when (r.end) {
-            null -> box.addView(TodayLook.blank(this, 1f, "✉️", "Sending", "To ${r.to}. It goes on if you leave this page."))
-            SendLogic.End.SENT -> box.addView(TodayLook.blank(this, 1f, "✅", "Sent", "To ${r.to}.").apply {
+            null -> box.addView(TodayLook.blank(this, 1f, "✉️", "Sending", "${r.terms}\nIt goes on if you leave this page."))
+            SendLogic.End.SENT -> box.addView(TodayLook.blank(this, 1f, "✅", "Sent", listOf(r.terms, r.message.removePrefix("Sent.").trim()).filter { it.isNotEmpty() }.joinToString("\n")).apply {
                 addView(main("Done") { finish() }, TodayLook.wide(dp(28)))
             })
             SendLogic.End.REFUSED -> box.addView(TodayLook.blank(this, 1f, "✋", "This tap sent nothing", r.message.removeSuffix("This tap sent nothing.").trim().ifBlank { "The laptop refused it." }).apply {
@@ -294,7 +310,8 @@ class SendActivity : LockedActivity() {
     private fun folder(r: Run) {
         drop()
         val mine = seq
-        val page = TodayLook.blank(this, 1f, "❔", "It may have gone out", SendLogic.UNKNOWN_LINE)
+        val page = TodayLook.blank(this, 1f, "🔎", "It may have gone out",
+            "Your email to ${r.to}, ${r.subject.ifBlank { "with no subject" }}. The laptop didn't say whether it went out.")
         val under = muted("Looking in your Sent folder.").apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, 0) }
         page.addView(under)
         box.addView(page)
@@ -306,6 +323,13 @@ class SendActivity : LockedActivity() {
             runOnUiThread {
                 if (isDestroyed || mine != seq || !started || isLocked) return@runOnUiThread
                 val held = got?.let { SendLogic.held(it) }
+                if (held?.sent == true) {              // it is there, so there is no doubt left to show
+                    r.message = held.message
+                    r.end = SendLogic.End.SENT
+                    DraftsActivity.stale = true
+                    showRun()
+                    return@runOnUiThread
+                }
                 under.text = held?.message ?: MailLogic.plain(said)
                 held?.rows?.forEach { (subject, at) -> page.addView(muted("$subject · ${time(at)}").apply { gravity = Gravity.CENTER }) }
                 page.addView(main("Check the Sent folder again") { folder(r) }, TodayLook.wide(dp(28)))
@@ -328,10 +352,14 @@ class SendActivity : LockedActivity() {
     }
 
     private fun waiting(code: String) {
-        box.addView(TodayLook.blank(this, 1f, "🔑", code,
-            "This is the code of this phone's key. Tell CoS to let this phone send. Say yes only if CoS reads you this same code.").apply {
-            getChildAt(1).contentDescription = code.replace(" ", "").toList().joinToString(" ")
-            addView(main("Check again") { load() }, TodayLook.wide(dp(28)))
+        box.addView(TodayLook.blank(this, 1f, "🔑", "This phone's code",
+            "Tell CoS to let this phone send. Say yes only if CoS reads you this same code.").apply {
+            addView(Ui.text(context, code, 28f, pal.ink, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, dp(12))
+                contentDescription = code.replace(" ", "").toList().joinToString(" ")
+            }, 2)
+            addView(main("See if sending is on") { load(checking = true) }, TodayLook.wide(dp(28)))
         })
     }
 

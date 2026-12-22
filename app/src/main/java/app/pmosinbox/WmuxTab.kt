@@ -122,7 +122,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
         page.addView(more, FrameLayout.LayoutParams(Ui.dp(host, 48), Ui.dp(host, 48), Gravity.TOP or Gravity.END))
         root.addView(page, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.apply {
-            hint = "Message the pane"
+            hint = "Open a pane to type"
             inputType = WORDS
             imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
             maxLines = 5

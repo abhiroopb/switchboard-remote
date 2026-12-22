@@ -294,9 +294,9 @@ object TodayLook {
     }
 
     /** The same page when something went wrong, with the way to try again. */
-    fun trouble(c: Context, scale: Float, name: String, words: String, mark: String = "🔌", again: () -> Unit): LinearLayout =
+    fun trouble(c: Context, scale: Float, name: String, words: String, mark: String = "🔌", label: String = "Try again", again: () -> Unit): LinearLayout =
         blank(c, scale, mark, name, words).apply {
-            addView(button(c, "Try again", main(side(dark(c)), dark(c)), filled = true, sp = 16f * scale, minDp = 56) { again() }, wide(Ui.dp(c, 28)))
+            addView(button(c, label, main(side(dark(c)), dark(c)), filled = true, sp = 16f * scale, minDp = 56) { again() }, wide(Ui.dp(c, 28)))
         }
 
     fun ripple(v: View) {
