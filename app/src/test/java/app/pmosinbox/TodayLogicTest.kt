@@ -115,6 +115,14 @@ class TodayLogicTest {
         assertEquals(48, b[2].label.length)
     }
 
+    @Test fun oneMainActionAndRoomForThreeBesideIt() {
+        assertEquals(1, TodayLogic.mainAction(listOf("do_it", "done", "do_later"), person = false))
+        assertEquals("a person waits", 1, TodayLogic.mainAction(listOf("done", "do_it"), person = true))
+        assertEquals(0, TodayLogic.mainAction(listOf("not_needed"), person = true))
+        assertEquals(-1, TodayLogic.mainAction(emptyList(), person = true))
+        assertEquals(3, TodayLogic.room(0)); assertEquals(1, TodayLogic.room(2)); assertEquals(0, TodayLogic.room(5))
+    }
+
     @Test fun onlyTheRecommendedOptionIsFilled() {
         assertEquals(1, TodayLogic.filled(listOf(false, true, false), listOf(true, false, false)))
         assertEquals(0, TodayLogic.filled(listOf(false, false), listOf(true, false)))

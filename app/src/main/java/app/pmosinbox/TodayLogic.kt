@@ -142,6 +142,17 @@ object TodayLogic {
         else -> step
     }
 
+    /** The one filled button on a step with no options: Do it for me when a person waits on him and the laptop offers it,
+     *  else Done, else whatever comes first. -1 when there are none. */
+    fun mainAction(ids: List<String>, person: Boolean): Int {
+        val doIt = if (person) ids.indexOf("do_it") else -1
+        val done = ids.indexOf("done")
+        return if (doIt >= 0) doIt else if (done >= 0) done else if (ids.isEmpty()) -1 else 0
+    }
+
+    /** How many of the laptop's buttons still fit beside the card's own `own` side actions. Something else is extra. */
+    fun room(own: Int): Int = (MOST_BUTTONS - own).coerceAtLeast(0)
+
     /** The option to draw filled: the recommended one, else the default, else none, so no option looks chosen for him. */
     fun filled(leans: List<Boolean>, defaults: List<Boolean>): Int {
         val lean = leans.indexOf(true)

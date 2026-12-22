@@ -237,7 +237,7 @@ class Outbox private constructor(private val app: Context) {
                 .putExtra(MainActivity.EXTRA_OPEN_HELD, true)
                 .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val channel = if (attention) InboxWatchService.CH_ASKS else InboxWatchService.CH_DONE
+            val channel = if (attention) InboxWatchService.CH_NEEDS else InboxWatchService.CH_QUIET
             val n = Notification.Builder(app, channel)
                 .setSmallIcon(R.drawable.ic_stat_switchboard)
                 .setContentTitle(title)

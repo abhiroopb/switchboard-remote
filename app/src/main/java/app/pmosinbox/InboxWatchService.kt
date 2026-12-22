@@ -32,10 +32,11 @@ class InboxWatchService : Service() {
         /** The Inbox badge while another tab is open (1.5.6, code review: it froze until the Inbox tab rendered). */
         @Volatile var onWaiting: ((Int) -> Unit)? = null
         const val CH_WATCH = "watch"
-        const val CH_ASKS = "asks"
-        const val CH_DONE = "done"
-        const val GROUP_ASKS = "app.pmosinbox.asks"
-        const val GROUP_DONE = "app.pmosinbox.done"
+        // 2.0.0: four channels in place of two (PushChannels.kt).
+        val CH_URGENT = PushChannel.URGENT.id
+        val CH_NEEDS = PushChannel.NEEDS.id
+        val CH_BRIEFINGS = PushChannel.BRIEFINGS.id
+        val CH_QUIET = PushChannel.QUIET.id
         private const val ONGOING_ID = 1
         private const val REACH_ID = 3
         private const val WAIT_S = 50
@@ -86,14 +87,13 @@ class InboxWatchService : Service() {
 
         fun ensureChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CH_ASKS, "Asks waiting on you", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "A worker or CoS needs your answer."
+            for (c in PushChannel.values()) nm.createNotificationChannel(NotificationChannel(c.id, c.title, c.importance).apply {
+                description = c.about
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                if (c.importance >= NotificationManager.IMPORTANCE_DEFAULT) enableVibration(true)
+                if (c.buzz.isNotEmpty()) vibrationPattern = c.buzz.toLongArray()
             })
-            nm.createNotificationChannel(NotificationChannel(CH_DONE, "Finished tasks", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "A task finished."
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-            })
+            for (old in PushChannel.OLD) nm.deleteNotificationChannel(old)
             nm.createNotificationChannel(NotificationChannel(CH_WATCH, "Connection", NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Shows that the app is watching the inbox."
                 setShowBadge(false)
@@ -348,7 +348,7 @@ class InboxWatchService : Service() {
         prefs.paired = false
         InboxCache.clearSaved(filesDir)   // 1.8.2: a revoke on the laptop takes the saved lists with it
         Outbox.get(applicationContext).clear()   // 1.8.4: and what was held for it (security review)
-        notifyPlain(CH_ASKS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
+        notifyPlain(CH_NEEDS, 2, "Switchboard needs pairing", "Open the app and scan the QR code from the laptop again.")
         running = false
         main.post { stopSelf() }
     }
@@ -365,9 +365,9 @@ class InboxWatchService : Service() {
         if (after.failSince != before.failSince) prefs.reachFailSince = after.failSince
         if (after.warnedAt != before.warnedAt) prefs.reachWarnedAt = after.warnedAt
         when (a) {
-            is Reach.Action.Warn -> notifyPlain(CH_ASKS, REACH_ID, Reach.WARN_TITLE,
+            is Reach.Action.Warn -> notifyPlain(CH_URGENT, REACH_ID, Reach.WARN_TITLE,
                 if (serverDown) Reach.serverBody(a.minutes) else Reach.warnBody(a.minutes))
-            Reach.Action.Back -> notifyPlain(CH_DONE, REACH_ID, Reach.BACK_TITLE, Reach.BACK_BODY)
+            Reach.Action.Back -> notifyPlain(CH_QUIET, REACH_ID, Reach.BACK_TITLE, Reach.BACK_BODY)
             Reach.Action.None -> {}
         }
     }
@@ -428,7 +428,7 @@ class InboxWatchService : Service() {
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
                     show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"),
-                        e.optString("key"))
+                        e.optString("key"), e.optString("channel"))
                 }
             }
             // Written only when they change (rt-001308af7ada): a write per 50 s poll was constant flash wear.
@@ -464,15 +464,16 @@ class InboxWatchService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    private fun show(id: Long, kind: String, title: String, body: String, priority: String, key: String = "") {
-        val channel = if (priority == "high") CH_ASKS else CH_DONE
+    private fun show(id: Long, kind: String, title: String, body: String, priority: String, key: String = "", word: String = "") {
+        val to = PushChannel.of(word, priority)
+        val channel = to.id
         // Descriptive (the owner, Dec 9 2026 ~8:35 PM: "make the notifications more descriptive"), also with the app
         // lock on. The laptop decides what is safe to say: a private workstream or text naming money, accounts,
         // identifiers or secrets arrives as "<emoji> <workstream> needs you" with no body. On the lock screen,
         // Android's own "hide sensitive content" setting shows the public version, which has the title only.
-        val safeTitle = title.take(120).ifBlank { if (priority == "high") "Something needs you" else "A task finished" }
+        val safeTitle = title.take(120).ifBlank { if (to.asks) "Something needs you" else if (to == PushChannel.BRIEFINGS) "Your briefing" else "A task finished" }
         val safeBody = body.take(400)
-        val group = if (priority == "high") GROUP_ASKS else GROUP_DONE
+        val group = to.group
         val public = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
@@ -480,9 +481,9 @@ class InboxWatchService : Service() {
         val b = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
-            .setContentIntent(TapTarget.clean(key).let { k -> if (k.isEmpty()) openApp(inbox = priority == "high") else openCard(id, k) })
+            .setContentIntent(TapTarget.clean(key).let { k -> if (k.isEmpty()) openApp(inbox = to != PushChannel.QUIET) else openCard(id, k) })
             .setAutoCancel(true)
-            .setCategory(if (priority == "high") Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
+            .setCategory(if (to.asks) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setGroup(group)
@@ -492,17 +493,19 @@ class InboxWatchService : Service() {
             b.setContentText(safeBody.lineSequence().first()).setStyle(Notification.BigTextStyle().bigText(safeBody))
         }
         post(100 + (id % 2_000_000_000L).toInt(), b.build())
-        summarize(channel, group, safeTitle)
+        summarize(to, safeTitle)
     }
 
-    private val recent = mutableMapOf(GROUP_ASKS to ArrayDeque<String>(), GROUP_DONE to ArrayDeque<String>())
+    private val recent = PushChannel.values().associateWith { ArrayDeque<String>() }
 
     /** Several notifications fold under one summary per group: the latest titles, newest first. */
-    private fun summarize(channel: String, group: String, title: String) {
-        val lines = recent.getValue(group)
+    private fun summarize(to: PushChannel, title: String) {
+        val channel = to.id
+        val group = to.group
+        val lines = recent.getValue(to)
         lines.addFirst(title)
         while (lines.size > 6) lines.removeLast()
-        val head = if (group == GROUP_ASKS) "${lines.size} need you" else "${lines.size} finished"
+        val head = "${lines.size} ${to.folded}"
         val style = Notification.InboxStyle().setSummaryText(head)
         lines.forEach { style.addLine(it) }
         val n = Notification.Builder(this, channel)
@@ -513,13 +516,13 @@ class InboxWatchService : Service() {
             .setGroup(group)
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-            .setContentIntent(openApp(inbox = group == GROUP_ASKS))
+            .setContentIntent(openApp(inbox = to != PushChannel.QUIET))
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_stat_switchboard)
                 .setContentTitle("Switchboard: $head").build())
             .build()
-        post(if (group == GROUP_ASKS) 10 else 11, n)
+        post(to.foldId, n)
     }
 
     private fun notifyPlain(channel: String, id: Int, title: String, body: String) {

@@ -106,6 +106,11 @@ class TodayTab(private val host: MainActivity) : Tab {
         frame.addView(Ui.column(page, 720), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(sheet.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         swipe.setOnRefreshListener { poller.now() }
+        // Another tab took the screen: its own rule for screenshots holds there. Leaving the app keeps the block on.
+        frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = sheet.screen(true)
+            override fun onViewDetachedFromWindow(v: View) = sheet.screen(false)
+        })
         scroller.setOnScrollChangeListener { _, _, _, _, _ -> follow() }
         scroller.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scroller.post { follow() } }
         list.addView(Ui.text(host, "Loading…", 16f, quiet).apply { setPadding(Ui.dp(host, 18), Ui.dp(host, 24), 0, 0) })
@@ -122,6 +127,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         poller.start()
         drawState()
         answers.shown()
+        sheet.screen(true)
     }
 
     override fun hidden() { answers.hidden(); poller.stop() }
