@@ -212,7 +212,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
     private fun draw(json: JSONObject) {
         list.removeAllViews()
         drawNote()
-        // 1.9.3: a laptop that sends Today and Done (nudge_parts.py) gets the two segments; an older one, the 1.9.2 tab.
+        // 1.9.4: a laptop that sends Today and Done (nudge_parts.py) gets the two segments; an older one, the 1.9.2 tab.
         json.optJSONObject("parts")?.let { drawParts(json, it); return }
         val backlog = json.optJSONObject("backlog") ?: JSONObject()
         val total = backlog.optInt("total")
@@ -1366,7 +1366,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             topMargin = Ui.dp(host, top); bottomMargin = Ui.dp(host, bottom)
         }
 
-    // --- 1.9.3: Today and Done (rt-bce441e1aa84) --------------------------------------------------------------------
+    // --- 1.9.4: Today and Done (rt-bce441e1aa84) --------------------------------------------------------------------
     // Abhi picked (a) on the design card, Mon Dec 21 2026 10:28 AM MYT: "Today is a short brief plus only what needs
     // you, with sign-ins you didn't make first. Done lists everything handled for you by group, with Bring back and a
     // weekly score. Your rules open from any group." The laptop sends `parts` (nudge_parts.py); NudgesParts holds the
@@ -1580,19 +1580,23 @@ class NudgesTab(private val host: MainActivity) : Tab {
             setPadding(Ui.dp(host, 6), Ui.dp(host, 2), Ui.dp(host, 6), Ui.dp(host, 8))
         })
         val ga = done.optJSONArray("groups")
+        val backlog = json.optJSONObject("backlog") ?: JSONObject()
+        val (doneToday, rest) = NudgesLogic.splitDone(buckets(backlog.optJSONArray("buckets")))
+        var drawn = 0
         for (i in 0 until (ga?.length() ?: 0)) {
             val o = ga!!.optJSONObject(i) ?: continue
             val g = parseGroup(o) ?: continue
+            drawn++
             val sample = o.optJSONObject("sample")
             val sampleItem = sample?.let { parseItems(JSONArray().put(it)).firstOrNull() }
             list.addView(groupCard(g, sampleItem, sample?.optString("line").orEmpty()), margins(bottom = 10))
         }
+        // 1.9.4: the laptop sends no groups when its Done part failed; its Done today bucket still shows, first.
+        for (b in NudgesParts.doneFallback(drawn, doneToday)) list.addView(bucketCard(b), margins(bottom = 10))
         done.optJSONObject("week")?.let { list.addView(weekCard(it), margins(bottom = 10)) }
         if (partRules.isNotEmpty()) list.addView(Ui.button(host, "All rules ›", "text", compact = true) { openAllRules() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // The 30-day test set stays one tap away, as in 1.9.2.
-        val backlog = json.optJSONObject("backlog") ?: JSONObject()
-        val rest = buckets(backlog.optJSONArray("buckets")).filter { it.bucket != "done" && it.count > 0 }
         if (rest.isNotEmpty()) {
             list.addView(section("What your rules would do · ${NudgesLogic.emails(rest.sumOf { it.count })}"))
             for (b in rest) list.addView(bucketCard(b), margins(bottom = 10))

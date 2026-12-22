@@ -70,4 +70,13 @@ class NudgesPartsTest {
         assertEquals("Not you? New sign-in. Kept in your Inbox. 2:14 AM MYT.", NudgesParts.alertSpoken(a))
         assertEquals("10:00 AM MYT  Interview loop", NudgesParts.calendarText(NudgesParts.CalLine("10:00 AM MYT", "Interview loop")))
     }
+
+    @Test fun doneTodayStillShowsWhenTheLaptopSendsNoGroups() {
+        val done = NudgesLogic.Bucket("done", "Done today", "", 36, 0, emptyList(), done = true)
+        val test = NudgesLogic.Bucket("testset", "Test set", "", 690, 0, emptyList())
+        val (first, rest) = NudgesLogic.splitDone(listOf(test, done))
+        assertEquals(listOf(done), NudgesParts.doneFallback(0, first))
+        assertEquals(emptyList<NudgesLogic.Bucket>(), NudgesParts.doneFallback(3, first))   // the group cards show it
+        assertEquals(listOf(test), rest)
+    }
 }

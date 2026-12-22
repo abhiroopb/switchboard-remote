@@ -1,7 +1,7 @@
 package app.pmosinbox
 
 /**
- * Today and Done in the Nudges tab (Switchboard 1.9.3, rt-bce441e1aa84). Abhi picked (a) on the design card, Mon Dec 21
+ * Today and Done in the Nudges tab (Switchboard 1.9.4, rt-bce441e1aa84). Abhi picked (a) on the design card, Mon Dec 21
  * 2026 10:28 AM MYT: "Today is a short brief plus only what needs you, with sign-ins you didn't make first. Done lists
  * everything handled for you by group, with Bring back and a weekly score. Your rules open from any group."
  *
@@ -30,6 +30,10 @@ object NudgesParts {
                     val used: String, val on: Boolean, val choice: String, val choices: List<NudgesLogic.Option>,
                     val except: String, val saved: String)
     data class Said(val ok: Boolean, val text: String, val reload: Boolean)
+
+    /** The Done today bucket cards to draw on top of Done when no group card was drawn; none when the groups show. */
+    fun doneFallback(groupsDrawn: Int, doneToday: List<NudgesLogic.Bucket>): List<NudgesLogic.Bucket> =
+        if (groupsDrawn == 0) doneToday else emptyList()
 
     /** The part to show: what he picked last, else Today. */
     fun shown(part: String?): String = if (part == DONE) DONE else TODAY
