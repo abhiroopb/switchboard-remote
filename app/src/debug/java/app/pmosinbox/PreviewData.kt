@@ -26,7 +26,8 @@ object PreviewData {
         Api.preview = object : Api.Preview {
             override fun get(path: String): JSONObject = when {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
-                path.startsWith("/api/today") -> TodayPreview.get(app, path)     // 2.0.0 Today page
+                path.startsWith("/api/today/message") || path.startsWith(DraftLogic.LIST) -> MailPreview.get(path)   // 2.0.0 mail and drafts
+                path.startsWith("/api/today") -> TodayPreview.get(app, path)     // 2.0.0 Today page, after the mail routes
                 path.startsWith("/api/inbox") -> inbox()
                 path.startsWith("/api/cos/older") -> older("c")
                 path.startsWith("/api/cos") -> cos().put("mode", previewCosMode())
@@ -55,6 +56,7 @@ object PreviewData {
                 Thread.sleep(250)
                 return when {
                     path.startsWith("/api/nudges/") -> NudgesPreview.post(app, path, body)
+                    path == DraftLogic.POST -> MailPreview.post(body)
                     path == "/api/cos/send" -> 200 to JSONObject().put("state", "accepted").put("id", "p" + System.nanoTime())
                     path.startsWith("/api/today/") -> TodayPreview.post(app, path, body)
                     path.startsWith("/api/inbox/") && TodayPreview.owns(body) -> TodayPreview.answered(app, path, body)
