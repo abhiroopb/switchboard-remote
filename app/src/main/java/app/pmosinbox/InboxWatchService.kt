@@ -580,7 +580,7 @@ class InboxWatchService : Service() {
     }
 
     /** Opens the Inbox (behind the lock) and, for one question, hands MainActivity what to do on it once unlocked. */
-    private fun inboxAction(code: Int, action: String, key: String, letter: String = ""): PendingIntent = PendingIntent.getActivity(
+    private fun inboxAction(code: Int, action: String, key: String, letter: String = "", version: String = ""): PendingIntent = PendingIntent.getActivity(
         this, code,
         Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -588,6 +588,7 @@ class InboxWatchService : Service() {
             .putExtra(MainActivity.EXTRA_INBOX_KEY, key)
             .putExtra(MainActivity.EXTRA_INBOX_ACTION, action)
             .putExtra(MainActivity.EXTRA_INBOX_LETTER, letter)
+            .putExtra(NotificationPick.EXTRA_VERSION, version)
             .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
@@ -617,8 +618,8 @@ class InboxWatchService : Service() {
             b.setContentText(v.lines.first()).setStyle(style)
         }
         if (v.actions) b.addAction(action(R.drawable.ic_inbox, "Open", inboxAction(20, "open", v.openKey)))
-        if (v.later) b.addAction(action(R.drawable.ic_schedule, "Later 3h", inboxAction(21, "later", w.key)))
-        v.choose?.let { b.addAction(action(R.drawable.ic_check, it, inboxAction(22, "choose", w.key, w.letter))) }
+        if (v.later) b.addAction(action(R.drawable.ic_schedule, "Later 3h", inboxAction(21, "later", w.key, version = w.version)))
+        v.choose?.let { b.addAction(action(R.drawable.ic_check, it, inboxAction(22, "choose", w.key, w.letter, w.version))) }
         return b.build()
     }
 

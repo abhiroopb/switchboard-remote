@@ -63,7 +63,7 @@ class Outbox private constructor(private val app: Context) {
      * images, kept as files next to the list. Returns null when held, else the reason it could not be.
      */
     fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
-             card: String = ""): String? {
+             card: String = "", tap: AnswerLogic.Tap? = null): String? {
         val id = body.optString("client_id")
         if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
         if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
@@ -81,7 +81,7 @@ class Outbox private constructor(private val app: Context) {
             val copy = JSONObject(body.toString())
             copy.remove("images")
             items.add(OutboxLogic.Item(id, kind, path, copy, title.take(160), field, System.currentTimeMillis(),
-                images = names, card = card))
+                images = names, card = card, tap = tap))
             save()
         }
         changed()
@@ -200,7 +200,8 @@ class Outbox private constructor(private val app: Context) {
     private fun sendOne(item: OutboxLogic.Item): Pair<Int, JSONObject> {
         val api = Api(prefs)
         return try {
-            val body = JSONObject(item.body.toString()).put("queued_at", item.createdAt)
+            // The tap time goes beside queued_at, unchanged, with the tap's age at this very try (2.0.0).
+            val body = CardAnswers.timed(app, item.path, JSONObject(item.body.toString()).put("queued_at", item.createdAt), item.tap)
             if (item.images.isEmpty()) return api.postJson(item.path, body, timeoutS = 30)
             val reuse = item.uploaded.size == item.images.size &&
                 System.currentTimeMillis() - item.uploadedAt < OutboxLogic.UPLOAD_REUSE_MS

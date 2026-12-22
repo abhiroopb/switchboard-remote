@@ -1,0 +1,112 @@
+package app.pmosinbox
+
+import app.pmosinbox.AnswerLogic.Outcome
+import app.pmosinbox.AnswerLogic.Pick
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Answering a card: the outcomes InboxTab always had, and the tap time (Switchboard 2.0.0), on invented cards. */
+class AnswerLogicTest {
+    private val at = 1_797_000_000_000L
+    private val tap = AnswerLogic.Tap(at = at, up = 500_000L, boot = 7)
+
+    // --- the outcomes, as they were in InboxTab ---
+
+    @Test fun aTakenAnswerIsTaken() {
+        for (code in listOf(200, 202, 204)) assertEquals(Outcome.TAKEN, AnswerLogic.outcome(code, lost = false, seen = false, todo = false))
+        assertEquals("after a lost reply too", Outcome.TAKEN, AnswerLogic.outcome(202, lost = true, seen = true, todo = true))
+    }
+
+    @Test fun theLaptopsOwnLineEndsTheWait() {
+        assertEquals(Outcome.SEEN, AnswerLogic.outcome(0, lost = true, seen = true, todo = false))
+        assertEquals(Outcome.SEEN, AnswerLogic.outcome(409, lost = true, seen = true, todo = false))
+    }
+
+    @Test fun aConflictIsNeverSentAgain() {
+        assertEquals(Outcome.ELSEWHERE, AnswerLogic.outcome(409, lost = false, seen = false, todo = false))
+        assertEquals(Outcome.TODO_CHANGED, AnswerLogic.outcome(409, lost = false, seen = false, todo = true))
+        assertFalse(AnswerLogic.again(409, lost = true, attempt = 0))
+    }
+
+    @Test fun noAnswerIsHeldAndARefusalIsShown() {
+        assertEquals(Outcome.HOLD, AnswerLogic.outcome(0, lost = true, seen = false, todo = false))
+        assertEquals("an error page after a lost reply", Outcome.HOLD, AnswerLogic.outcome(502, lost = true, seen = false, todo = false))
+        assertEquals("an error page as the first answer", Outcome.REFUSED, AnswerLogic.outcome(502, lost = false, seen = false, todo = false))
+        assertEquals("an expired approval", Outcome.REFUSED, AnswerLogic.outcome(400, lost = false, seen = false, todo = false))
+        assertEquals("not paired", Outcome.REFUSED, AnswerLogic.outcome(-1, lost = false, seen = false, todo = false))
+    }
+
+    @Test fun asksAgainOnlyWhileTheReplyIsUnknown() {
+        assertFalse("no answer goes to the queue", AnswerLogic.again(0, lost = true, attempt = 0))
+        assertFalse(AnswerLogic.again(502, lost = false, attempt = 0))
+        assertTrue(AnswerLogic.again(502, lost = true, attempt = 0))
+        assertTrue(AnswerLogic.again(502, lost = true, attempt = 3))
+        assertFalse("four waits, then it stops", AnswerLogic.again(502, lost = true, attempt = 4))
+    }
+
+    // --- the tap time ---
+
+    @Test fun everyTimedRouteCarriesTheTapAndItsAge() {
+        for (path in listOf("/api/inbox/answer", "/api/inbox/act"))
+            assertEquals(mapOf("tapped_at" to at, "tap_age_ms" to 4_000L), AnswerLogic.times(path, tap, 504_000L, 7))
+    }
+
+    @Test fun theTapNeverMovesButItsAgeDoes() {
+        val later = AnswerLogic.times("/api/inbox/answer", tap, 7_704_000L, 7)
+        assertEquals(mapOf("tapped_at" to at, "tap_age_ms" to 7_204_000L), later)
+    }
+
+    @Test fun anAgeIsLeftOutAfterARestart() {
+        assertNull("another boot", AnswerLogic.ageMs(tap, 900_000L, 8))
+        assertNull("the clock went back", AnswerLogic.ageMs(tap, 100L, 7))
+        assertEquals(mapOf("tapped_at" to at), AnswerLogic.times("/api/inbox/act", tap, 900_000L, 8))
+    }
+
+    @Test fun otherRoutesAndUntimedItemsSayNothing() {
+        assertTrue(AnswerLogic.times("/api/inbox/todo", tap, 504_000L, 7).isEmpty())
+        assertTrue(AnswerLogic.times("/api/inbox/answer", null, 504_000L, 7).isEmpty())
+    }
+
+    // --- a pick from a notification ---
+
+    @Test fun aFreshPickGoes() {
+        assertEquals(Pick.SEND, AnswerLogic.pick(0L, "v1", "v1", waiting = false))
+        assertEquals("just inside two minutes", Pick.SEND, AnswerLogic.pick(120_000L, "v1", "v1", waiting = false))
+        assertEquals("a notification that named no version", Pick.SEND, AnswerLogic.pick(1_000L, "", "v1", waiting = false))
+    }
+
+    @Test fun anOldChangedOrAnsweredPickNeverGoes() {
+        assertEquals(Pick.OLD, AnswerLogic.pick(120_001L, "v1", "v1", waiting = false))
+        assertEquals("the age is not known", Pick.OLD, AnswerLogic.pick(null, "v1", "v1", waiting = false))
+        assertEquals(Pick.CHANGED, AnswerLogic.pick(1_000L, "v1", "v2", waiting = false))
+        assertEquals(Pick.WAITING, AnswerLogic.pick(1_000L, "v1", "v1", waiting = true))
+        assertEquals("waiting comes first", Pick.WAITING, AnswerLogic.pick(null, "v1", "v2", waiting = true))
+    }
+
+    @Test fun everyDroppedPickSaysWhy() {
+        for (p in Pick.values()) assertEquals(p == Pick.SEND, AnswerLogic.pickLine(p).isEmpty())
+    }
+
+    // --- the opened card after a refusal ---
+
+    @Test fun anExpiredLineChangesTheFaceAndDropsTheWholeCopy() {
+        val then = AnswerLogic.face("Buy the train tickets?", "Buy the train tickets?", "Two seats on Saturday.")
+        val now = AnswerLogic.face("Approval expired, tap again: Buy the train tickets?",
+            "Approval expired, tap again: Buy the train tickets?", "You tapped too long ago. Two seats on Saturday.")
+        assertTrue(AnswerLogic.wholeStands("v1", "v1", then, then))
+        assertFalse(AnswerLogic.wholeStands("v1", "v1", then, now))
+        assertFalse(AnswerLogic.wholeStands("v1", "v2", then, then))
+        assertFalse("none fetched", AnswerLogic.wholeStands(null, "v1", null, then))
+        assertEquals("a card with no brief", "Water the ferns?\n\n", AnswerLogic.face("Water the ferns?", null, null))
+    }
+
+    // --- held on the phone ---
+
+    @Test fun aHeldTapReadsBackAsItWas() {
+        assertEquals(tap, AnswerLogic.Tap.parse(tap.text()))
+        for (bad in listOf("", "1:2", "1:2:x", "a:b:c", "1:2:3:4")) assertNull(bad, AnswerLogic.Tap.parse(bad))
+    }
+}
