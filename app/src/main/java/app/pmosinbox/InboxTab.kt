@@ -285,7 +285,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         // Back after a while: its buttons wait for the laptop (rt-b3aebf1cc019).
         last?.takeIf { !fromCache && FirstLogic.away(hiddenAt, System.currentTimeMillis()) }?.let {
             fromCache = true
-            lastOkAt = hiddenAt
+            if (!stale) lastOkAt = hiddenAt   // an older list keeps its own time
             render(it)
         }
         hiddenAt = 0L

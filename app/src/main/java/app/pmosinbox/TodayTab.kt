@@ -327,7 +327,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         countedAt = now
         Thread {
             var gone = false
-            // A version it never has, so the whole list comes, and it doesn't count as him opening a tab (security review).
+            // A version it never has, so the whole list comes, and it doesn't count as him opening the tab.
             val json = try { host.api.getJson("${TodayApi.FEED}&v=count", timeoutS = 20) }
                 catch (e: Exception) { gone = e is Api.Failed && e.code == 404; null }
             host.runOnUiThread {

@@ -36,6 +36,8 @@ class DraftsActivity : LockedActivity() {
     private var loaded = false
     private var seq = 0
     private var busy = false
+    /** The drafts are on this screen. Until then an edit kept from the screen before it still has to be drawn. */
+    private var drawn = false
 
     /** Kept in memory while the screen is built again (dark mode, a new text size), and gone when it closes. */
     class Edit : ViewModel() {
@@ -113,9 +115,8 @@ class DraftsActivity : LockedActivity() {
                 if (got is JSONObject) {
                     drafts = DraftLogic.parse(got)
                     line = MailLogic.plain(got.optString("line"))
-                    val rebuilt = typing.isNotEmpty() && list.childCount == 0
-                    if (rebuilt && drafts.none { it.id == openId }) { stopTyping(); say("That draft is gone, so the change has nowhere to go.") }
-                    else if (typing.isEmpty() || rebuilt) draw()
+                    if (typing.isNotEmpty() && !drawn && drafts.none { it.id == openId }) lost()
+                    else if (typing.isEmpty() || !drawn) draw()
                 } else if (drafts.isEmpty()) {
                     list.removeAllViews()
                     list.addView(muted(got.toString()))
@@ -124,7 +125,17 @@ class DraftsActivity : LockedActivity() {
         }.start()
     }
 
+    /** The draft went while the screen was built again. His words stay, to read and copy. */
+    private fun lost() {
+        val words = typed
+        stopTyping()
+        if (words.isBlank()) return
+        list.addView(muted("That draft is gone. This is what you typed:"), 0)
+        list.addView(MailActivity.plainText(this, pal, words).apply { setPadding(0, dp(8), 0, dp(16)) }, 1)
+    }
+
     private fun draw() {
+        drawn = true
         list.removeAllViews()
         if (drafts.isEmpty()) {
             list.addView(muted("No drafts are waiting."))

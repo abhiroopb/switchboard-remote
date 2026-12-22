@@ -74,7 +74,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         box.setOnEditorActionListener { _, _, _ -> box.removeCallbacks(searchSoon); searchSoon.run(); false }
     }
 
-    fun hidden() { old = loaded; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
+    fun hidden() { old = loaded; problem = ""; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
 
     /** The first page again, or as much as he had open. */
     fun reload() = load(0, items.size.coerceIn(PAGE, MOST))
