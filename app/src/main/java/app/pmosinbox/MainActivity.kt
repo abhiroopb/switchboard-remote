@@ -281,6 +281,9 @@ class MainActivity : LockedActivity() {
         super.onStart()
         FirstScreen.mark(window.decorView, "start locked=$isLocked")
         firstScreen.ask(isLocked, showsToday, current == TAB_COS) { drawFirst() }
+        // The page is built while the lock is up, empty and in no window: its saved list is read only once it shows.
+        if (isLocked && prefs.paired && showsToday && Api.preview == null)
+            window.decorView.post { if (isLocked && !isDestroyed && prefs.paired) todayLazy.value }
     }
 
     fun fetchedToday(): String? = firstScreen.tag()
@@ -293,7 +296,13 @@ class MainActivity : LockedActivity() {
         got.json.optJSONObject("modes")?.let { ModesUi.keep(prefs, it) }
         got.json.optJSONObject("today")?.let { if (showsToday) today.offer(it, got.asked, got.at) }
         got.json.optJSONObject("inbox")?.let { if (!showsToday) inbox.offer(it, got.asked, got.at) }
-        got.json.optJSONObject("cos")?.let { cos.offer(it, got.asked) }
+        got.json.optJSONObject("cos")?.let { chat ->
+            if (current == TAB_COS) cos.offer(chat, got.asked)
+            else android.os.Looper.myQueue().addIdleHandler {
+                if (!isLocked && !isDestroyed && prefs.paired) cos.offer(chat, got.asked)
+                false
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -215,11 +215,19 @@ class ChatView(
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(composer.view)
         view = Ui.column(root, 820)
+        // Once the first screen is up: drawing 50 turns held up the page he opened (rt-b3aebf1cc019).
+        if (cacheFile != null) android.os.Looper.myQueue().addIdleHandler { loadSaved(); false }
+    }
+
+    /** The chat from last time, when nothing newer came first. */
+    private fun loadSaved() {
+        if (last != null || gone || host.isLocked || host.isDestroyed) return
         cacheFile?.let { readCache(it) }?.let { it.remove("dialog"); render(it, cached = true) }
     }
 
     /** The chat comes on screen (opening the tab, or back from another tab or app). */
     fun start() {
+        loadSaved()
         if (!active) enter()
         if (!gone) poller.start()
     }

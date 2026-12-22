@@ -137,9 +137,11 @@ class TodayTab(private val host: MainActivity) : Tab {
         scroller.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scroller.post { follow() } }
         list.addView(Ui.text(host, "Loading…", 16f, quiet).apply { setPadding(edge, Ui.dp(host, 24), 0, 0) })
         host.onOutbox { answers.outboxMoved(); if (last != null) draw() else drawState() }
-        host.window.decorView.post {
-            if (last == null) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
-        }
+    }
+
+    /** The list from last time, once the page is on screen and only when nothing newer came first. */
+    private val loadSaved = Runnable {
+        if (last == null && !host.isLocked) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
     }
 
     // --- the tab ------------------------------------------------------------------------------------------------------
@@ -165,6 +167,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         showing = true
         poller.stop()
         poller.start()
+        if (last == null) host.window.decorView.post(loadSaved)
         // Back after a while: what is here may be settled by now, so its buttons wait for the laptop (rt-b3aebf1cc019).
         if (last != null && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
             if (!savedOnly) listAt = hiddenAt
@@ -246,7 +249,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             if (last != null && (savedOnly != still || was.isNotEmpty())) {
                 savedOnly = still
                 if (!still) { settle(); sweepDrafts() }
-                draw()
+                if (still || was.isNotEmpty() || !undim()) draw()
             } else { drawState(); FirstScreen.mark(list, "list saved=$savedOnly") }
             if (face == Face.HANDLED && handledFor.isEmpty()) handledFor = json.optString("version")
         } else {
@@ -351,6 +354,23 @@ class TodayTab(private val host: MainActivity) : Tab {
     val loaded: Boolean get() = last != null
     private val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
+
+    /** The same list, live now: only the dimming and the Refreshing line go. False when something in it has to be drawn:
+     *  an answer's line, the clear page, or another face. */
+    private fun undim(): Boolean {
+        val json = last ?: return false
+        val left = TodayLogic.PAGE.sumOf { live(it).size }
+        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() ||
+            TodayApi.list(json.optJSONArray("answers")).any { it.optString("state") == "failed" }) return false
+        list.alpha = 1f
+        had = left
+        finished = false
+        drawState()
+        if (showing) host.setBadge(MainActivity.TAB_INBOX, live(TodayLogic.Tier.URGENT).size + live(TodayLogic.Tier.TODO).size)
+        sheet.follow()
+        FirstScreen.mark(list, "list saved=false")
+        return true
+    }
 
     private fun draw() {
         if (face == Face.LATER) laterLazy.value.draw()
