@@ -25,7 +25,7 @@ class Api(private val prefs: Prefs) {
         /** A sentence for the tab's status line. A 403 names which tailnet check failed, so a refusal is never a
          *  bare "HTTP 403" again (the owner, Dec 10 2026: "I was getting a 403 when trying to load CoS"). */
         fun plain(): String = when {
-            code == 404 -> "The laptop is still on the older Switchboard server. It updates on its own shortly."
+            code == 404 -> missing(body?.optString("message").orEmpty())
             code == 403 -> when (body?.optString("why")) {
                 "no tailnet name" -> "The laptop could not read its Tailscale name. It tries again on its own."
                 "no Tailscale login" -> "Tailscale did not say who this device is. Check that Tailscale is on and signed in."
@@ -70,7 +70,7 @@ class Api(private val prefs: Prefs) {
                 throw Failed("HTTP $code", code, err)
             }
             val body = (if (code == 200) conn.inputStream else conn.errorStream).bufferedReader().use { it.readText() }
-            if (code == 404) throw Failed("not found", 404)
+            if (code == 404) throw Failed("not found", 404, try { JSONObject(body) } catch (e: Exception) { null })
             return JSONObject(body).also { reached() }
         } finally {
             conn.disconnect()
@@ -158,6 +158,11 @@ class Api(private val prefs: Prefs) {
     }
 
     companion object {
+        /** What a missing page means. A laptop that knows the page and has it switched off says so itself. An older one
+         *  has no words for it. */
+        fun missing(said: String): String = said.trim().takeIf { it.isNotEmpty() && it != "No such page." }
+            ?: "The laptop is still on the older Switchboard server. It updates on its own shortly."
+
         @Volatile var preview: Preview? = null
 
         /**

@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReachTest {
+
+    @Test
+    fun aPageTheLaptopSwitchedOffSaysSoAndAnOlderLaptopSaysItUpdates() {
+        assertEquals("Today is switched off on the laptop.", Api.missing("Today is switched off on the laptop."))
+        for (said in listOf("", " ", "No such page.")) assertTrue(Api.missing(said).contains("older Switchboard server"))
+        assertTrue(Api.Failed("not found", 404).plain().contains("older Switchboard server"))
+    }
+
     private val t0 = 1_800_000_000_000L
     private val min = 60_000L
     private val clear = Reach.State(0, 0)
