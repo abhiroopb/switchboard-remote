@@ -139,7 +139,7 @@ class DraftsActivity : LockedActivity() {
         else {
             DraftLogic.fields(d).forEach { (name, value) ->
                 val row = Ui.hbox(this).apply { gravity = Gravity.TOP; setPadding(0, dp(if (name == "To") 12 else 4), 0, 0) }
-                row.addView(Ui.text(this, name, 14f, pal.muted), LinearLayout.LayoutParams(dp(68), ViewGroup.LayoutParams.WRAP_CONTENT))
+                row.addView(Ui.text(this, name, 14f, pal.muted), LinearLayout.LayoutParams((dp(72) * resources.configuration.fontScale.coerceAtLeast(1f)).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
                 row.addView(Ui.text(this, value, 14f, pal.ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 col.addView(row)
             }
@@ -149,12 +149,12 @@ class DraftsActivity : LockedActivity() {
         val send = Ui.hbox(this)
         sendSlot?.fill(this, d, send)
         if (send.childCount > 0) col.addView(send, full(12))
-        val row = Ui.hbox(this)
+        val row = Ui.FlowRow(this, dp(8), end = false)
         if (DraftLogic.canChange(d)) {
-            row.addView(Ui.button(this, "Change", "tonal", compact = true) { startTyping("change", d.body) }, side())
-            row.addView(Ui.button(this, "Ask for a rewrite", "outlined", compact = true) { startTyping("ask", "") }, side())
+            row.addView(Ui.button(this, "Change", "tonal", compact = true) { startTyping("change", d.body) })
+            row.addView(Ui.button(this, "Ask for a rewrite", "outlined", compact = true) { startTyping("ask", "") })
         }
-        row.addView(Ui.button(this, "Drop", "text", compact = true) { drop(d) }, side())
+        row.addView(Ui.button(this, "Drop", "text", compact = true) { drop(d) })
         col.addView(row, full(12))
     }
 
@@ -183,14 +183,14 @@ class DraftsActivity : LockedActivity() {
             })
         }
         col.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val row = Ui.hbox(this)
+        val row = Ui.FlowRow(this, dp(8), end = false)
         val label = if (typing == "change") "Save the draft" else "Ask a worker"
         row.addView(Ui.button(this, label, "filled", compact = true) {
             val words = typed.trim()
             if (words.isEmpty()) say("Type it first.")
             else post(if (typing == "change") DraftLogic.change(d, words) else DraftLogic.ask(d, words)) { typing = ""; typed = ""; back.isEnabled = false }
-        }, side())
-        row.addView(Ui.button(this, "Cancel", "text", compact = true) { stopTyping() }, side())
+        })
+        row.addView(Ui.button(this, "Cancel", "text", compact = true) { stopTyping() })
         col.addView(row, full(8))
         field.post { field.requestFocus() }
         return col
@@ -232,8 +232,6 @@ class DraftsActivity : LockedActivity() {
     private fun muted(text: String): View = Ui.text(this, text, 13f, pal.muted).apply { setPadding(0, dp(4), 0, 0) }
     private fun full(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         .apply { topMargin = dp(top) }
-    private fun side() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        .apply { marginEnd = dp(8) }
 
     companion object {
         const val ID = "id"
