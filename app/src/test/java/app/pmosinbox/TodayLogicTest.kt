@@ -215,6 +215,8 @@ class TodayLogicTest {
         assertEquals(inbox, TodayLogic.handledMain(TodayLogic.buttons(listOf(inbox, change))))
         assertEquals("it needs words, so it is inside", null, TodayLogic.handledMain(TodayLogic.buttons(listOf(change, inbox))))
         assertEquals("only Something else", null, TodayLogic.handledMain(TodayLogic.buttons(emptyList())))
+        for ((yes, no) in listOf("was-me" to "not-me", "mine" to "check")) assertEquals("whose sign-in it was is never one tap on a row", null,
+            TodayLogic.handledMain(TodayLogic.buttons(listOf(inbox, TodayLogic.Button(yes, "That was me"), TodayLogic.Button(no, "Not me")))))
     }
 
     // --- away from the laptop, and links in messages ---

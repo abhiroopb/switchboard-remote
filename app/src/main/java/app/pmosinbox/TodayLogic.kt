@@ -142,8 +142,9 @@ object TodayLogic {
         listOf(did, closed, why).map { it.trim().trimEnd('.') }.firstOrNull { it.isNotEmpty() }.orEmpty()
 
     /** The one button a handled row may carry: the laptop's best fit, when a tap alone does it. The rest are inside,
-     *  where he can read the item first. Null means the row only opens. */
-    fun handledMain(buttons: List<Button>): Button? = buttons.firstOrNull()?.takeIf { it.id != ELSE && it.asks.isEmpty() }
+     *  where he can read the item first. Null means the row only opens. An account alert's row only opens too, since
+     *  "That was me" is his answer and one stray tap must not give it (security review). */
+    fun handledMain(buttons: List<Button>): Button? = if (asksWho(buttons)) null else buttons.firstOrNull()?.takeIf { it.id != ELSE && it.asks.isEmpty() }
 
     private val ACTION = Regex("^[a-z][a-z0-9-]{1,23}$")
 
