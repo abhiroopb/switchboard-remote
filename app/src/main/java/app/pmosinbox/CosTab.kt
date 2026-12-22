@@ -125,12 +125,13 @@ class CosTab(private val host: MainActivity) : Tab {
             val allowed = ok?.optBoolean(i, false) ?: false
             val b = Ui.button(host, if (allowed) label else "$label (at the laptop)",
                 if (allowed && i == d.optInt("cursor")) "filled" else "tonal") { confirmChoice(d.optString("id"), i, label) }
+            if (allowed && i == d.optInt("cursor")) { b.minHeight = Ui.dp(host, 56); b.minimumHeight = Ui.dp(host, 56) }   // the main one
             b.isEnabled = allowed
             if (!allowed) b.alpha = 0.5f   // a disabled tonal button looks like the others otherwise
             box.addView(b, TodayLook.wide(Ui.dp(host, 8)))
         }
         return android.widget.FrameLayout(host).apply {
-            setPadding(Ui.dp(host, 4), Ui.dp(host, 8), Ui.dp(host, 4), Ui.dp(host, 4))
+            setPadding(0, Ui.dp(host, 8), 0, Ui.dp(host, 4))
             addView(box)
         }
     }

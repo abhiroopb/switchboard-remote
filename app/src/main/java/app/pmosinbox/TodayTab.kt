@@ -495,9 +495,9 @@ class TodayTab(private val host: MainActivity) : Tab {
         // The row and its button open the same item, so a screen reader meets it once. What is only to read has no verb.
         val end = if (!r.step) TodayLook.chevron(host, quiet) else TodayLook.verb(host, TodayLogic.button(r), tone, filled = r.tier == TodayLogic.Tier.URGENT, scale = scale) { sheet.open(item) }
             .apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        // Under the words at large sizes, as wide as its own word, so it is never cut.
+        // Under the words at large sizes: one width for the usual words, and wider only for a long one, so it is never cut.
         if (large && r.step) words.addView((end as TextView).apply {
-            minWidth = Ui.dp(host, 96)
+            minWidth = Ui.dp(host, 120)
             minHeight = Ui.dp(host, 48)
             setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0)
         }, TodayLook.wrap().apply { topMargin = Ui.dp(host, 10) })
@@ -553,7 +553,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** No list on the phone and none from the laptop: say so in the middle of the page, with the way to try again. */
     private fun drawNoList() {
-        if (last != null || problem.isEmpty() || noList == problem) return
+        if (last != null || !away || noList == problem) return
         noList = problem
         list.removeAllViews()
         list.addView(trouble(problem) { refresh() }, TodayLook.wide())
@@ -561,7 +561,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** What went wrong, for a page that has no list to show. */
-    val noListYet: String get() = if (last == null) problem else ""
+    val noListYet: String get() = if (last == null && away) problem else ""
 
     fun trouble(words: String, again: () -> Unit) = TodayLook.trouble(host, scale, "No list yet", words, again)
     private var noList = ""

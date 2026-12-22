@@ -120,7 +120,8 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)
         box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f * host.prefs.textPercent / 100f)
         list.removeAllViews()
-        if (problem.isNotEmpty() && items.isEmpty()) list.addView(tab.trouble(problem) { reload() }, TodayLook.wide())
+        if (problem.isNotEmpty() && items.isEmpty() && loading) list.addView(tab.plain("Loading…"), TodayLook.wide())
+        else if (problem.isNotEmpty() && items.isEmpty()) list.addView(tab.trouble(problem) { reload() }, TodayLook.wide())
         else if (problem.isNotEmpty()) {
             list.addView(tab.plain("$problem This list may be old."))
             list.addView(more("Try again") { reload() }, morePlace())

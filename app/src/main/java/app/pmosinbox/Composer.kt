@@ -68,8 +68,7 @@ class Composer(
         onText?.invoke()
         if (!::sendButton.isInitialized) return
         val ready = box.text.isNotBlank() || !attach.isEmpty
-        sendButton.backgroundTintList = Ui.tint(if (ready) pal.accent else pal.cardHigh)
-        sendButton.iconTint = Ui.tint(if (ready) pal.onAccent else pal.muted)
+        TodayLook.send(sendButton, ready)
     }
 
     init {

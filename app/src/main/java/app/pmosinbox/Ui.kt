@@ -188,10 +188,19 @@ object Ui {
             setOnClickListener(onClick)
         }
 
-    /** Where a card's three-dot button goes: a full touch target that reaches into the card's own padding, so the row
-     *  it sits in keeps the height of its words. */
-    fun corner(c: Context) = LinearLayout.LayoutParams(touch(c), touch(c)).apply {
-        topMargin = -dp(c, 12); bottomMargin = -dp(c, 12); marginEnd = -dp(c, 12) }
+    /** A card's three-dot button at the end of its top row. It reaches into the card's own padding, so the row keeps the
+     *  height of its words. Android gives a view no touch outside its parent, so the card passes on the ones that land there. */
+    fun corner(top: LinearLayout, dots: View) {
+        val c = top.context
+        top.addView(dots, LinearLayout.LayoutParams(touch(c), touch(c)).apply {
+            topMargin = -dp(c, 12); bottomMargin = -dp(c, 12); marginEnd = -dp(c, 12) })
+        dots.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val card = top.parent as? ViewGroup ?: return@addOnLayoutChangeListener
+            val area = android.graphics.Rect(0, 0, v.width, v.height)
+            card.offsetDescendantRectToMyCoords(v, area)
+            card.touchDelegate = android.view.TouchDelegate(area, v)
+        }
+    }
 
     /** A small rounded label: a state, a "Lean" marker, a count. */
     fun pill(c: Context, value: String, bg: Int, fg: Int): TextView = TextView(c).apply {
@@ -272,7 +281,7 @@ object Ui {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
-            setPadding(dp(c, 8), dp(c, 4), dp(c, 8), dp(c, 6))
+            setPadding(dp(c, 16), dp(c, 4), dp(c, 12), dp(c, 6))
         }
         row.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(send, LinearLayout.LayoutParams(touch(c), touch(c)).apply { marginStart = dp(c, 6) })
@@ -281,7 +290,7 @@ object Ui {
 
     /** A composer button's icon at full size (1.5.8; Abhi, Dec 11 2026: "The image and mic icons are oddly small"):
      *  a 24 dp icon centred in a 48 dp target, like send. In the old 44 dp slot Material shrank it to about 17 dp. */
-    private fun fullIcon(c: Context, v: View) {
+    fun fullIcon(c: Context, v: View) {
         val b = v as? MaterialButton ?: return
         b.iconSize = dp(c, 24)
         b.iconPadding = 0

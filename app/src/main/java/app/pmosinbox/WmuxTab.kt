@@ -65,6 +65,7 @@ class WmuxTab(private val host: MainActivity) : Tab {
     private val later = android.os.Handler(android.os.Looper.getMainLooper())   // runs also while the tab is not showing
     private val slash = SlashList(host, box)
     private val sender = PaneSend(host)
+    private val sendButton = Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }
     private var keptId: Pair<String, String>? = null
     /** The open pane asks for a password: the box hides what is typed and the keyboard learns nothing from it. */
     private var secret = false
@@ -80,11 +81,23 @@ class WmuxTab(private val host: MainActivity) : Tab {
         setBackgroundColor(pal.bg)
         isClickable = true   // touches stay off the page under it
         visibility = View.GONE
-        addView(TodayLook.trouble(host, 1f, "wmux isn't answering", "The laptop may be off, asleep or away from Tailscale.") {
+        val words = TodayLook.trouble(host, 1f, "wmux isn't answering", "The laptop may be off, asleep or away from Tailscale.") {
+            trying(true)
             failed = false
             if (web != null) web?.reload() else load(null)
-        })
+        }
+        // It scrolls, so the button is in reach with the phone on its side.
+        addView(android.widget.ScrollView(host).apply { isFillViewport = true; addView(words) })
+        again = words.getChildAt(words.childCount - 1) as TextView
     }
+    private lateinit var again: TextView
+    /** One try at a time, and the button says it is on its way. */
+    private fun trying(on: Boolean) {
+        again.isEnabled = !on
+        again.alpha = if (on) 0.6f else 1f
+        again.text = if (on) "Trying again…" else "Try again"
+    }
+    private fun noAnswer() { failed = true; away.visibility = View.VISIBLE; trying(false) }
     /** The last load of the page itself failed. */
     private var failed = false
 
@@ -96,12 +109,11 @@ class WmuxTab(private val host: MainActivity) : Tab {
         val more = Ui.iconButton(host, R.drawable.ic_more, "Menu") { menu(it) }.apply {
             backgroundTintList = Ui.tint(pal.cardHigh)
             iconTint = Ui.tint(pal.ink)
-            cornerRadius = Ui.dp(host, 20)
+            cornerRadius = Ui.dp(host, 24)
+            Ui.fullIcon(host, this)
             alpha = 0.92f
         }
-        page.addView(more, FrameLayout.LayoutParams(Ui.dp(host, 40), Ui.dp(host, 40), Gravity.TOP or Gravity.END).apply {
-            topMargin = Ui.dp(host, 4); marginEnd = Ui.dp(host, 4)
-        })
+        page.addView(more, FrameLayout.LayoutParams(Ui.dp(host, 48), Ui.dp(host, 48), Gravity.TOP or Gravity.END))
         root.addView(page, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.apply {
             hint = "Message the pane"
@@ -121,14 +133,22 @@ class WmuxTab(private val host: MainActivity) : Tab {
         root.addView(slash.view)
         root.addView(stripHolder)
         root.addView(Ui.pillRow(host, box, listOf(keys, image), listOf(host.dictation.micButton(box)),
-            Ui.iconButton(host, R.drawable.ic_send, "Send to the focused pane") { send() }))
+            sendButton))
+        box.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = lightSend()
+        })
         host.register(box)   // messages from the app sit above it, never over it
         showStrip()
     }
 
+    private fun lightSend() = TodayLook.send(sendButton, box.text.isNotEmpty() || !attach.isEmpty)
+
     private fun showStrip() {
         stripHolder.removeAllViews()
         stripHolder.addView(attach.strip())
+        lightSend()
     }
 
     /** 1.9.0 (MenuPlan): text size, then the app's Files, Refresh (reloads wmux) and Settings. Page up and Page down
@@ -320,11 +340,21 @@ class WmuxTab(private val host: MainActivity) : Tab {
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                    if (view === web && request.isForMainFrame) { failed = true; away.visibility = View.VISIBLE }
+                    if (view === web && request.isForMainFrame) noAnswer()
+                }
+
+                /** The laptop is up and wmux behind it is not. */
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (view === web && request.isForMainFrame && response.statusCode >= 500) noAnswer()
+                }
+
+                /** Its page is really on screen. A load that was only stopped never gets here. */
+                override fun onPageCommitVisible(view: WebView, url: String?) {
+                    if (view === web && !failed) away.visibility = View.GONE
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (view === web) { if (!failed) away.visibility = View.GONE; failed = false }
+                    if (view === web) { failed = false; trying(false) }
                     if (url != null && inWmux(Uri.parse(url))) {
                         startAutoPair(view)
                         setup(view)

@@ -52,8 +52,10 @@ class FilesActivity : LockedActivity() {
         }
         field.addView(ImageView(this).apply { setImageResource(R.drawable.ic_search); setColorFilter(pal.muted); contentDescription = null },
             LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+        val clear = Ui.iconButton(this, R.drawable.ic_close, "Clear search") { search.setText("") }.apply { visibility = View.INVISIBLE }
         search = EditText(this).apply {
             hint = "Search notes by name or title"
+            textSize = 16f
             background = null
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -64,6 +66,7 @@ class FilesActivity : LockedActivity() {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
+                    clear.visibility = if (s.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
                     removeCallbacks(searchSoon)
                     postDelayed(searchSoon, 350)
                 }
@@ -71,7 +74,7 @@ class FilesActivity : LockedActivity() {
             setOnEditorActionListener { _, _, _ -> removeCallbacks(searchSoon); load(); true }
         }
         field.addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        field.addView(Ui.iconButton(this, R.drawable.ic_close, "Clear search") { search.setText("") })
+        field.addView(clear)
         root.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
 

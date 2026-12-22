@@ -121,7 +121,7 @@ class SettingsActivity : LockedActivity() {
             setOnClickListener { onTap() }
         }
         r.addView(Ui.text(this, title, 16f, if (danger) pal.error else pal.ink, bold = true))
-        r.addView(Ui.text(this, line, 14f, if (warn) pal.error else pal.muted).apply { setPadding(0, dp(2), 0, 0) })
+        r.addView(Ui.text(this, line, 14f, if (warn) pal.gold else pal.muted).apply { setPadding(0, dp(2), 0, 0) })
         group.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
@@ -162,6 +162,7 @@ class SettingsActivity : LockedActivity() {
         wrap.addView(MaterialSwitch(this).apply {
             text = switchLabel("New Today page", "Off brings back the Inbox from 1.9.4.")
             textSize = 16f
+            setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(pal.muted, pal.ink)))
             isChecked = prefs.todayPage
             minHeight = Ui.touch(this@SettingsActivity)
             setOnCheckedChangeListener { _, on -> prefs.todayPage = on }
@@ -175,6 +176,7 @@ class SettingsActivity : LockedActivity() {
         val sw = MaterialSwitch(this).apply {
             text = switchLabel("App lock", MenuPlan.lockLine(prefs.lockEnabled, secure))
             textSize = 16f
+            setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(pal.muted, pal.ink)))
             isChecked = prefs.lockEnabled
             isEnabled = secure || prefs.lockEnabled
             minHeight = Ui.touch(this@SettingsActivity)

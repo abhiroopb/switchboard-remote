@@ -815,7 +815,7 @@ class MainActivity : LockedActivity() {
         val name = if (!prefs.todayPage) "" else when (tab) { TAB_COS -> "CoS"; TAB_WORKERS -> "Workers"; TAB_NUDGES -> "Nudges"; else -> "" }
         headerMark.visibility = if (name.isEmpty()) View.VISIBLE else View.GONE
         headerName.text = name.ifEmpty { getString(R.string.app_name) }
-        headerName.textSize = if (name.isEmpty()) 17f else 24f
+        headerName.textSize = if (name.isEmpty()) 17f else 30f
         headerName.typeface = TodayLook.face(this, if (name.isEmpty()) 600 else 700)
     }
 

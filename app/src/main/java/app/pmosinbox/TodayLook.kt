@@ -137,12 +137,31 @@ object TodayLook {
 
     fun round(c: Context, color: Int, radiusDp: Float) = GradientDrawable().apply { setColor(color); cornerRadius = Ui.dpf(c, radiusDp) }
 
+    /** Send takes its color once there is something to send. */
+    fun send(b: com.google.android.material.button.MaterialButton, ready: Boolean) {
+        val s = skin(dark(b.context))
+        b.backgroundTintList = Ui.tint(if (ready) s.accent else s.high)
+        b.iconTint = Ui.tint(if (ready) s.onAccent else s.quiet)
+    }
+
     /** A place to type in an item: hollow and outlined, so it never reads as one more button. */
     fun field(c: Context): GradientDrawable = skin(dark(c)).let { s ->
         round(c, if (dark(c)) s.bg else s.surface, s.button).apply { setStroke(Ui.dp(c, 1), edge(dark(c))) } }
 
     /** The outline of a place to type: 3:1 on the sheet, as a control needs. */
     fun edge(dark: Boolean): Int = if (dark) c(0xFF737C83) else c(0xFF7F888E)
+
+    /** One part of a switch at the top of a page: the open one is filled and heavier, the others are quiet. */
+    fun segment(b: com.google.android.material.button.MaterialButton) {
+        val night = dark(b.context)
+        val s = skin(night)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        b.backgroundTintList = android.content.res.ColorStateList(states, intArrayOf(s.higher, s.surface))
+        b.setTextColor(android.content.res.ColorStateList(states, intArrayOf(s.ink, s.quiet)))
+        b.strokeColor = Ui.tint(edge(night))
+        b.typeface = face(b.context, 500)
+        b.addOnCheckedChangeListener { v, on -> v.typeface = face(v.context, if (on) 600 else 500) }
+    }
 
     /** Two or three lines that end evenly, with no word left alone. */
     fun balance(v: TextView) { v.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED; v.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE }
@@ -162,7 +181,7 @@ object TodayLook {
     }
 
     /** A button: filled in the section's color, or on its quiet tint. Never outlined, one corner for all, one line where it
-     *  fits and two at most. */
+     *  fits and three at most. */
     fun button(c: Context, label: String, tone: Tone, filled: Boolean, sp: Float, minDp: Int = 48, onClick: (View) -> Unit): TextView =
         TextView(c).apply {
             text = label

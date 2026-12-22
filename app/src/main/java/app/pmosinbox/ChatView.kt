@@ -80,7 +80,7 @@ class ChatView(
     private val typingText = Ui.text(host, "", 14f, Palette(host).muted)
     private val dots = List(3) { View(host) }
     private val dotAnims = mutableListOf<android.animation.ObjectAnimator>()
-    private val content = Ui.vbox(host, 12, 4)
+    private val content = Ui.vbox(host, 16, 4)
     private val scroll = ScrollView(host)
     /** 1.9.x (rt-97a3351c23b0): pull down at the top of the chat to refresh, now that the header has no Refresh. */
     private val pull = SwipeRefreshLayout(host)
@@ -160,7 +160,7 @@ class ChatView(
         status.apply {
             textSize = 13f
             setTextColor(pal.muted)
-            setPadding(Ui.dp(host, 16), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6))
+            setPadding(Ui.dp(host, 20), Ui.dp(host, 6), Ui.dp(host, 16), Ui.dp(host, 6))
             text = "$name · Connecting…"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }

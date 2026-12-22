@@ -255,6 +255,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     private fun seg(label: String, id: String): MaterialButton =
         MaterialButton(host, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             this.id = View.generateViewId()
+            TodayLook.segment(this)
             text = label
             isAllCaps = false
             textSize = 14f
@@ -829,7 +830,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         val age = item.optString("age")
         if (age.isNotBlank()) top.addView(Ui.text(host, age, 12f * scale, if (item.optBoolean("overdue")) pal.error else pal.muted,
             bold = item.optBoolean("overdue")))
-        if (canSwipe(item)) top.addView(Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) }, Ui.corner(host))
+        if (canSwipe(item)) Ui.corner(top, Ui.iconButton(host, R.drawable.ic_more, "More for this card") { v -> overflow(v, item) })
         body.addView(top)
         if (compact) {
             body.addView(Ui.text(host, mdText(item.optString("title").ifBlank { situation(item) ?: item.optString("ask") }), 15f * scale,
