@@ -173,6 +173,7 @@ class DraftsActivity : LockedActivity() {
     }
 
     private fun inside(col: LinearLayout, d: DraftLogic.Draft) {
+        if (d.note.isNotBlank()) col.addView(MailActivity.plainText(this, pal, d.note).apply { setPadding(0, dp(12), 0, 0) })
         if (d.hidden.isNotBlank()) col.addView(MailActivity.plainText(this, pal, d.hidden).apply { setPadding(0, dp(12), 0, 0) })
         else {
             DraftLogic.fields(d).forEach { (name, value) ->

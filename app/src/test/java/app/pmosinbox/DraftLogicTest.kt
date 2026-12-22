@@ -44,6 +44,15 @@ class DraftLogicTest {
         assertFalse(DraftLogic.NO_ANSWER.contains("nothing", ignoreCase = true))
     }
 
+    /** Who is left out, or that a newer message came: read from the laptop, cleaned, and above the words and the Send button. */
+    @Test fun theNoteShowsBeforeTheWords() {
+        val dir = File("src/main/java/app/pmosinbox")
+        assertTrue(File(dir, "DraftLogic.kt").readText().contains("MailLogic.plain(d.optString(\"note\"))"))
+        val inside = File(dir, "DraftsActivity.kt").readText().substringAfter("private fun inside(")
+        val note = inside.indexOf("pal, d.note)")
+        assertTrue(note in 0 until inside.indexOf("d.body") && note < inside.indexOf("Review and send"))
+    }
+
     @Test fun aRefusalKeepsTheLaptopsWords() {
         assertEquals("The draft changed.", DraftLogic.said(409, "The draft changed."))
         assertTrue(DraftLogic.said(500, "").contains("Nothing changed"))

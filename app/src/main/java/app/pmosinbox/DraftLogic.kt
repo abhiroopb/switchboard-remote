@@ -62,7 +62,9 @@ object DraftLogic {
                      val body: String, val hidden: String, val changed: Boolean, val yours: Boolean, val missing: List<String>,
                      val fingerprint: String, val at: Long,
                      /** The laptop would send this one: an email with nothing missing, while sending is on. */
-                     val canSend: Boolean = false)
+                     val canSend: Boolean = false,
+                     /** What he should know before the words: who is left out, or that a newer message came. */
+                     val note: String = "")
 
     fun parse(j: JSONObject): List<Draft> {
         val a = j.optJSONArray("drafts") ?: return emptyList()
@@ -75,7 +77,7 @@ object DraftLogic {
         MailLogic.plain(d.optString("cc")), MailLogic.plain(d.optString("bcc")), MailLogic.plain(d.optString("subject")),
         MailLogic.plain(d.optString("body")), MailLogic.plain(d.optString("hidden")), d.optBoolean("changed"), d.optBoolean("yours_to_send"),
         MailLogic.strings(d, "missing"), d.optString("fingerprint"), WorkersLogic.instant(d.optString("parked_at"))?.toEpochMilli() ?: 0L,
-        d.optBoolean("can_send"))
+        d.optBoolean("can_send"), MailLogic.plain(d.optString("note")))
 
     /** Every field a send would use, one per line, so he checks the address before the words. */
     fun fields(d: Draft): List<Pair<String, String>> = listOf(
