@@ -24,6 +24,12 @@ class TapTargetTest {
         assertEquals("", TapTarget.clean("quiet:nudges:2030-06-11"))
     }
 
+    @Test fun anAdminApprovalOpensItsOwnCard() {
+        val key = "o:cd-0123456789"
+        assertEquals(key, TapTarget.pick(cards + TapTarget.Card(key, ""), key))
+        assertEquals("", TapTarget.clean("o:cd-01234"))
+    }
+
     @Test fun taskOpensTheAskBeforeTheReport() {
         assertEquals("q:rt-0123456789ab:q2", TapTarget.pick(cards, "task:rt-0123456789ab"))
         assertEquals("d:task:rt-aaaaaaaaaaaa", TapTarget.pick(cards, "task:rt-aaaaaaaaaaaa"))

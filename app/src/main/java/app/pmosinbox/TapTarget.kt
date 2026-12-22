@@ -17,12 +17,14 @@ object TapTarget {
     private val BRIEFING = Regex("^quiet:briefing:\\d{4}-\\d{2}-\\d{2}:[ap]m$")
     /** 2.0.0: an alert about one email opens that email's item. */
     private val MAIL = Regex("^msg:gmail:[0-9a-f]{8,24}$")
+    /** 2.0.0: a card CoS raised itself, such as an admin approval. */
+    private val DECISION = Regex("^o:cd-[0-9a-f]{10}$")
     private val TASK = Regex("^task:(rt-[0-9a-f]{12})$")
 
     /** The key a notification may carry, or "" when it is not one this app opens. */
     fun clean(key: String?): String {
         val k = key.orEmpty().trim()
-        return if (ALERT.matches(k) || TASK.matches(k) || BRIEFING.matches(k) || MAIL.matches(k)) k else ""
+        return if (ALERT.matches(k) || TASK.matches(k) || BRIEFING.matches(k) || MAIL.matches(k) || DECISION.matches(k)) k else ""
     }
 
     /** One card in the live list: its key and its task id ("" for cards with no task). */
