@@ -112,6 +112,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Only the list saved on this device is up (1.8.2, InboxCache): dimmed, with a Refreshing line, and no sends. */
     private var fromCache = false
+    private var heardAt = 0L    // when the laptop last answered, on the clock that never jumps
     private var liveAt = 0L     // when the laptop last answered
     private var hiddenAt = 0L   // when the list last left the screen
     /** The Refreshing line over the saved list. */
@@ -365,6 +366,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         fromCache = false
         lastOkAt = System.currentTimeMillis()
         liveAt = lastOkAt
+        heardAt = android.os.SystemClock.elapsedRealtime()
         sweepDrafts(json)
         val keys = allItems(json).map { it.optString("key") }.toSet()
         whole.keys.retainAll(keys)
@@ -461,9 +463,9 @@ class InboxTab(private val host: MainActivity) : Tab {
         val all = allItems(json)
         val key = TapTarget.find(all.map { TapTarget.Card(it.optString("key"), it.optString("task_id"), it.optString("todo_id"),
             it.optString("kind"), closedAt = AlertScreen.closedAt(it)) }, a)
-        val saved = fromCache || stale
-        val item = all.firstOrNull { it.optString("key") == key && !(saved && AlertTap.wide(a)) }
-            ?: return if (saved) AlertTap.Found.UNKNOWN else AlertTap.Found.ABSENT
+        val settles = AlertTap.settles(fromCache || stale, heardAt, host.alerts.since)
+        val item = all.firstOrNull { it.optString("key") == key && (settles || !AlertTap.wide(a)) }
+            ?: return if (settles) AlertTap.Found.ABSENT else AlertTap.Found.UNKNOWN
         if (key in pending) return AlertTap.Found.ANSWERED
         val home = if (tabsMode) InboxTabs.ACTION else "needs"
         if (section != home) { section = home; render(json) }

@@ -41,7 +41,7 @@ object AlertTap {
     /** What a fold opens: its alerts, newest first, each once, with what "9 more" stands for in its place. One alone opens
      *  itself. */
     fun fold(all: List<Alert>): Alert {
-        val rows = all.flatMap { it.items.ifEmpty { listOf(it) } }.distinctBy { it.id }.sortedByDescending { it.id }.take(MOST)
+        val rows = all.flatMap { it.items.ifEmpty { listOf(it) } }.distinctBy { it.id to it.key }.sortedByDescending { it.id }.take(MOST)
         return rows.singleOrNull() ?: Alert(rows.firstOrNull()?.id ?: 0L, "fold", "", "${rows.size} alerts", "", rows)
     }
 
@@ -62,6 +62,9 @@ object AlertTap {
     /** It names a task, a to-do or nothing, so it fits more than one card: an older one of the same task must never open
      *  for it. Only a live list may answer, and never a card that closed before the alert was sent. */
     fun wide(a: Alert): Boolean = a.key.isEmpty() || a.key.startsWith("task:") || a.key.startsWith("todo:")
+    /** Whether the list may say that a card is not on it, or answer for a wide key: one straight from the laptop, sent
+     *  after the tap. The one in hand can be a minute older than the alert. Both times are since the phone started. */
+    fun settles(saved: Boolean, listAt: Long, tappedAt: Long): Boolean = !saved && listAt >= tappedAt
     fun older(a: Alert, closedAt: Long?): Boolean = wide(a) && closedAt != null && closedAt < a.id
 
     /** Its words stay out of screenshots, as its card does: an approval, an email, or what CoS asks to do. */

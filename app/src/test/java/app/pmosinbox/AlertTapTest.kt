@@ -77,6 +77,18 @@ class AlertTapTest {
         assertFalse("the very card it names", AlertTap.older(alert("question", "q:rt-0123456789ab:q2", id = 5_000), 4_000))
     }
 
+    @Test fun onlyTheListSentAfterTheTapSettlesIt() {
+        assertTrue(AlertTap.settles(saved = false, listAt = 5_000, tappedAt = 5_000))
+        assertFalse("in hand from before the tap", AlertTap.settles(saved = false, listAt = 4_999, tappedAt = 5_000))
+        assertFalse(AlertTap.settles(saved = true, listAt = 9_000, tappedAt = 5_000))
+    }
+
+    @Test fun twoAlertsThatShareAnIdBothStay() {
+        val a = alert("nudge", "n:0123456789", id = 9)
+        val b = alert("nudge", "n:abcdef0123", id = 9)
+        assertEquals(listOf(a, b), AlertTap.fold(listOf(a, b, a)).items)
+    }
+
     @Test fun yesterdaysReminderNeverOpensForTodays() {
         val old = TapTarget.Card("r:7f3a:mon", "", todoId = "7f3a", closedAt = 4_000)
         val new = TapTarget.Card("r:7f3a:tue", "", todoId = "7f3a")

@@ -25,7 +25,9 @@ class AlertScreen(private val host: MainActivity) {
     private var view: View? = null
     private var asked = AlertTap.Asked.NO
     private var problem = ""
-    private var since = 0L
+    /** When he tapped, or tried again. Each asks the laptop for its list anew. */
+    var since = 0L
+        private set
     private var drawn: Pair<Alert, AlertTap.Step?>? = null
     /** Only the newest question to the laptop may answer. */
     private var turn = 0

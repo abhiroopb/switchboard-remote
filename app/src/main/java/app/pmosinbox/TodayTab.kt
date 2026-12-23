@@ -73,6 +73,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private var savedOnly = false
     private var listAt = 0L
     private var liveAt = 0L     // when the laptop last answered
+    private var heardAt = 0L    // the same, on the clock that never jumps
     private var hiddenAt = 0L   // when the page last left the screen
     /** How many were on the page at the last draw from the laptop, and whether the finish already played. */
     private var had = 0
@@ -218,14 +219,15 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun handOver(): InboxTab.FromNotification? = wanted.also { wanted = null }
 
     /** Opens the card one alert is about (AlertScreen). A saved list will do: opening changes nothing on the laptop, and
-     *  the sheet's buttons wait for the live one. Only a live list may say that a card has left. */
+     *  the sheet's buttons wait for the live one. Only the list sent after the tap may say that a card is not there. */
     fun seek(a: Alert): AlertTap.Found {
         if (last == null) return AlertTap.Found.UNKNOWN
         briefing?.takeIf { it.key == a.key }?.let { openBriefing(it); return AlertTap.Found.OPENED }
         val key = TapTarget.find(items.map { TapTarget.Card(it.key, it.json.optString("task_id"), it.json.optString("todo_id"),
             it.kind, it.row.covers, AlertScreen.closedAt(it.json)) }, a)
-        val item = items.firstOrNull { it.key == key && !(savedOnly && AlertTap.wide(a)) }
-            ?: return if (savedOnly) AlertTap.Found.UNKNOWN else AlertTap.Found.ABSENT
+        val settles = AlertTap.settles(savedOnly, heardAt, host.alerts.since)
+        val item = items.firstOrNull { it.key == key && (settles || !AlertTap.wide(a)) }
+            ?: return if (settles) AlertTap.Found.ABSENT else AlertTap.Found.UNKNOWN
         if (item.row.key in answers.pending) return AlertTap.Found.ANSWERED
         sheet.open(item)
         return AlertTap.Found.OPENED
@@ -265,6 +267,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         spin(false)
         listAt = System.currentTimeMillis()
         liveAt = listAt
+        heardAt = SystemClock.elapsedRealtime()
         // "Nothing new": the list on screen stands, and it is live again.
         if (json.optBoolean("unchanged")) {
             val still = FirstLogic.saved(unchanged = true, here = last?.optBoolean("stale") == true, sent = false)
