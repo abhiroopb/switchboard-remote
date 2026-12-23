@@ -294,7 +294,7 @@ class ViewerActivity : LockedActivity() {
                 if (request.isForMainFrame) markdown.remove(key)
                 return try {
                     val (type, got) = api.getBytes(path, 16 * 1024 * 1024) { header ->
-                        if (request.isForMainFrame && ViewerPage.isMarkdown(header)) markdown[key] = true
+                        if (ViewerPage.isNote(key, request.isForMainFrame, header)) markdown[key] = true
                     }
                     val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
