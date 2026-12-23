@@ -98,6 +98,9 @@ object PreviewData {
                 }
             }
 
+            override fun header(path: String, name: String): String? =
+                if (name == ViewerPage.KIND && path.startsWith("/view?")) "markdown" else null
+
             override fun bytes(path: String): Pair<String, ByteArray>? = when {
                 path.startsWith("/api/upload/") -> "image/jpeg" to sampleImage(path.contains("thumb"))
                 path.startsWith("/view.css") -> "text/css; charset=utf-8" to VIEW_CSS.toByteArray()

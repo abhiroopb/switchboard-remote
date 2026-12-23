@@ -128,9 +128,12 @@ class ViewerActivity : LockedActivity() {
     private lateinit var body: FrameLayout
     private var web: WebView? = null
 
-    /** True only while script is on to read a selection: every navigation and main-frame load is refused then. */
+    /** True only while script is on to read a selection: every request of any kind is refused then. */
     @Volatile private var scriptWindow = false
     private var loaded = false
+
+    /** Pages the laptop itself said are a rendered Markdown note, by address. */
+    private val markdown = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -196,21 +199,19 @@ class ViewerActivity : LockedActivity() {
         sheet.show(selected)
     }
 
-    /** A Markdown note's /view page: the laptop escapes every bit of HTML in it, so it holds no script of its own. */
-    private fun isMarkdownView(url: String?): Boolean {
-        val u = url?.let { android.net.Uri.parse(it) } ?: return false
-        // Exactly one ref (automated review): a second one could make the phone and the laptop read different files.
-        val refs = u.getQueryParameters("ref")
-        return LinkRouter.sameOrigin(url, prefs.host, prefs.port) && u.path == "/view" && refs.size == 1 &&
-            refs[0].lowercase().endsWith(".md")
-    }
+    /**
+     * A Markdown note's /view page: the laptop escapes every bit of HTML in it, so it holds no script of its own. The
+     * laptop says so in a header. The address can't: a link that ends in .md can open an .html page (security, 2.0.0).
+     */
+    private fun isMarkdownView(url: String?): Boolean =
+        url != null && LinkRouter.sameOrigin(url, prefs.host, prefs.port) && markdown[ViewerPage.key(url)] == true
 
     /**
      * Comment in the selection bar: the selected words, read with one `getSelection()` call. The page runs with
      * script off (security review, 1.2), so script is on only for that call and off again in its answer, or after
-     * two seconds if no answer comes. Only on a Markdown note's page (security review, batch 2): the responses the
-     * viewer builds drop the laptop's CSP header, and a worker-made .html page linked from a note could carry script
-     * that would run in that moment. Anywhere else the sheet opens with no quote and script stays off.
+     * two seconds if no answer comes. Only on a page the laptop calls a Markdown note (security review, batch 2). In
+     * that moment every request is refused, and every page carries ViewerPage.POLICY, so script of its own never runs.
+     * Anywhere else the sheet opens with no quote and script stays off.
      */
     private fun commentOnSelection(mode: android.view.ActionMode) {
         val w = web ?: return
@@ -283,18 +284,22 @@ class ViewerActivity : LockedActivity() {
              */
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
-                if (scriptWindow && request.isForMainFrame) return refused()
+                if (scriptWindow) return refused()
                 if (u.scheme == "data") return null
                 if (request.method != "GET" || !LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port)) return refused()
                 val path = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
                 if (path == TodayLook.NOTE_FONT) return WebResourceResponse("font/ttf", null, 200, "OK", emptyMap(),
                     resources.openRawResource(R.font.hanken_grotesk))
+                val key = ViewerPage.key(u.toString())
+                if (request.isForMainFrame) markdown.remove(key)
                 return try {
-                    val (type, got) = api.getBytes(path, 16 * 1024 * 1024)
+                    val (type, got) = api.getBytes(path, 16 * 1024 * 1024) { header ->
+                        if (request.isForMainFrame && ViewerPage.isMarkdown(header)) markdown[key] = true
+                    }
                     val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
-                    WebResourceResponse(mime, charset, 200, "OK", mapOf("Cache-Control" to "no-store"), bytes.inputStream())
+                    WebResourceResponse(mime, charset, 200, "OK", ViewerPage.HEADERS, bytes.inputStream())
                 } catch (e: Exception) {
                     refused()
                 }

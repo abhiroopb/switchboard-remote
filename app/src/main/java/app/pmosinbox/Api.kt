@@ -18,6 +18,7 @@ class Api(private val prefs: Prefs) {
         fun post(path: String, body: JSONObject): Pair<Int, JSONObject>
         /** An attached image's bytes (/api/upload/thumb, /api/upload/image), or null. */
         fun bytes(path: String): Pair<String, ByteArray>? = null
+        fun header(path: String, name: String): String? = null
     }
 
     class Unpaired : Exception("not paired")
@@ -129,13 +130,15 @@ class Api(private val prefs: Prefs) {
     }
 
     /** GET raw bytes (a PDF for the PDF viewer, or a viewer page's image), at most `max` bytes. */
-    fun getBytes(path: String, max: Int = 26 * 1024 * 1024): Pair<String, ByteArray> {
-        preview?.bytes(path)?.let { return it }
+    /** `heard` gets the response's headers by name, before the bytes come back. */
+    fun getBytes(path: String, max: Int = 26 * 1024 * 1024, heard: ((String) -> String?) -> Unit = {}): Pair<String, ByteArray> {
+        preview?.bytes(path)?.let { heard { name -> preview?.header(path, name) }; return it }
         val (conn, _) = open(path, 60)
         try {
             val code = check(conn)
             if (code != 200) throw Failed("HTTP $code", code)
             reached()
+            heard { conn.getHeaderField(it) }
             conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(64 * 1024)
