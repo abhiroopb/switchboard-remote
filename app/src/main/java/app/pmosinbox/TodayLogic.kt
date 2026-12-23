@@ -17,6 +17,10 @@ import java.util.Locale
  */
 object TodayLogic {
 
+    /** Whether to ask the laptop again if it has a Today page: once as the app starts (`saidAt` 0), then half an hour after
+     *  it last said no. */
+    fun askAgain(saidAt: Long, now: Long): Boolean = saidAt == 0L || now - saidAt > 30 * 60_000L
+
     /** What a tap on an option does. The laptop's `outcome` is one short sentence, so an approval shows the option's whole
      *  `body` instead: every term he agrees to is on the screen with its button. */
     fun does(name: String, outcome: String?, body: String, sentence: String, approval: Boolean): String {

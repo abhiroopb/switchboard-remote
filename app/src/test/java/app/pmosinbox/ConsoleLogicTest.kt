@@ -96,6 +96,46 @@ class LockClockTest {
         assertTrue(clock.checkOnForeground(true, 300_000))   // stays locked until unlocked
     }
 
+    @Test fun leavingCountsBeforeAndroidSaysStopped() {
+        clock.onUnlocked()
+        clock.onLeaving(sure = true); t += 90
+        assertTrue("every time, back within a tenth of a second", clock.checkOnForeground(true, 0))
+        clock.onUnlocked()
+        clock.onLeaving(sure = true); t += 4_000
+        assertFalse("five minutes: a short trip keeps it open", clock.checkOnForeground(true, 300_000))
+        clock.onLeaving(sure = true); t += 2_000
+        clock.onBackground(); t += 298_000
+        assertTrue("counted from leaving, not from stopping", clock.checkOnForeground(true, 300_000))
+    }
+
+    @Test fun aNotificationTappedOverTheOpenAppNeverAsks() {
+        clock.onUnlocked()
+        clock.onLeaving(sure = false); t += 40
+        assertFalse(clock.checkOnForeground(true, 0))
+        clock.onLeaving(sure = false); t += LockClock.BLINK_MS
+        assertTrue("a longer pause is a trip away", clock.checkOnForeground(true, 0))
+    }
+
+    @Test fun whatCountsAsLeaving() {
+        fun leaves(own: Boolean = false, asking: Boolean = false, closing: Boolean = false, prompting: Boolean = false, hint: Boolean = false) =
+            LockClock.leaves(own, asking, closing, prompting, hint)
+        assertTrue("Home, or another app", leaves(hint = true))
+        assertTrue("the screen went off", leaves())
+        assertTrue("a file handed to another app as its page closes", leaves(closing = true, hint = true))
+        assertTrue("Home over a Settings check", leaves(prompting = true, hint = true))
+        assertFalse("another of the app's screens", leaves(own = true, hint = true))
+        assertFalse("a photo or a permission", leaves(asking = true, hint = true))
+        assertFalse("back to the screen before", leaves(closing = true))
+        assertFalse("the unlock prompt itself", leaves(prompting = true))
+    }
+
+    @Test fun aStopRightAfterAnUnsurePauseCounts() {
+        clock.onUnlocked()
+        clock.onLeaving(sure = false); t += 20
+        clock.onBackground(); t += 1
+        assertTrue(clock.checkOnForeground(true, 0))
+    }
+
     @Test fun offNeverAsks() {
         assertFalse(clock.checkOnForeground(false, 300_000))
         clock.lockNow()

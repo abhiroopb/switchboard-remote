@@ -89,7 +89,11 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         started = true
+        paused = false
+        ownPause = false   // one left over from a screen that never opened
+        boxNext = false
         applyRecents()
+        if (clock.boxUp) clock.onLeaving(sure = true)
         val locking = clock.checkOnForeground(lockActive(), prefs.lockTimeoutMin * 60_000L)
         if (keepDialogs) {
             keepDialogs = false
@@ -102,7 +106,68 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        lockIfAway()
+        paused = false
+        clock.boxUp = false
+        keepDialogs = false   // its photo or permission is answered: the next time he leaves counts
         if (cover != null && !prompting) prompt()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        // Android's own box was over the app and he comes back past it: he left from there (security review).
+        if (clock.boxUp) clock.onLeaving(sure = true)
+        lockIfAway()   // before a tapped notification opens anything
+        if (cover == null) paused = false   // what it opens now is one of the app's own screens
+    }
+
+    /** Back before Android stopped this screen, so onStart never runs: the lock is checked here. */
+    private fun lockIfAway() {
+        if (!started || cover != null || !clock.checkOnForeground(lockActive(), prefs.lockTimeoutMin * 60_000L)) return
+        dismissDialogs()
+        popups.toList().forEach { it.dismiss() }
+        popups.clear()
+        showCover()
+    }
+
+    private var paused = true
+    private var leaveHint = false
+    /** Back is about to leave the app, which gives no hint of its own. */
+    fun leavingByBack() { leaveHint = true }
+    /** The next pause is one of the app's own screens opening. */
+    private var ownPause = false
+    /** The next pause is Android asking him something for the app, in a box over it. */
+    private var boxNext = false
+    fun boxNext(on: Boolean = true) { boxNext = on }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        leaveHint = true
+    }
+
+    override fun onPause() {
+        paused = true
+        val asking = keepDialogs || boxNext
+        clock.boxUp = asking
+        if (LockClock.leaves(own = ownPause || isChangingConfigurations, asking, closing = isFinishing && !isTaskRoot, prompting, leaveHint)) {
+            clock.onLeaving(sure = leaveHint)
+            // "Every time": covered as he leaves, so not even the last picture shows on the way back (security review).
+            if (leaveHint && prefs.lockTimeoutMin == 0 && lockActive()) lockIfAway()
+        }
+        ownPause = false
+        boxNext = false
+        leaveHint = false
+        super.onPause()
+    }
+
+    // Every way to open a screen ends here.
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startActivityForResult(intent: android.content.Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, requestCode, options)
+        // Only from the screen in front: one opened late, after he left, has no pause of its own to come.
+        if (paused) return
+        if (intent.component?.packageName == packageName) ownPause = true
+        else if (intent.action == android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) boxNext = true
     }
 
     override fun onStop() {

@@ -379,6 +379,12 @@ class TodayLogicTest {
         assertTrue(src.indexOf("private val openFolds") in 1 until src.indexOf("    init {"))
     }
 
+    @Test fun aLaptopWithNoTodayPageIsAskedAgainAtTheStartAndHalfAnHourLater() {
+        assertTrue("the app just started", TodayLogic.askAgain(0, 5_000))
+        assertFalse(TodayLogic.askAgain(10_000, 10_000 + 30 * 60_000L))
+        assertTrue(TodayLogic.askAgain(10_000, 10_001 + 30 * 60_000L))
+    }
+
     @Test fun anApprovalShowsEveryTermAndAPlainChoiceItsShortLine() {
         val body = "**Approve once:** buy it now with your saved card. Good for one order, within 30 minutes of your tap."
         val short = "Buy it now with your saved card."

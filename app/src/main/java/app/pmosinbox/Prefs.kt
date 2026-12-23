@@ -17,7 +17,7 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putInt("port", v).apply()
     var paired: Boolean
         get() = sp.getBoolean("paired", false)
-        set(v) = sp.edit().putBoolean("paired", v).apply()
+        set(v) = sp.edit().putBoolean("paired", v).remove("no_today").apply()   // the next laptop may have a Today page
     var lastEventId: Long
         get() = sp.getLong("last_event", -1L)
         set(v) = sp.edit().putLong("last_event", v).apply()
@@ -56,7 +56,12 @@ class Prefs(context: Context) {
     /** 2.0.0: the Today page in place of the 1.9.4 Inbox. Off brings the old one back. */
     var todayPage: Boolean
         get() = sp.getBoolean("today_page", true)
-        set(v) = sp.edit().putBoolean("today_page", v).apply()
+        set(v) = sp.edit().putBoolean("today_page", v).remove("no_today").apply()   // off and on asks the laptop at once
+    /** The laptop last said it has no Today page (switched off there, or older). Kept, so the app opens on the 1.9.4 Inbox
+     *  at once, with or without a connection, and never draws Today first (rt-8bc4d183cd7d). */
+    var noToday: Boolean
+        get() = sp.getBoolean("no_today", false)
+        set(v) = sp.edit().putBoolean("no_today", v).apply()
 
     /** Text size for chat, worker reports and the viewer, in percent. */
     var textPercent: Int

@@ -208,6 +208,7 @@ class MainActivity : LockedActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        boxNext(false)
         if (requestCode == REQ_SMS) {
             keepDialogsWhileAway(false)
             val then = smsThen
@@ -261,10 +262,12 @@ class MainActivity : LockedActivity() {
     private val todayLazy = lazy { TodayTab(this) }
     private val today by todayLazy
     private val first: Tab get() = if (showsToday) today else inbox
-    /** When the laptop last said it has no Today page (switched off there, or older): the 1.9.4 Inbox stands in, so he can
-     *  still answer. Asked again TODAY_AGAIN_MS later, when the app is next opened. */
-    private var noTodayAt = 0L
-    val showsToday get() = prefs.todayPage && noTodayAt == 0L
+    /** The laptop has no Today page (switched off there, or older): the 1.9.4 Inbox stands in, so he can still answer. Taken
+     *  from Prefs.noToday as home opens, and not while he is on it. */
+    private var noToday = false
+    private var noTodayAt = 0L      // when the laptop last said so, 0 since the app started
+    private var askingToday = false
+    val showsToday get() = prefs.todayPage && !noToday
 
     /** 2.0.0 (rt-8bc4d183cd7d): what a tapped notification opens. The rest is what it needs from the first tab. */
     val alerts by lazy { AlertScreen(this) }
@@ -284,8 +287,28 @@ class MainActivity : LockedActivity() {
 
     fun todayGone() {
         if (isDestroyed || !showsToday) return
+        noToday = true
+        prefs.noToday = true
         noTodayAt = android.os.SystemClock.elapsedRealtime()
         if (tabs.isNotEmpty() && !isLocked) showHome()      // locked: showHome runs when it opens
+    }
+
+    /** Asks quietly whether the laptop has a Today page by now. When it does, home opens on it the next time. A version it
+     *  never has, so this doesn't count as him looking at the list. */
+    private fun askForToday() {
+        val cookie = prefs.inboxCookie
+        if (askingToday || cookie == null || Api.preview != null) return
+        askingToday = true
+        Thread({
+            var none = false
+            val there = try { api.getJson("${TodayApi.FEED}&v=count", timeoutS = 60); true }
+                catch (e: Exception) { none = e is Api.Failed && e.code == 404; false }
+            runOnUiThread {
+                askingToday = false
+                if (none) noTodayAt = android.os.SystemClock.elapsedRealtime()
+                if (there && prefs.paired && prefs.inboxCookie == cookie) prefs.noToday = false
+            }
+        }, "ask-today").start()
     }
     /** 1.9.0 (nudges task 9, rt-24f8c2241fca): the Nudges tab, Backlog only. */
     private val nudges by lazy { NudgesTab(this) }
@@ -321,6 +344,7 @@ class MainActivity : LockedActivity() {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, backInTab)
         api = Api(prefs)
+        noToday = prefs.noToday
         Api.onReached = reachedHook   // 1.5.2: any answer from the laptop clears "can't reach the laptop" at once
         CookieMove.migrate(prefs)   // 1.1 kept the inbox cookie in the WebView store: move it, no re-pair
         InboxWatchService.ensureChannels(this)
@@ -506,6 +530,7 @@ class MainActivity : LockedActivity() {
             if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
             else if (!handled) {
                 isEnabled = false
+                leavingByBack()
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
             }
@@ -821,7 +846,9 @@ class MainActivity : LockedActivity() {
 
     private fun showHome() {
         // Turning New Today page off and on in Settings asks the laptop again at once.
-        if (!prefs.todayPage || noTodayAt > 0 && android.os.SystemClock.elapsedRealtime() - noTodayAt > TODAY_AGAIN_MS) noTodayAt = 0
+        // Back from the camera with a photo for the card he is in: Today waits for the next time (code review).
+        if (prefs.noToday || attachTo == null) noToday = prefs.noToday
+        if (noToday && prefs.paired && TodayLogic.askAgain(noTodayAt, android.os.SystemClock.elapsedRealtime())) askForToday()
         if (prefs.paired && prefs.base != null) {
             fillNav()
             if (tabs.isEmpty() && showsToday && reopen == TAB_INBOX) today.askEarly()   // before the other tabs are built
@@ -1221,6 +1248,7 @@ class MainActivity : LockedActivity() {
 
     private fun askNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            boxNext()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
         }
     }
@@ -1245,7 +1273,6 @@ class MainActivity : LockedActivity() {
             c.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         }
 
-        private const val TODAY_AGAIN_MS = 30 * 60_000L
         const val EXTRA_OPEN_INBOX = "open_inbox"
         const val EXTRA_INBOX_KEY = "inbox_key"
         const val EXTRA_INBOX_ACTION = "inbox_action"
