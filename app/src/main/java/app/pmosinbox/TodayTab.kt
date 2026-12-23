@@ -88,7 +88,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val heads = ArrayList<Pair<View, TodayLogic.Tier>>()
     private var pinned: TodayLogic.Tier? = null
 
-    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState() },
+    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState(); host.alerts.trouble(it) },
         onGone = { host.todayGone() }, have = { host.fetchedToday() ?: last?.optString("tag").orEmpty() })
 
     val answers = CardAnswers(host, object : CardAnswers.Screen {
@@ -141,7 +141,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** The list from last time, once the page is on screen and only when nothing newer came first. */
     private val loadSaved = Runnable {
-        if (last == null && !host.isLocked) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw() }
+        if (last == null && !host.isLocked) saved()?.let { (at, json) -> savedOnly = true; listAt = at; take(json); draw(); host.alerts.moved() }
     }
 
     // --- the tab ------------------------------------------------------------------------------------------------------
@@ -177,6 +177,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (last != null && FirstLogic.away(hiddenAt, System.currentTimeMillis())) {
             if (!savedOnly) listAt = hiddenAt
             savedOnly = true
+            host.alerts.drop()   // read before he left
             problem = ""   // from before he left: it would let a tap through as "held" (reviews). The poll says it again.
             draw()
         } else drawState()
@@ -216,6 +217,20 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** The tap this page never got to act on, for the Inbox that stands in for it. Handed over once. */
     fun handOver(): InboxTab.FromNotification? = wanted.also { wanted = null }
 
+    /** Opens the card one alert is about (AlertScreen). A saved list will do: opening changes nothing on the laptop, and
+     *  the sheet's buttons wait for the live one. Only a live list may say that a card has left. */
+    fun seek(a: Alert): AlertTap.Found {
+        if (last == null) return AlertTap.Found.UNKNOWN
+        briefing?.takeIf { it.key == a.key }?.let { openBriefing(it); return AlertTap.Found.OPENED }
+        val key = TapTarget.find(items.map { TapTarget.Card(it.key, it.json.optString("task_id"), it.json.optString("todo_id"),
+            it.kind, it.row.covers, AlertScreen.closedAt(it.json)) }, a)
+        val item = items.firstOrNull { it.key == key && !(savedOnly && AlertTap.wide(a)) }
+            ?: return if (savedOnly) AlertTap.Found.UNKNOWN else AlertTap.Found.ABSENT
+        if (item.row.key in answers.pending) return AlertTap.Found.ANSWERED
+        sheet.open(item)
+        return AlertTap.Found.OPENED
+    }
+
     private fun act(n: InboxTab.FromNotification) {
         if (n.key.isBlank()) return
         val pushed = TapTarget.clean(n.key)
@@ -223,7 +238,10 @@ class TodayTab(private val host: MainActivity) : Tab {
             else TapTarget.pick(items.map { TapTarget.Card(it.key, it.json.optString("task_id")) }, pushed) ?: pushed
         briefing?.takeIf { it.key == key && n.action == "open" }?.let { openBriefing(it); return }
         val item = items.firstOrNull { it.key == key } ?: items.firstOrNull { key in it.row.covers }
-        if (item == null || item.row.key in answers.pending) { host.snack(frame, TapTarget.goneLine(pushed)); return }
+        if (item == null || item.row.key in answers.pending) {
+            if (n.alert != null) host.alerts.open(n.alert) else host.snack(frame, TapTarget.goneLine(pushed))
+            return
+        }
         if (n.action != "later" && n.action != "choose") { sheet.open(item); return }
         val age = n.tap?.let { AnswerLogic.ageMs(it, SystemClock.elapsedRealtime(), CardAnswers.boot(host)) }
         val pick = AnswerLogic.pick(age, n.version, item.version, answers.waiting(item.key))
@@ -273,6 +291,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
         sheet.reached()
         if (!savedOnly) wanted?.let { w -> wanted = null; act(w) }
+        host.alerts.moved()
     }
 
     /** The list fetched while the app lock was up (FirstScreen): newer than the saved one, and still only a saved one. */
@@ -284,6 +303,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         take(json)
         draw()
         save(json)
+        host.alerts.moved()
     }
 
     private fun take(json: JSONObject) {

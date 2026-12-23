@@ -115,9 +115,11 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
         super.onStop()
     }
 
-    private fun dismissDialogs() {
-        dialogs.toList().forEach { try { it.dismiss() } catch (e: Exception) { } }
-        dialogs.clear()
+    /** `typed`: false leaves up a dialog he is writing in, so a tapped notification never costs him the words (2.0.0). */
+    fun dismissDialogs(typed: Boolean = true) {
+        val stay = if (typed) emptyList() else dialogs.filter { !(it.currentFocus as? android.widget.EditText)?.text.isNullOrBlank() }
+        dialogs.toList().filter { it !in stay }.forEach { try { it.dismiss() } catch (e: Exception) { } }
+        dialogs.retainAll(stay.toSet())
     }
 
     /** True while the app's own photo picker or camera request is on screen (rt-b7265fdc4a3d): the answer or
@@ -151,13 +153,17 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     /** What is open on this screen must stay out of screenshots (TodaySheet, InboxTab). */
-    var contentSecure = false
-        private set
+    val contentSecure: Boolean get() = cardSecure || alertSecure
+    private var cardSecure = false
+    private var alertSecure = false
 
-    fun secureContent(on: Boolean) {
-        val was = contentSecure
-        contentSecure = on
-        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    fun secureContent(on: Boolean) { val was = contentSecure; cardSecure = on; secure(was) }
+
+    /** The page a tapped notification opens (AlertScreen) has its own say, so closing it never opens up the card under it. */
+    fun secureAlert(on: Boolean) { val was = contentSecure; alertSecure = on; secure(was) }
+
+    private fun secure(was: Boolean) {
+        if (contentSecure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         else if (was) { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE); applyRecents() }
     }
 

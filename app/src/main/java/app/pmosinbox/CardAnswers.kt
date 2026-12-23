@@ -394,6 +394,7 @@ object NotificationPick {
         if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
             i.removeExtra(MainActivity.EXTRA_INBOX_KEY)
             i.removeExtra(MainActivity.EXTRA_INBOX_ACTION)
+            AlertScreen.forget(i)
             return i
         }
         val t = CardAnswers.now(c)
@@ -404,5 +405,5 @@ object NotificationPick {
     fun of(i: Intent): InboxTab.FromNotification = InboxTab.FromNotification(
         i.getStringExtra(MainActivity.EXTRA_INBOX_ACTION) ?: "open", i.getStringExtra(MainActivity.EXTRA_INBOX_KEY).orEmpty(),
         i.getStringExtra(MainActivity.EXTRA_INBOX_LETTER).orEmpty(), i.getStringExtra(EXTRA_VERSION).orEmpty(),
-        AnswerLogic.Tap(i.getLongExtra(AT, 0L), i.getLongExtra(UP, Long.MAX_VALUE), i.getIntExtra(BOOT, -1)))
+        AnswerLogic.Tap(i.getLongExtra(AT, 0L), i.getLongExtra(UP, Long.MAX_VALUE), i.getIntExtra(BOOT, -1)), AlertScreen.of(i))
 }

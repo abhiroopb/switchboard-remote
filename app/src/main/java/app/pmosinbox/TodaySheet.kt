@@ -101,7 +101,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun show(i: TodayItem, rise: Boolean = false) {
-        if (item?.key != i.key) { settle(); park(); asking = (parked.remove(i.key) ?: savedAsk(i))?.let { i.key to it }; wholeFailed.remove(i.key) }
+        if (item?.key != i.key) { host.alerts.other(); settle(); park(); asking = (parked.remove(i.key) ?: savedAsk(i))?.let { i.key to it }; wholeFailed.remove(i.key) }
         item = i
         view.visibility = View.VISIBLE
         host.sheetUp(true)

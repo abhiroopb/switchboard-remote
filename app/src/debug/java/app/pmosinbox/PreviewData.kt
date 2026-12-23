@@ -13,7 +13,7 @@ object PreviewData {
     fun install(context: Context) {
         val prefs = Prefs(context)
         if (BuildConfig.SB_SANDBOX) {   // the Tab test harness: the real app against a sandboxed laptop, no lock
-            prefs.lockEnabled = false
+            prefs.lockEnabled = java.io.File(context.filesDir, "lock-on").isFile   // to test what waits behind the lock
             return
         }
         prefs.host = "laptop.example-tailnet.ts.net"

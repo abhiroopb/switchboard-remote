@@ -113,6 +113,8 @@ class MainActivity : LockedActivity() {
         outState.putBoolean(STATE_MIC_RATIONALE, micRationaleBefore)
         outState.putBoolean(STATE_SMS_RATIONALE, smsRationaleBefore)
         if (isChangingConfigurations && current >= 0) outState.putInt(STATE_TAB, current)   // a fresh start opens Today
+        // A tapped alert outlives a redraw, on its page or still behind the lock. Only to be opened: a Later or Choose is not.
+        (pendingIntent?.let { alertIn(it) } ?: alerts.showing?.takeIf { isChangingConfigurations } ?: savedAlert)?.let { AlertScreen.put(outState, it) }
     }
 
     fun pickImage(to: Attachments) {
@@ -262,7 +264,23 @@ class MainActivity : LockedActivity() {
     /** When the laptop last said it has no Today page (switched off there, or older): the 1.9.4 Inbox stands in, so he can
      *  still answer. Asked again TODAY_AGAIN_MS later, when the app is next opened. */
     private var noTodayAt = 0L
-    private val showsToday get() = prefs.todayPage && noTodayAt == 0L
+    val showsToday get() = prefs.todayPage && noTodayAt == 0L
+
+    /** 2.0.0 (rt-8bc4d183cd7d): what a tapped notification opens. The rest is what it needs from the first tab. */
+    val alerts by lazy { AlertScreen(this) }
+    /** One on screen, or still waiting for the lock, when Android redrew the app. */
+    private var savedAlert: Alert? = null
+    fun seekCard(a: Alert): AlertTap.Found = when (val tab = tabs.getOrNull(TAB_INBOX)) {
+        is TodayTab -> tab.seek(a)
+        is InboxTab -> tab.seek(a)
+        else -> AlertTap.Found.UNKNOWN
+    }
+    fun openCard(item: TodayItem) = today.openItem(item)
+    fun askList() { if (tabs.getOrNull(TAB_INBOX) is TodayTab) today.ask() else inbox.reload() }
+    fun overlay(page: View) = content.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    /** A time on the phone's clock, with the day when it is not today. */
+    fun clockText(at: Long): String = android.text.format.DateUtils.formatDateTime(this, at, android.text.format.DateUtils.FORMAT_SHOW_TIME or
+        (if (android.text.format.DateUtils.isToday(at)) 0 else android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_ALL))
 
     fun todayGone() {
         if (isDestroyed || !showsToday) return
@@ -323,6 +341,7 @@ class MainActivity : LockedActivity() {
         preloadScanner()
         // A recreated activity (a theme or font change) must not replay the intent it was first started with.
         if (savedInstanceState == null) pendingIntent = NotificationPick.arrived(this, intent)
+        else savedAlert = AlertScreen.of(savedInstanceState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -340,7 +359,9 @@ class MainActivity : LockedActivity() {
         if (prefs.paired) PhoneFeed.moment(this, FeedRules.Moment.OPEN)   // 1.7: what waits rides the app open
         if (prefs.paired) SmsReader.moment(this)   // texts, read only, once allowed (rt-28475dbb799d)
         publishShortcuts()
-        if (!consumeIntent()) showHome()
+        val again = savedAlert
+        savedAlert = null
+        if (!consumeIntent()) { showHome(); if (again != null && prefs.paired) alerts.open(again) }
         FirstScreen.mark(window.decorView, "unlocked")
         drawFirst()
         refreshStatus()
@@ -470,6 +491,7 @@ class MainActivity : LockedActivity() {
      *  Back through the dispatcher, so the old onBackPressed override never ran and Back left the app. */
     private val backInTab = object : androidx.activity.OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+            if (alerts.back()) return
             val handled = when (val tab = tabs.getOrNull(current)) {
                 is TodayTab -> tab.back()
                 is TodayTab.FaceTab -> tab.back()
@@ -479,6 +501,7 @@ class MainActivity : LockedActivity() {
                 wmux -> wmux.back()
                 else -> false
             }
+            if (handled) alerts.closed()
             // A screen opened from More goes back to Today, and Today leaves the app.
             if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
             else if (!handled) {
@@ -488,6 +511,10 @@ class MainActivity : LockedActivity() {
             }
         }
     }
+
+    /** The alert a notification tap is about. Only the app's own taps carry one: see the nonce in consumeIntent. */
+    private fun alertIn(i: Intent): Alert? =
+        if (i.getBooleanExtra(EXTRA_OPEN_INBOX, false) && i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce) AlertScreen.of(i) else null
 
     /** A pairing link, a wmux pairing the laptop handed over, or a tap on a notification. True when it showed something. */
     private fun consumeIntent(): Boolean {
@@ -511,6 +538,7 @@ class MainActivity : LockedActivity() {
             return true
         }
         if (i.getBooleanExtra(EXTRA_OPEN_INBOX, false) && prefs.paired) {
+            alerts.drop()   // an older alert's page goes first, whatever this one does
             showHome()
             select(TAB_INBOX)
             // From the ongoing notification (1.4): open one question, or Later 3h / Choose on it. This runs only here,
@@ -520,6 +548,8 @@ class MainActivity : LockedActivity() {
             val ours = i.getStringExtra(EXTRA_NONCE) == prefs.notifyNonce
             val key = if (ours) i.getStringExtra(EXTRA_INBOX_KEY).orEmpty() else ""
             val tab = tabs[TAB_INBOX]
+            val alert = alertIn(i)
+            if (alert != null && (i.getStringExtra(EXTRA_INBOX_ACTION) ?: "open") == "open") { alerts.open(alert); return true }
             if (tab is TodayTab) { if (key.isNotBlank()) tab.fromNotification(NotificationPick.of(i)) else tab.reload() }
             else if (key.isNotBlank()) inbox.fromNotification(NotificationPick.of(i)) else inbox.reload()
             return true
@@ -625,10 +655,10 @@ class MainActivity : LockedActivity() {
             when {
                 syncingNav -> true
                 it.itemId == BarPlan.MORE -> { openMore(); false }   // a sheet: the bar keeps the open tab lit
-                else -> { select(it.itemId); true }
+                else -> { alerts.drop(); select(it.itemId); true }
             }
         }
-        nav.setOnItemReselectedListener { if (it.itemId == BarPlan.MORE) openMore() else refreshTab() }
+        nav.setOnItemReselectedListener { if (it.itemId == BarPlan.MORE) openMore() else { alerts.drop(); refreshTab() } }
         nav.visibility = View.GONE
         TodayLook.nav(nav)
         if (tablet) {
@@ -849,13 +879,14 @@ class MainActivity : LockedActivity() {
         light(n)
         header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
         nameHeader(n)
-        if (n == current) { tabs[n].shown(); return }
+        if (n == current) { tabs[n].shown(); alerts.at(n); return }
         if (current >= 0) tabs[current].hidden()
         current = n
         content.removeAllViews()
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
+        alerts.at(n)
     }
 
     /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
@@ -876,6 +907,7 @@ class MainActivity : LockedActivity() {
     }
 
     private fun showSetup(message: String = "") {
+        alerts.drop()
         if (current >= 0) tabs[current].hidden()
         current = -1
         setupShown = true
@@ -1147,6 +1179,7 @@ class MainActivity : LockedActivity() {
         if (first) askBatteryExemption(force = false)
         refreshStatus()
         Toast.makeText(this, "Paired", Toast.LENGTH_SHORT).show()
+        if (first) { alerts.drop(); savedAlert = null }
         // Tabs from before belong to the last pairing, and may hold another laptop's lists: start the screen over (reviews).
         if (first && tabs.isNotEmpty()) recreate() else showHome()
     }
@@ -1160,6 +1193,7 @@ class MainActivity : LockedActivity() {
                 "scan a new QR code from the laptop. On the laptop, also run: inbox_server.py revoke \"${WmuxPair.deviceName(this)}\"")
             .setPositiveButton("Forget") { _, _ ->
                 InboxWatchService.stop(this)
+                alerts.drop()
                 prefs.paired = false
                 prefs.host = null
                 prefs.inboxCookie = null

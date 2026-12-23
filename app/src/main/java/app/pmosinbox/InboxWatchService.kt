@@ -102,11 +102,22 @@ class InboxWatchService : Service() {
                 passesDnd(context, c))
             try {
                 nm.cancel(TEST_ID)   // a second test sounds again
+                val test = Alert(System.currentTimeMillis(), "test", "", PushChannel.TEST_TITLE, PushChannel.testBody(c))
                 nm.notify(TEST_ID, Notification.Builder(context, c.id).setSmallIcon(R.drawable.ic_stat_switchboard)
+                    .setContentIntent(openAlert(context, TEST_ID, test))
                     .setContentTitle(PushChannel.TEST_TITLE).setContentText(PushChannel.testBody(c)).setAutoCancel(true).build())
             } catch (e: Exception) { return "Android didn't take the test. Check Notifications above." }
             return note
         }
+
+        /** A tap on any notification about something (2.0.0, rt-8bc4d183cd7d): it opens that, behind the app lock. `code` is
+         *  its own, so each keeps its own words and key. */
+        private fun openAlert(context: Context, code: Int, a: Alert): PendingIntent = PendingIntent.getActivity(context, code,
+            AlertScreen.put(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
+                .putExtra(MainActivity.EXTRA_NONCE, Prefs(context).notifyNonce), a),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         fun ensureChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -453,8 +464,8 @@ class InboxWatchService : Service() {
             if (events != null && after >= 0) {
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
-                    show(e.optLong("id"), e.optString("kind"), e.optString("title"), e.optString("body"), e.optString("priority"),
-                        e.optString("key"), e.optString("channel"))
+                    keep(e)
+                    show(alert(e), e.optString("priority"), e.optString("channel"))
                 }
             }
             // Written only when they change (rt-001308af7ada): a write per 50 s poll was constant flash wear.
@@ -468,37 +479,51 @@ class InboxWatchService : Service() {
         }
     }
 
-    /** Opens the app (behind its lock when the lock is on); an ask opens on the Inbox tab. */
-    private fun openApp(inbox: Boolean = false): PendingIntent = PendingIntent.getActivity(
-        this, if (inbox) 1 else 0,
+    /** One event from the laptop. `items` are the ones a "9 more while you were away" line stands for. */
+    private fun alert(e: JSONObject, deep: Boolean = true): Alert {
+        val items = e.optJSONArray("items")?.takeIf { deep }
+        return Alert(e.optLong("id"), e.optString("kind").take(40), TapTarget.event(e.optString("card"), e.optString("key")), e.optString("title").take(120),
+            e.optString("body").take(400), (0 until minOf(items?.length() ?: 0, AlertTap.MOST)).mapNotNull { items!!.optJSONObject(it) }.map { alert(it, deep = false) })
+    }
+
+    /** Opens the app (behind its lock when the lock is on), where it was. */
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        this, 0,
         Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(MainActivity.EXTRA_OPEN_INBOX, inbox)
             .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    /** A tap on one push opens the card it was about (1.8.1): its own request code keeps its key apart. */
-    private fun openCard(eventId: Long, key: String): PendingIntent = PendingIntent.getActivity(
-        this, TapTarget.requestCode(eventId),
-        Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(MainActivity.EXTRA_OPEN_INBOX, true)
-            .putExtra(MainActivity.EXTRA_INBOX_KEY, key)
-            .putExtra(MainActivity.EXTRA_INBOX_ACTION, "open")
-            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
+    /** Android takes a moment to list a notification: one of a burst still counts for the next one's fold. */
+    private val justPosted = HashMap<Int, Pair<String, Long>>()
 
-    private fun show(id: Long, kind: String, title: String, body: String, priority: String, key: String = "", word: String = "") {
+    private fun noteId(id: Long) = 100 + (id % 2_000_000_000L).toInt()
+
+    /** The latest events, for the fold's list. In the app's own files, never in a notification's extras, which every app
+     *  with notification access can read (security review). They go with the pairing (InboxCache.SAVED). */
+    private fun kept(): List<JSONObject> = try {
+        val rows = org.json.JSONArray(java.io.File(filesDir, InboxCache.ALERTS_FILE).readText())
+        (0 until rows.length()).map { rows.getJSONObject(it) }
+    } catch (e: Exception) { emptyList() }
+
+    private fun recent(): List<Alert> = kept().map { alert(it) }
+
+    private fun keep(e: JSONObject) {
+        try { java.io.File(filesDir, InboxCache.ALERTS_FILE).writeText(org.json.JSONArray(listOf(e) + kept().take(39)).toString()) }
+        catch (x: Exception) { }   // a fold then lists only its newest
+    }
+
+    private fun show(a: Alert, priority: String, word: String) {
         val to = PushChannel.of(word, priority)
         val channel = to.id
         // Descriptive (the owner, Dec 9 2026 ~8:35 PM: "make the notifications more descriptive"), also with the app
         // lock on. The laptop decides what is safe to say: a private workstream or text naming money, accounts,
         // identifiers or secrets arrives as "<emoji> <workstream> needs you" with no body. On the lock screen,
         // Android's own "hide sensitive content" setting shows the public version, which has the title only.
-        val safeTitle = title.take(120).ifBlank { if (to.asks) "Something needs you" else if (to == PushChannel.BRIEFINGS) "Your briefing" else "A task finished" }
-        val safeBody = body.take(400)
+        val safeTitle = a.title.ifBlank { if (to.asks) "Something needs you" else if (to == PushChannel.BRIEFINGS) "Your briefing" else "A task finished" }
+        val safeBody = a.body
+        val shown = a.copy(title = safeTitle)
         val group = to.group
         val public = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
@@ -507,7 +532,7 @@ class InboxWatchService : Service() {
         val b = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(safeTitle)
-            .setContentIntent(TapTarget.clean(key).let { k -> if (k.isEmpty()) openApp(inbox = to != PushChannel.QUIET) else openCard(id, k) })
+            .setContentIntent(openAlert(this, TapTarget.requestCode(a.id), shown))
             .setAutoCancel(true)
             .setCategory(if (to.asks) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -518,22 +543,26 @@ class InboxWatchService : Service() {
         if (safeBody.isNotBlank()) {
             b.setContentText(safeBody.lineSequence().first()).setStyle(Notification.BigTextStyle().bigText(safeBody))
         }
-        post(100 + (id % 2_000_000_000L).toInt(), b.build())
-        summarize(to, safeTitle)
+        post(noteId(a.id), b.build())
+        justPosted[noteId(a.id)] = group to android.os.SystemClock.elapsedRealtime()
+        summarize(to, shown)
     }
 
-    private val recent = PushChannel.values().associateWith { ArrayDeque<String>() }
-
-    /** Several notifications fold under one summary per group: the latest titles, newest first. */
-    private fun summarize(to: PushChannel, title: String) {
+    /** Several notifications fold under one summary per group: the ones still up, newest first. A tap opens a list of just
+     *  those, or the only one (2.0.0). */
+    private fun summarize(to: PushChannel, newest: Alert) {
         val channel = to.id
         val group = to.group
-        val lines = recent.getValue(to)
-        lines.addFirst(title)
-        while (lines.size > 6) lines.removeLast()
+        val up = try {
+            val ids = getSystemService(NotificationManager::class.java).activeNotifications.filter { it.notification.group == group }
+                .map { it.id } + justPosted.filterValues { it.first == group && android.os.SystemClock.elapsedRealtime() - it.second < 3_000 }.keys
+            recent().filter { noteId(it.id) in ids && it.title.isNotBlank() }
+        } catch (e: Exception) { emptyList() }
+        val fold = AlertTap.fold(listOf(newest) + up)
+        val lines = fold.items.ifEmpty { listOf(fold) }.map { it.title }
         val head = "${lines.size} ${to.folded}"
         val style = Notification.InboxStyle().setSummaryText(head)
-        lines.forEach { style.addLine(it) }
+        lines.take(6).forEach { style.addLine(it) }
         val n = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle("Switchboard")
@@ -542,7 +571,7 @@ class InboxWatchService : Service() {
             .setGroup(group)
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-            .setContentIntent(openApp(inbox = to != PushChannel.QUIET))
+            .setContentIntent(openAlert(this, to.foldId, fold))
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_stat_switchboard)
@@ -557,7 +586,7 @@ class InboxWatchService : Service() {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
-            .setContentIntent(openApp())
+            .setContentIntent(if (id == REACH_ID) openAlert(this, REACH_ID, Alert(System.currentTimeMillis(), "reach", "", title, body)) else openApp())
             .setAutoCancel(true)
             .build()
         post(id, n)
@@ -609,7 +638,7 @@ class InboxWatchService : Service() {
     }
 
     /** Opens the Inbox (behind the lock) and, for one question, hands MainActivity what to do on it once unlocked. */
-    private fun inboxAction(code: Int, action: String, key: String, letter: String = "", version: String = ""): PendingIntent = PendingIntent.getActivity(
+    private fun inboxAction(code: Int, action: String, key: String, letter: String = "", version: String = "", about: Alert? = null): PendingIntent = PendingIntent.getActivity(
         this, code,
         Intent(this, MainActivity::class.java)
             // Its own identity per card and pick: with one shared code, the button on screen could take the next card's
@@ -621,7 +650,8 @@ class InboxWatchService : Service() {
             .putExtra(MainActivity.EXTRA_INBOX_ACTION, action)
             .putExtra(MainActivity.EXTRA_INBOX_LETTER, letter)
             .putExtra(NotificationPick.EXTRA_VERSION, version)
-            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce),
+            .putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce)
+            .also { if (about != null) AlertScreen.put(it, about) },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -632,10 +662,11 @@ class InboxWatchService : Service() {
      *  pick; several as one line each; all clear, quietly. Every action opens the app first, behind its lock. */
     private fun waitingNotification(w: Ongoing.Waiting): Notification {
         val v = Ongoing.shown(w)
+        val one = if (v.openKey.isEmpty()) null else Alert(System.currentTimeMillis(), AlertTap.WAITING, v.openKey, v.title, v.text.orEmpty())
         val b = Notification.Builder(this, CH_WATCH)
             .setSmallIcon(R.drawable.ic_stat_switchboard)
             .setContentTitle(v.title)
-            .setContentIntent(if (v.actions) inboxAction(20, "open", v.openKey) else openApp())
+            .setContentIntent(if (v.actions) inboxAction(20, "open", v.openKey, about = one) else openApp())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -649,9 +680,9 @@ class InboxWatchService : Service() {
             v.summary?.let { style.setSummaryText(it) }
             b.setContentText(v.lines.first()).setStyle(style)
         }
-        if (v.actions) b.addAction(action(R.drawable.ic_inbox, "Open", inboxAction(20, "open", v.openKey)))
-        if (v.later) b.addAction(action(R.drawable.ic_schedule, "Later 3h", inboxAction(21, "later", w.key, version = w.version)))
-        v.choose?.let { b.addAction(action(R.drawable.ic_check, it, inboxAction(22, "choose", w.key, w.letter, w.version))) }
+        if (v.actions) b.addAction(action(R.drawable.ic_inbox, "Open", inboxAction(20, "open", v.openKey, about = one)))
+        if (v.later) b.addAction(action(R.drawable.ic_schedule, "Later 3h", inboxAction(21, "later", w.key, version = w.version, about = one)))
+        v.choose?.let { b.addAction(action(R.drawable.ic_check, it, inboxAction(22, "choose", w.key, w.letter, w.version, one))) }
         return b.build()
     }
 

@@ -289,6 +289,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         // Back after a while: its buttons wait for the laptop (rt-b3aebf1cc019).
         last?.takeIf { !fromCache && FirstLogic.away(hiddenAt, System.currentTimeMillis()) }?.let {
             fromCache = true
+            host.alerts.drop()   // read before he left
             if (!stale) lastOkAt = hiddenAt   // an older list keeps its own time
             render(it)
         }
@@ -373,6 +374,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         save(json)
         keepOpenPageWhole()
         wanted?.let { w -> wanted = null; fromNotification(json, w) }
+        host.alerts.moved()
     }
 
     /** The live list is the saved one on screen (1.8.2): same version, no answer lines to add, nothing sent or swiped
@@ -442,7 +444,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     /** A tap on the ongoing notification's Open, Later 3h or Choose (1.4). It runs only after the app is unlocked
      *  (MainActivity routes it), against the live list, and a pick takes the same 4 s Undo as one made in the app. */
     class FromNotification(val action: String, val key: String, val letter: String, val version: String = "",
-                           val tap: AnswerLogic.Tap? = null)
+                           val tap: AnswerLogic.Tap? = null, val alert: Alert? = null)
     private var wanted: FromNotification? = null
     private val secretBoxes = HashSet<String>()
 
@@ -451,6 +453,22 @@ class InboxTab(private val host: MainActivity) : Tab {
         val home = if (tabsMode) InboxTabs.ACTION else "needs"
         if (section != home) { section = home; last?.let { render(it) } }
         poller.now()
+    }
+
+    /** Opens the card one alert is about (AlertScreen), as TodayTab.seek does. */
+    fun seek(a: Alert): AlertTap.Found {
+        val json = last ?: return AlertTap.Found.UNKNOWN
+        val all = allItems(json)
+        val key = TapTarget.find(all.map { TapTarget.Card(it.optString("key"), it.optString("task_id"), it.optString("todo_id"),
+            it.optString("kind"), closedAt = AlertScreen.closedAt(it)) }, a)
+        val saved = fromCache || stale
+        val item = all.firstOrNull { it.optString("key") == key && !(saved && AlertTap.wide(a)) }
+            ?: return if (saved) AlertTap.Found.UNKNOWN else AlertTap.Found.ABSENT
+        if (key in pending) return AlertTap.Found.ANSWERED
+        val home = if (tabsMode) InboxTabs.ACTION else "needs"
+        if (section != home) { section = home; render(json) }
+        open(item)
+        return AlertTap.Found.OPENED
     }
 
     private fun fromNotification(json: JSONObject, n: FromNotification) {
@@ -462,7 +480,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             else TapTarget.pick(ordered.map { TapTarget.Card(it.optString("key"), it.optString("task_id")) }, pushed) ?: pushed
         val item = allItems(json).firstOrNull { it.optString("key") == key }
         if (item == null || key in pending) {
-            host.snack(frame, TapTarget.goneLine(if (pushed.isEmpty()) "" else pushed))
+            if (n.alert != null) host.alerts.open(n.alert) else host.snack(frame, TapTarget.goneLine(if (pushed.isEmpty()) "" else pushed))
             return
         }
         if (n.action == "later" || n.action == "choose") {
@@ -720,6 +738,7 @@ class InboxTab(private val host: MainActivity) : Tab {
             stale = true
             render(shown)
         }
+        host.alerts.trouble(problem)
     }
 
     /** A time on the device's clock, with the day when it is not today. */
@@ -1181,6 +1200,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     // --- the question page -----------------------------------------------------------------------------------------
 
     private fun open(item: JSONObject) {
+        host.alerts.other()
         selected = item.optString("key")
         wholeFailed.remove(item.optString("key"))   // opening it again tries the whole card again
         if (tablet) {
@@ -2286,6 +2306,7 @@ class InboxTab(private val host: MainActivity) : Tab {
                 lastOkAt = saved.first
                 savedVersion = saved.second.optString("version")
                 render(saved.second)
+                host.alerts.moved()
             }
         }
     }
