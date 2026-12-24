@@ -67,7 +67,8 @@ object MailParts {
  * Kept in memory only, for a few minutes, so a card drawn again doesn't read it again. Main thread, except the read.
  */
 class MailPane(private val host: MainActivity) {
-    private class Got(val whole: MailLogic.Whole?, val why: String, val at: Long)
+    /** `holds`: it may hold a code, a password or a key (SecretLook), read once, off the main thread. */
+    private class Got(val whole: MailLogic.Whole?, val why: String, val at: Long, val holds: Boolean)
     private class Spot(val box: LinearLayout, val key: String, val title: String, val site: String, val pal: Palette, val scale: Float,
                        val arrived: () -> Unit)
 
@@ -86,13 +87,18 @@ class MailPane(private val host: MainActivity) {
             override fun onViewDetachedFromWindow(v: View) { if (spot === s) host.secureMail(this@MailPane, false) }
         })
         val old = got[key]
-        if (old == null || SystemClock.elapsedRealtime() - old.at > KEEP_MS) { got.remove(key); load(key, title) }
+        // Read again after a while. The one here stays on screen until the new one has come (code review).
+        if (old == null || SystemClock.elapsedRealtime() - old.at > KEEP_MS) load(key, title)
         fill(s)
         return s.box
     }
 
     /** The laptop answers again: an email that failed gets another try by itself. */
-    fun reached() { spot?.let { if (it.box.isAttachedToWindow && got[it.key]?.whole == null) again(it) } }
+    fun reached() {
+        val s = spot ?: return
+        val g = got[s.key] ?: return
+        if (s.box.isAttachedToWindow && g.whole == null && SystemClock.elapsedRealtime() - g.at > RETRY_MS) load(s.key, s.title)
+    }
 
     private fun again(s: Spot) { got.remove(s.key); load(s.key, s.title); fill(s) }
 
@@ -100,18 +106,23 @@ class MailPane(private val host: MainActivity) {
         if (!loading.add(key)) return
         Thread {
             val (whole, why) = MailLogic.read(host.api, key, title)
+            val holds = whole != null && SecretLook.holds(whole.title + "\n" + whole.body)
             host.runOnUiThread {
                 loading.remove(key)
-                got[key] = Got(whole, why, SystemClock.elapsedRealtime())
+                val old = got.remove(key)
+                // A read that failed never takes away the email he has.
+                got[key] = if (whole == null && old?.whole != null) Got(old.whole, "", SystemClock.elapsedRealtime(), old.holds)
+                    else Got(whole, why, SystemClock.elapsedRealtime(), holds)
                 while (got.size > KEEP) got.remove(got.keys.first())
-                spot?.takeIf { it.key == key }?.let { it.arrived(); fill(it) }
+                val same = old != null && old.whole == got[key]?.whole && old.why == got[key]?.why
+                spot?.takeIf { it.key == key && !same }?.let { it.arrived(); fill(it) }
             }
         }.start()
     }
 
     /** An email that may hold a code, a password or a key stays out of screenshots while it is on screen. */
     private fun guard(s: Spot) = host.secureMail(this, Api.preview == null && s.box.isAttachedToWindow &&
-        got[s.key]?.whole?.let { SecretLook.holds(it.title + "\n" + it.body) } == true)
+        got[s.key]?.holds == true)
 
     private fun fill(s: Spot) {
         guard(s)   // before its words are drawn
@@ -133,5 +144,6 @@ class MailPane(private val host: MainActivity) {
     private companion object {
         const val KEEP = 12
         const val KEEP_MS = 10 * 60_000L
+        const val RETRY_MS = 30_000L
     }
 }

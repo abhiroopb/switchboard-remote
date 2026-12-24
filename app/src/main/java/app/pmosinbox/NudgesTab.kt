@@ -1024,6 +1024,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
             } ?: if (text) NudgesLogic.textMarkLine(i.wrong) else NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
             for (m in marks) box.addView(Ui.text(host, m, 15f * scale, pal.accent).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
             val actions = buttons(12)
+            // An email the laptop can't open here (a test set's card) still has Gmail's website.
+            if (!mail && !i.chat && !text && MailLogic.safeLink(i.link).isNotEmpty())
+                actions.addView(Ui.button(host, "Open on Gmail's website", "outlined", R.drawable.ic_link) {
+                    if (!GmailSite.open(host, i.link)) host.snack(frame, GmailSite.NO_BROWSER) })
             if (!i.chat && !text && page != null) actions.addView(Ui.button(host, "More choices", "text") { correct(i) }.apply {
                 contentDescription = "More choices: every email from this sender, and a note"
             })

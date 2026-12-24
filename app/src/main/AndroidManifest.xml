@@ -110,7 +110,7 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
-        <!-- 2.0.0: one whole message, and the drafts waiting for him. Both block screenshots. -->
+        <!-- 2.0.0: one whole message, and the drafts waiting for him. Both block screenshots while they may hold a code. -->
         <activity
             android:name=".MailActivity"
             android:exported="false"

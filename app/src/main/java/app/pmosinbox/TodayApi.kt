@@ -111,7 +111,9 @@ class TodayItem(val json: JSONObject) {
     val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }
 
     /** It shows him a sign-in code, or takes a code, a password or a key: kept out of screenshots while it is open. */
-    val private: Boolean = json.optJSONObject("code") != null
+    val private: Boolean by lazy { json.optJSONObject("code") != null || SecretLook.says(listOf(title, brief?.toString().orEmpty(),
+        json.optString("situation"), json.optString("summary"), json.optString("body"), json.optString("context"), json.optString("note"),
+        options.joinToString("\n") { it.optString("label") + "\n" + it.optString("sentence") }).joinToString("\n")) }
 
     companion object {
         private val EMOJI = mapOf("shipping" to "📦", "order" to "🛍️", "receipt" to "🧾", "bill" to "🧾", "newsletter" to "🗞️",

@@ -170,7 +170,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
         buzz(screen.anchor)
-        val mark = Pending(line, clientId, TodayLogic.closes(path, body.optString("action"), body.optString("letter"))).apply { held = true; by = this@CardAnswers; until = SystemClock.uptimeMillis() + UNDO_MS }
+        val mark = Pending(line, clientId, TodayLogic.closes(path, body.optString("action"), body.optString("letter"),
+            TodayApi.list(item.optJSONArray("options")).firstOrNull { it.optString("letter") == body.optString("letter") }?.optString("label").orEmpty())).apply { held = true; by = this@CardAnswers; until = SystemClock.uptimeMillis() + UNDO_MS }
         pending[key] = mark
         mine[clientId] = System.currentTimeMillis()
         screen.leave(key)

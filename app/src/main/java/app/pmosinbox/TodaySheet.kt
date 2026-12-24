@@ -60,6 +60,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val undone = HashSet<String>()
     private val secretBoxes = HashSet<String>()
     private val acts = ActionSheet(host, object : ActionSheet.Where {
+        override val page get() = "today"
         override val anchor: View get() = tab.anchor
         override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
         override fun changed() = redraw()

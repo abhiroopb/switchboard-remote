@@ -59,6 +59,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     private val searchSoon = Runnable { find(box.text.toString().trim()) }
 
     private val acts = ActionSheet(host, object : ActionSheet.Where {
+        override val page get() = "handled"
         override val anchor: View get() = tab.anchor
         override val stale get() = old && problem.isEmpty() && !host.outbox.unreachable()   // out of reach: held, as on Today
         override fun changed() = draw()
@@ -151,7 +152,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     /** It opens nothing yet: the laptop hasn't filed it, and its card still has the buttons he just used. */
     private fun justNow(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
         val done = TodayItem(JSONObject(item.json.toString()).put("tier", "handled").put("buttons", org.json.JSONArray()).put("work", JSONObject()))
-        return tab.rowView(done, tone, on, "Done just now").apply { setOnClickListener(null); isClickable = false }
+        return tab.rowView(done, tone, on, if (tab.saving(item)) "Saving…" else "Done just now").apply { setOnClickListener(null); isClickable = false }
     }
 
     private fun row(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {

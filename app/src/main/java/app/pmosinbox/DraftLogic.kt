@@ -80,17 +80,67 @@ object MailLogic {
 
 /**
  * Whether words on screen may hold a sign-in code, a password or a key. The laptop hides them where they stand, but no
- * mask knows every shape, so an email or an alert that names one beside something that could be it, or where one was hidden,
- * stays out of screenshots. Everything else can be pictured (Abhi, Thu Dec 24 2026).
+ * mask knows every shape, so words that still seem to hold one stay out of screenshots. Everything else can be pictured
+ * (Abhi, Thu Dec 24 2026). The words are a stranger's and this runs as a card opens, so every repeat below is bounded and
+ * the time grows with the length alone (both reviews).
  */
 object SecretLook {
-    private const val NAME = "(?:pass(?:word|code|phrase)s?|pin|otp|(?:api|access|secret|private|licen[cs]e|product|recovery|security) keys?|token|" +
-        "(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your|the|this|enter|use) codes?|codes?(?= ?(?:is|are|:|\\d)))"
-    // Something with a digit in it, at least four long, that is no year, amount, date or time.
-    private const val VALUE = "(?<![\\w$€£.,/:-])(?!(?:19|20)\\d\\d\\b)(?=[\\w!#@%&*+=-]*\\d)[\\w!#@%&*+=-]{4,}(?![\\w/:%]|[.,]\\d)|\\b\\d{2,4}[ -]\\d{2,4}\\b"
-    private val NEAR = Regex("\\b$NAME\\b[\\s\\S]{0,60}?(?:$VALUE)|(?:$VALUE)[\\s\\S]{0,60}?\\b$NAME\\b", RegexOption.IGNORE_CASE)
-    private val SAID = Regex("\\bpass(?:word|code|phrase)\\s*(?:[:=]|is\\s|\\n)\\s*\\S|\\buser(?:name|[ -]?id)?\\b[^\\n]{1,60}\\bpass(?:word|code)\\s+\\S", RegexOption.IGNORE_CASE)
-    fun holds(words: String): Boolean = "[code hidden]" in words || "[hidden]" in words || SAID.containsMatchIn(words) || NEAR.containsMatchIn(words)
+    private const val PASS = "(?:pass(?:word|code|phrase)s?|passwd|pwd)"
+    private const val NOT_A_CODE = "(?<!zip |post |postal |area |error |promo |discount |coupon |voucher |status |country |dress |source )"
+    /** One said outright: its name, then the thing itself. */
+    private val SAID = listOf(
+        "\\b(?:$PASS|pass)[ \\t]{0,3}[:=][ \\t\\n]{0,6}\\S",
+        "\\b$PASS[ \\t]{1,3}is[ \\t]{1,3}(?!(?:now|not|being|about|required|incorrect|wrong|changed|case|at|no|the|a|an|too|set|reset|updated|expired|expiring|due|safe|still)\\b)\\S",
+        "(?m)^[ \\t]{0,6}(?:(?:new|temporary|your|current) ){0,2}$PASS[ \\t]{0,3}\\n[ \\t\\n]{0,6}\\S{3,64}[ \\t]{0,3}$",
+        "\\buser(?:name|[ -]?id)?[ \\t:]{1,3}(?!(?:or|and)\\b)\\S{2,40}[ \\t,;]{1,4}$PASS[ \\t:]{1,3}\\S{3}",
+        "\\b$NOT_A_CODE(?:codes?|pin|otp)[ \\t]{0,3}(?:is|are|:|=)[ \\t\\n]{0,6}\\d{3,10}\\b",
+        "\\b$NOT_A_CODE(?:codes?|pin|otp|cvv|cvc)[ \\t\\n#-]{1,4}(?!(?:19|20)\\d\\d\\b)\\d{3,10}\\b",
+        "\\b$NOT_A_CODE(?:codes?|pin|otp)[ \\t]{0,3}(?:is|are|:|=)[ \\t\\n]{0,6}(?-i:(?=[A-Z0-9-]{4,40}\\b)[A-Z0-9]{2,12}(?:-[A-Z0-9]{2,12}){0,5})\\b",
+        "\\b(?:enter|use|type)[ \\t\\n]{1,3}\\d[\\d -]{2,8}\\d[ \\t\\n]{1,3}(?:to|as|when|on|at|in)\\b",
+        "\\b(?:recovery|seed|secret|backup)[ \\t]{1,3}(?:phrase|words)[ \\t]{0,3}(?::|is\\b|\\n)",
+        "\\bkeys?[ \\t]{0,3}(?::|=|is\\b)[ \\t\\n]{0,6}(?=\\S{0,63}\\d)\\S{6,64}",
+        "\\b(?:$PASS|codes?|pin|otp|keys?|token|phrase)\\b[^\\n]{0,40}\\n{0,3}[^\\n]{0,10}\\[hidden]").map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    private val CODE = Regex("\\b(?:pin|otp|(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your) codes?)\\b",
+        RegexOption.IGNORE_CASE)
+    private val WORD = Regex("\\b(?:$PASS|token|(?:api|access|secret|private|licen[cs]e|product|activation|recovery|security|wi-?fi) keys?)\\b", RegexOption.IGNORE_CASE)
+    private val PIECE = Regex("\\S{4,80}")
+    private val PAIR = Regex("(?<![\\d$€£.,/:-])\\d{2,4}[ -]\\d{2,4}(?![\\d/:%-])")
+    private val YEAR = Regex("(?:19|20)\\d\\d")
+    private val PLAIN = Regex("\\d{1,4}(?:st|nd|rd|th|am|pm|hrs?|mins?|gb|mb|km|kg|x)", RegexOption.IGNORE_CASE)
+    private const val EDGE = ".,;:!?()\"'<>[]*_"
+    private const val AWAY = 60
+    private const val MOST = 60_000
+
+    /** One is said outright. For cards, drafts and what he writes, where a name and a number often share a line. */
+    fun says(words: String): Boolean = words.take(MOST).let { w -> "[code hidden]" in w || SAID.any { it.containsMatchIn(w) } }
+
+    /** `says`, or something shaped like one stands near its name. For an email or an alert, which a stranger wrote. */
+    fun holds(words: String): Boolean = says(words) || near(words.take(MOST))
+
+    private fun near(w: String): Boolean {
+        val codes = CODE.findAll(w).map { it.range }.toList()
+        val names = (codes + WORD.findAll(w).map { it.range }).sortedBy { it.first }
+        if (names.isEmpty()) return false
+        // Digits alone are a code only near a code's name: a password is near an order number in many ordinary emails.
+        val pieces = PIECE.findAll(w).filter { value(it.value) }.map { it.range to it.value.none { c -> c.isLetter() } } +
+            PAIR.findAll(w).map { it.range to true }
+        return pieces.any { (at, digits) -> beside(if (digits) codes else names, at) }
+    }
+
+    private fun value(piece: String): Boolean {
+        val p = piece.trim { it in EDGE }
+        return p.length in 4..64 && p.any { it.isDigit() } && p.all { it.isLetterOrDigit() || it in "!#@%&*+=_-" } &&
+            !p.endsWith('%') && !YEAR.matches(p) && !PLAIN.matches(p)
+    }
+
+    /** Whether any of `names`, in order, ends or starts within AWAY of `at`. */
+    private fun beside(names: List<IntRange>, at: IntRange): Boolean {
+        var lo = 0
+        var hi = names.size
+        while (lo < hi) { val mid = (lo + hi) / 2; if (names[mid].last < at.first - AWAY) lo = mid + 1 else hi = mid }
+        return lo < names.size && names[lo].first <= at.last + AWAY
+    }
 }
 
 object DraftLogic {

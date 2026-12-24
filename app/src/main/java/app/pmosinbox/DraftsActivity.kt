@@ -132,6 +132,7 @@ class DraftsActivity : LockedActivity() {
     private fun draw() {
         drawn = true
         list.removeAllViews()
+        secureMail(this, Api.preview == null && (SecretLook.says(typed) || drafts.any { SecretLook.says(it.subject + "\n" + it.body + "\n" + it.note) }))
         if (drafts.isEmpty()) {
             list.addView(muted("No drafts are waiting."))
             return

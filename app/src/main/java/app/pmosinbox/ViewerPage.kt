@@ -22,6 +22,16 @@ object ViewerPage {
         try { java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8") == "ref" } catch (e: Exception) { return false }
     } == 1
 
+    /** Whether an email's own page (card_page.py) may hold a code, a password or a key. His notes and reports never count. */
+    fun mayHold(path: String, page: ByteArray): Boolean {
+        val ref = try { java.net.URLDecoder.decode(path.substringAfter("ref=", "").substringBefore('&'), "UTF-8") } catch (e: Exception) { "" }
+        if (!ref.startsWith("pm-os:card:mail:")) return false
+        val words = String(page).substringAfter("</style>").replace(TAG, "\n").replace("&#x27;", "'").replace("&quot;", "\"").replace("&amp;", "&")
+        return SecretLook.holds(words.replace(GAPS, "\n"))
+    }
+    private val TAG = Regex("<[^<>]{0,2000}>")
+    private val GAPS = Regex("\\n[ \\t\\n]{0,200}")
+
     /** An address without its fragment: a jump inside a note stays the same page. */
     fun key(url: String): String = url.substringBefore('#')
 }

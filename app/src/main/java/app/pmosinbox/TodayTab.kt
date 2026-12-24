@@ -341,6 +341,9 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun justDone(): List<TodayItem> = items.filter { i -> i.row.tier in TodayLogic.PAGE &&
         (ActionSheet.hides(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
 
+    /** One of those is still on its way to the laptop. */
+    fun saving(i: TodayItem): Boolean = ActionSheet.saving(i.key) || i.row.covers.any { answers.pending[it]?.accepted == false }
+
     /** Something here changed by a tap: every part of the page again. */
     fun redraw() { if (last != null) draw() }
 

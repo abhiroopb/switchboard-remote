@@ -50,12 +50,6 @@ class MailActivity : LockedActivity() {
         setContentView(root)
     }
 
-    private var holds = false
-    override fun onStart() {
-        super.onStart()
-        if (holds) blockScreenshots(this)   // applyRecents clears the flag on older Android while the lock is off
-    }
-
     override fun onUnlockedContent() {
         if (loaded) return
         loaded = true
@@ -68,11 +62,11 @@ class MailActivity : LockedActivity() {
         box.addView(MailParts.muted(this, pal, 1f, MailParts.LOADING))
         Thread {
             val (whole, why) = MailLogic.read(api, key, title)
+            val holds = whole != null && SecretLook.holds(whole.title + "\n" + whole.body)
             runOnUiThread {
                 if (isDestroyed || mine != seq) return@runOnUiThread
                 box.removeAllViews()
-                holds = whole != null && SecretLook.holds(whole.title + "\n" + whole.body)
-                if (holds) blockScreenshots(this)
+                secureMail(this, holds)   // before its words are drawn
                 if (whole != null) MailParts.show(this, pal, 1f, box, whole, heading = whole.title)
                 else MailParts.failed(this, pal, 1f, box, why, site) { load() }
             }

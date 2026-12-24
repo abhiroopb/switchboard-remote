@@ -181,12 +181,14 @@ object TodayLogic {
 
     /** Whether a finished item still stays off its page. `takenAgo` is how long since the laptop saved it, null while it
      *  saves. A list that is still on its way may carry the old one, so that counts for a minute, and never for an item that
-     *  changed since. */
-    fun hides(tapped: String, now: String, takenAgo: Long?): Boolean = tapped == now && (takenAgo == null || takenAgo < AnswerLogic.TAKEN_MS)
+     *  changed since. `there` is whether this row is on the side it left: the laptop keeps an item's version when it moves to
+     *  Handled or back, so a row on the other side is the news itself (code review). */
+    fun hides(tapped: String, now: String, there: Boolean, takenAgo: Long?): Boolean = there && tapped == now && (takenAgo == null || takenAgo < AnswerLogic.TAKEN_MS)
 
-    /** An answer after which the item is done with, so Handled can show it at once. */
-    fun closes(path: String, action: String, letter: String): Boolean =
-        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() || action in setOf("done", "not_needed", "dismiss")
+    /** An answer after which the item is done with, so Handled can show it at once. `label` is the option's: a reminder's
+     *  Snooze and Not yet keep it on. */
+    fun closes(path: String, action: String, letter: String, label: String = ""): Boolean =
+        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() && label.trim().lowercase() !in setOf("snooze", "not yet", "later") || action in setOf("done", "not_needed", "dismiss")
 
     private val ACTION = Regex("^[a-z][a-z0-9-]{1,23}$")
 
