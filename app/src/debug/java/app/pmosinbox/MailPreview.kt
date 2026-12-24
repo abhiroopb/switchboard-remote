@@ -57,6 +57,8 @@ object MailPreview {
     fun get(path: String, app: android.content.Context): JSONObject = when {
         path.startsWith("/api/today/sen") -> look(app, path)
         path.startsWith(DraftLogic.LIST) -> drafts()
+        // An email takes a moment, so "loading" shows, and with no laptop it fails, so "try again" does.
+        variant(app).also { Thread.sleep(1500) } == "offline" -> throw java.net.ConnectException("preview: no laptop")
         path.contains("hidden") -> JSONObject().put("ok", true).put("title", "A money notice").put("who", "").put("when", "2026-12-21T09:10:00+00:00")
             .put("body", "").put("link", "https://mail.google.com/mail/u/0/#all/0000000000000002")
             .put("hidden", "This looks like bank, sign-in or other private mail, so it isn't shown here. Open it in Gmail to read it.")

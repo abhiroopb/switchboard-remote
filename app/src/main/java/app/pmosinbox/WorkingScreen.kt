@@ -28,13 +28,19 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
     private var asked = 0
     private val again = Runnable { ask() }
 
-    private var onScreen = false
     private var holds = false
 
-    fun shown() { onScreen = true; guard(); ask() }
-    fun hidden() { onScreen = false; guard(); asked++; view.removeCallbacks(again) }
-    /** Out of screenshots while a line here may hold a code, as on the cards themselves. */
-    private fun guard() = host.secureMail(this, onScreen && holds && Api.preview == null)
+    init {
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = guard()
+            override fun onViewDetachedFromWindow(v: View) = host.secureMail(this@WorkingScreen, false)
+        })
+    }
+
+    fun shown() = ask()
+    fun hidden() { asked++; view.removeCallbacks(again) }
+    /** Out of screenshots while a line here may hold a code, as on the cards themselves. Going to the background keeps it. */
+    private fun guard() = host.secureMail(this, view.isAttachedToWindow && holds && Api.preview == null)
 
     fun ask() {
         val mine = ++asked
@@ -77,7 +83,7 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
                 val waits = if (job.optString("state") == "blocked") "Waiting on an answer from you" else "Running"
                 val since = TodayLogic.since(TodayApi.time(job.optString("started_at")), now, tab.zone, tab.h24)
                 val under = listOf(job.optString("description").trim(), if (since.isEmpty()) waits else "$waits, $since").filter { it.isNotEmpty() }.joinToString("\n")
-                tab.rowView(i, tone, on, under, lines = 3).apply { setOnClickListener { host.openJob(job, view) } }
+                tab.rowView(i, tone, on, under, lines = 3).apply { contentDescription = "${i.title}. $under"; setOnClickListener { host.openJob(job, view) } }
             }, tab.gap())
         }
         if (jobs == null) list.addView(tab.plain(if (problem) "The laptop couldn't list the bigger jobs. Pull down to try again." else "Loading the bigger jobs…"), TodayLook.wide())

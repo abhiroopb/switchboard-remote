@@ -97,7 +97,26 @@ class NudgesTab(private val host: MainActivity) : Tab {
 
     private val scale get() = host.prefs.textPercent / 100f
 
+    /** Out of screenshots while the open card, or any row or text drawn here, may hold a code. It goes by what is on screen,
+     *  so going to the background keeps it and leaving the tab ends it (the check of dc9f7e9). */
+    private var cardHolds = false
+    private var rowsHold = false
+    private var drawn = ""
+    private val looks = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        val now = StringBuilder().also { words(frame, it) }.toString()
+        if (now != drawn) { drawn = now; rowsHold = now.chunked(50_000).any { SecretLook.says(it) }; guard() }
+    }
+    private fun guard() = host.secureMail(this, frame.isAttachedToWindow && (cardHolds || rowsHold) && Api.preview == null)
+    private fun words(v: View, to: StringBuilder) {
+        if (v is TextView) to.append(v.text).append('\n')
+        else if (v is ViewGroup) for (i in 0 until v.childCount) words(v.getChildAt(i), to)
+    }
+
     init {
+        frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnGlobalLayoutListener(looks); guard() }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnGlobalLayoutListener(looks); host.secureMail(this@NudgesTab, false) }
+        })
         val col = Ui.vbox(host)
         note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
         note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -130,7 +149,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         detail?.draw()   // a whole-email read cut off by hidden() starts again if Details is open
     }
 
-    override fun hidden() { poller.stop(); page?.stop(); detail?.stop(); host.secureMail(this, false) }
+    override fun hidden() { poller.stop(); page?.stop(); detail?.stop() }
     override fun reconnect() { poller.stop(); poller.start(); page?.load(reset = true) }
     override fun textSizeChanged() { last?.let { draw(it) }; page?.draw(); detail?.draw() }
 
@@ -917,7 +936,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
 
     private fun closeDetail(d: Detail) {
         d.stop()
-        host.secureMail(this, false)
+        cardHolds = false
+        guard()
         (d.root.parent as? ViewGroup)?.removeView(d.root)
         if (detail === d) detail = null
         page?.root?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -1003,7 +1023,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val brief = i.brief ?: BriefCard.of(i.title.ifBlank { "An email" }, i.summary.ifBlank { if (i.pending) "Reading it from Gmail…" else "" },
                 listOf(NudgesLogic.itemLine(i)), "", "", i.meta) ?: BriefCard.Brief(title = i.title)
             // A stranger's words, so out of screenshots while they may hold a code, set before they are drawn (security recheck).
-            host.secureMail(this@NudgesTab, Api.preview == null && SecretLook.holds(listOf(i.title, i.summary, brief.toString(), body).joinToString("\n")))
+            cardHolds = SecretLook.holds(listOf(i.title, i.summary, brief.toString(), body).joinToString("\n"))
+            guard()
             val held = if (i.chat) null else heldFor(i.id)
             val text = NudgesLogic.isText(i.id)
             // A text with no answer yet has no "Looks right" option, so nothing shows as chosen.
