@@ -30,6 +30,18 @@ object ListGroups {
         return items.groupBy { i -> at(i).takeIf { it > 0 }?.let { dayName(day(it, zone), today) } ?: EARLIER }.toList()
     }
 
+    /** One group on the page. `named` is one the laptop named, which opens and closes. */
+    data class Part<T>(val name: String, val rows: List<T>, val named: Boolean = false, val collapsed: Boolean = false)
+
+    /** The laptop's own groups, in the order their first rows came, then `rest` for the rows it named none for. So both
+     *  pages can be regrouped from the laptop, and one that sends no heading looks as it always did. */
+    fun <T> parts(items: List<T>, heading: (T) -> String, collapsed: (T) -> Boolean, rest: (List<T>) -> List<Pair<String, List<T>>>): List<Part<T>> {
+        val (named, plain) = items.partition { heading(it).isNotBlank() }
+        return named.groupBy { heading(it).trim().take(HEADING_MAX) }.map { (n, rows) -> Part(n, rows, named = true, collapsed = collapsed(rows.first())) } +
+            rest(plain).map { (n, rows) -> Part(n, rows) }
+    }
+    private const val HEADING_MAX = 80
+
     private fun dayName(d: LocalDate, today: LocalDate): String = when {
         !d.isBefore(today) -> "Today"   // a laptop clock a minute ahead is still today
         d == today.minusDays(1) -> "Yesterday"

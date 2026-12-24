@@ -1,8 +1,6 @@
 package app.pmosinbox
 
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -66,7 +64,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
         override fun changed() = redraw()
         override fun ask() = tab.ask()
+        override fun left(i: TodayItem) { answered(i.key); tab.redraw() }
+        override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
     })
+    private val mail = MailPane(host)
     private var secure = false
 
     val open: Boolean get() = item != null
@@ -131,7 +132,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     fun back(): Boolean { if (item == null) return false; close(); return true }
 
-    /** Codes, approvals and mail stay out of screenshots while they are open. The preview's are invented. Set again at
+    /** A card that shows or takes a code, a password or a key stays out of screenshots while it is open, and no other card
+     *  does (Abhi, Thu Dec 24 2026). The preview's are invented. Set again at
      *  every draw and every return to the tab, since the app lock's own rule can clear the flag on older phones. */
     private fun guard(on: Boolean) {
         if (Api.preview != null) return
@@ -168,7 +170,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     fun redraw() { if (item != null) build() }
 
     /** The laptop answered: a full text that failed to load gets another try. */
-    fun reached() { val i = item ?: return; if (wholeFailed.remove(i.key)) { fetchWhole(i); build() } }
+    fun reached() { val i = item ?: return; mail.reached(); if (wholeFailed.remove(i.key)) { fetchWhole(i); build() } }
 
     /** The page has a new list: keep the open item true to it, and never take away one he is typing on. */
     fun follow() {
@@ -292,11 +294,14 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             i.row.tier == TodayLogic.Tier.HANDLED || i.row.tier == TodayLogic.Tier.WORKING -> sideButtons(i, tone, foot)
             else -> readButtons(i, tone, box, foot)
         }
-        folds(i, box)
         // At large sizes, and with the phone on its side, the buttons scroll with the words, so none is ever cut off.
         val flows = large || short
         drawnShort = short
+        // The email comes after every button in the scrolling part, so its arrival moves none of them down.
+        if (!flows) email(i, box)
+        folds(i, box)
         if (flows && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
+        if (flows) email(i, box)
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
         scroll = ScrollView(host).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -418,8 +423,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             .ifBlank { "The laptop is not waiting for a code now." }))
         val did = i.json.optJSONObject("did")?.optString("what").orEmpty()
         if (did.isNotBlank() && did.trimEnd('.') != about(i)) box.addView(fact("Nudges: $did"))
-        if (i.message.isNotEmpty()) box.addView(linkRow("✉️", "Read the whole ${i.source.lowercase()}", tone) { openMessage(i) },
-            TodayLook.wide(Ui.dp(host, 16)))
+        ActionSheet.doing(i.key)?.let { box.addView(fact(it).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }) }
         tab.answers.cardPictures(i.json, pal, scale)?.let { box.addView(it, TodayLook.wide(Ui.dp(host, 4))) }
         for (l in i.links) {
             val label = TodayLogic.linkLabel(l.optString("label"), l.optString("url"))
@@ -645,14 +649,12 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         movementMethod = android.text.method.LinkMovementMethod.getInstance()
     }
 
-    /** The whole message behind the item, on its own screen. */
-    private fun openMessage(i: TodayItem) {
-        try {
-            host.startActivity(Intent().setClassName(host, "app.pmosinbox.MailActivity").putExtra("key", i.message).putExtra("source", i.source))
-        } catch (e: ActivityNotFoundException) {
-            val url = i.json.optString("link")
-            if (url.startsWith("https://")) host.openLink(url) else host.snack(tab.anchor, "The whole message isn't on the phone yet.")
-        }
+    /** The whole message behind the item. It loads by itself (MailPane). */
+    private fun email(i: TodayItem, box: LinearLayout) {
+        if (i.message.isEmpty()) return
+        box.addView(Ui.text(host, "The whole ${i.source.lowercase()}", 17f * scale, ink, bold = true).apply {
+            setPadding(0, Ui.dp(host, 20), 0, 0); ViewCompat.setAccessibilityHeading(this, true) })
+        box.addView(mail.view(i.message, i.title, i.json.optString("link"), pal, scale) { settle() }, TodayLook.wide())
     }
 
     // --- typed and spoken words ---------------------------------------------------------------------------------------------------

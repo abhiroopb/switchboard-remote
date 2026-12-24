@@ -228,7 +228,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val settles = AlertTap.settles(savedOnly, heardAt, host.alerts.since)
         val item = items.firstOrNull { it.key == key && (settles || !AlertTap.wide(a)) }
             ?: return if (settles) AlertTap.Found.ABSENT else AlertTap.Found.UNKNOWN
-        if (item.row.key in answers.pending) return AlertTap.Found.ANSWERED
+        if (item.row.key in answers.pending || ActionSheet.hides(item)) return AlertTap.Found.ANSWERED
         sheet.open(item)
         return AlertTap.Found.OPENED
     }
@@ -240,7 +240,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             else TapTarget.pick(items.map { TapTarget.Card(it.key, it.json.optString("task_id")) }, pushed) ?: pushed
         briefing?.takeIf { it.key == key && n.action == "open" }?.let { openBriefing(it); return }
         val item = items.firstOrNull { it.key == key } ?: items.firstOrNull { key in it.row.covers }
-        if (item == null || item.row.key in answers.pending) {
+        if (item == null || item.row.key in answers.pending || ActionSheet.hides(item)) {
             if (n.alert != null) host.alerts.open(n.alert) else host.snack(frame, TapTarget.goneLine(pushed))
             return
         }
@@ -334,7 +334,15 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** Everything answered, held or put off from here, by any key it goes by. */
-    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys + putOff
+    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys + putOff +
+        items.filter { ActionSheet.hides(it) }.map { it.key }
+
+    /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
+    fun justDone(): List<TodayItem> = items.filter { i -> i.row.tier in TodayLogic.PAGE &&
+        (ActionSheet.hides(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
+
+    /** Something here changed by a tap: every part of the page again. */
+    fun redraw() { if (last != null) draw() }
 
     private var counting = false
     private var countedFor = -1
@@ -501,6 +509,26 @@ class TodayTab(private val host: MainActivity) : Tab {
             if (count > 0) addView(countView(count, tone), TodayLook.wrap().apply { marginStart = Ui.dp(host, 8) })
         }, TodayLook.wide())
         addView(cards(items, row), TodayLook.wide())
+    }
+
+    /** Groups he opened or closed himself, by page and name. In memory, until the app starts again. */
+    private val groupsOpen = HashMap<String, Boolean>()
+
+    /** A group on Later or Handled. One the laptop named opens and closes with a tap on its heading. */
+    fun part(page: String, p: ListGroups.Part<TodayItem>, count: Int, tone: TodayLook.Tone,
+             row: (TodayItem, android.graphics.drawable.GradientDrawable) -> View): View {
+        val key = "$page ${p.name}"
+        val open = !p.named || (groupsOpen[key] ?: !p.collapsed)
+        val v = group(p.name, count, tone, if (open) p.rows else emptyList(), row) as LinearLayout
+        if (p.named) (v.getChildAt(0) as LinearLayout).apply {
+            addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(TodayLook.chevron(host, quiet).apply { rotation = if (open) -90f else 90f })
+            contentDescription = "${p.name}, ${p.rows.size}. " + if (open) "Open. Tap to close" else "Closed. Tap to open"
+            isClickable = true
+            TodayLook.ripple(this)
+            setOnClickListener { groupsOpen[key] = !open; redraw() }
+        }
+        return v
     }
 
     private fun countView(n: Int, tone: TodayLook.Tone) = Ui.text(host, "$n", 14f * scale, tone.word, bold = true).apply {

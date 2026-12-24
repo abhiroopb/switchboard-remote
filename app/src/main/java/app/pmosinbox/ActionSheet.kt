@@ -1,5 +1,6 @@
 package app.pmosinbox
 
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import org.json.JSONObject
@@ -23,6 +24,10 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         fun changed()
         /** Ask the laptop for the list again. */
         fun ask()
+        /** This tap finished the item, so it leaves its page now. */
+        fun left(i: TodayItem)
+        /** It was not saved after all: the item is on its page again, with why. */
+        fun back(i: TodayItem, line: String)
     }
 
     /** One of the laptop's buttons. `ask` is called when it needs his words first. */
@@ -53,9 +58,14 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         // The screen may be built again (dark mode) or closed before the reply. His words are still kept: held, or back in
         // their draft, which the next screen reads. Only the messages need a screen (code review).
         fun tell(line: String) { if (!host.isFinishing && !host.isDestroyed) host.snack(where.anchor, line) }
-        fun no(line: String) { back(); tell(line) }
+        val leaves = !undoing && TodayLogic.leaves(b.id, text.isNotEmpty(), i.row.tier == TodayLogic.Tier.HANDLED)
+        fun no(line: String) {
+            back()
+            if (gone[i.key]?.version == i.version && gone.remove(i.key) != null && !host.isFinishing && !host.isDestroyed) where.back(i, "Not saved. $line")
+            tell(line)
+        }
         if (where.stale) { no(InboxCache.WAIT_FOR_LIVE); return }
-        if (tag in busy) { back(); return }
+        if (tag in busy || (!undoing && hides(i))) { back(); return }
         if (heldAlready(i, b, text)) { no("That already waits on the phone. It goes when the laptop is back."); return }
         CardAnswers.buzz(where.anchor)
         val tap = CardAnswers.now(host)
@@ -76,13 +86,15 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         // Words keep their place behind what already waits. A button never waits, so only a laptop out of reach stops it.
         if (if (text.isEmpty()) host.outbox.unreachable() else host.outbox.holdFirst()) { away(asked = false); return }
         busy.add(tag)
-        where.changed()
-        host.snack(where.anchor, "${b.label}…")
+        // The card answers the tap now, and the saving goes on behind it.
+        if (leaves) { gone[i.key] = Gone(i.version); where.left(i) } else { doing[i.key] = "${b.label}: on its way"; where.changed() }
+        host.snack(where.anchor, if (leaves) "${b.label}. Saving it now." else "${b.label}…")
         Thread {
             val (code, json) = try { host.api.postJson(TodayApi.ACTION, CardAnswers.timed(host, TodayApi.ACTION, body, tap), timeoutS = 30) }
                 catch (e: Api.Unpaired) { -1 to JSONObject() } catch (e: Exception) { 0 to JSONObject() }
             host.runOnUiThread {
                 busy.remove(tag)
+                doing.remove(i.key)
                 val said = TodayApi.said(json)
                 val undo = TodayLogic.Button(json.optString("undo"), json.optString("undo_label").ifBlank { "Undo" })
                 when {
@@ -95,6 +107,7 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
                         run(i, undo, "", undoing = true) }
                     else -> tell(said.ifBlank { "Done: ${b.label}." })
                 }
+                if (code in 200..299) { if (undoing) gone.remove(i.key) else gone[i.key]?.takenAt = SystemClock.elapsedRealtime() }
                 if (host.isFinishing || host.isDestroyed) return@runOnUiThread
                 where.changed()
                 where.ask()
@@ -102,8 +115,17 @@ class ActionSheet(private val host: MainActivity, private val where: Where) {
         }.start()
     }
 
-    private companion object {
+    companion object {
         /** Buttons on their way, for the whole app: a screen built again must not send one a second time. Main thread. */
-        val busy = HashSet<String>()
+        private val busy = HashSet<String>()
+
+        private class Gone(val version: String) { var takenAt = 0L }
+        /** Items a tap finished, until the laptop's list says so too. In memory, for the whole app. Main thread. */
+        private val gone = HashMap<String, Gone>()
+        /** What a tap is doing to an item that stays, by its key. */
+        private val doing = HashMap<String, String>()
+        fun doing(key: String): String? = doing[key]
+        fun hides(i: TodayItem): Boolean = gone[i.key]?.let { g ->
+            TodayLogic.hides(g.version, i.version, if (g.takenAt == 0L) null else SystemClock.elapsedRealtime() - g.takenAt) } ?: false
     }
 }

@@ -171,6 +171,23 @@ object TodayLogic {
      *  "That was me" is his answer and one stray tap must not give it (security review). */
     fun handledMain(buttons: List<Button>): Button? = if (asksWho(buttons)) null else buttons.firstOrNull()?.takeIf { it.id != ELSE && it.asks.isEmpty() }
 
+    /** The laptop's buttons that finish an item by themselves, and those that take one off Handled. */
+    private val ENDS = setOf("was-me", "mine", "expected", "always-fine")
+    private val RETURNS = setOf("reopen", "unread")
+
+    /** Whether the item leaves its page at the tap, before the laptop has saved it (Abhi, Thu Dec 24 2026: "When I clicked
+     *  handled it didn't do anything for a few seconds. Just showed me the toast"). It comes back when saving fails. */
+    fun leaves(id: String, typed: Boolean, handled: Boolean): Boolean = !typed && id in (if (handled) RETURNS else ENDS)
+
+    /** Whether a finished item still stays off its page. `takenAgo` is how long since the laptop saved it, null while it
+     *  saves. A list that is still on its way may carry the old one, so that counts for a minute, and never for an item that
+     *  changed since. */
+    fun hides(tapped: String, now: String, takenAgo: Long?): Boolean = tapped == now && (takenAgo == null || takenAgo < AnswerLogic.TAKEN_MS)
+
+    /** An answer after which the item is done with, so Handled can show it at once. */
+    fun closes(path: String, action: String, letter: String): Boolean =
+        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() || action in setOf("done", "not_needed", "dismiss")
+
     private val ACTION = Regex("^[a-z][a-z0-9-]{1,23}$")
 
     /** The card's own actions that fit on its page. Done and the ways to put a step off are only for his steps: a card

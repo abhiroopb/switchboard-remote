@@ -51,7 +51,7 @@ object NudgesLogic {
                     /** 1.9.1: the card shape, its options, whether the whole email can be read here, his last words. */
                     val brief: BriefCard.Brief? = null, val options: List<Option> = emptyList(),
                     val readable: Boolean = false, val answered: String = "", val chat: Boolean = false,
-                    /** The desktop Gmail address for the email (nudge_tab.gmail_links), handed to the Gmail app. */
+                    /** The desktop Gmail address for the email (nudge_tab.gmail_links). Nothing opens it. */
                     val webLink: String = "")
     /** One option on a nudge's card: what he can tap, and in one line what it does. */
     data class Option(val key: String, val label: String, val outcome: String)
@@ -204,7 +204,7 @@ object NudgesLogic {
     fun heldTitle(clear: Boolean, wantName: String): String =
         "Nudges · " + if (clear) "Remove Wrong mark" else "Wrong: ${wantName.ifBlank { "a change" }}"
 
-    /** The one Gmail host "Open in Gmail" hands on. */
+    /** The one Gmail host an email's web address may name (GmailSite). */
     fun gmailLink(scheme: String?, host: String?): Boolean = scheme == "https" && host == "mail.google.com"
 
     // --- 1.9.1: the card, his own words, sources (rt-56f1e0e8b09b) -------------------------------------------------
@@ -281,18 +281,14 @@ object NudgesLogic {
         else -> n.dropLast(1).joinToString(", ") + " and " + n.last()
     }
 
-    /** The browser half of "Open in Gmail": any browser but the Gmail app itself or the chooser. The phone's Gmail
-     *  site opens the conversation (nudge_tab.gmail_links). */
+    /** Whether this nudge is an email the laptop can read, so its card shows it and its row carries Open email. A test-set
+     *  card links to one under an id of its own (code review). */
+    fun hasEmail(i: Item): Boolean = !i.chat && MAIL_ID.matches(i.id) && MailLogic.safeLink(i.link).isNotEmpty()
+    private val MAIL_ID = Regex("(done-)?[0-9a-f]{8,24}")
+
+    /** Any browser but the Gmail app itself or the chooser (GmailSite). */
     fun gmailInBrowser(pkg: String?): Boolean = pkg != null && pkg != GMAIL_APP && pkg != "android"
     const val GMAIL_APP = "com.google.android.gm"
-
-    /** What "Open in Gmail" hands the Gmail app first (Abhi asked for the app, rt-c287ac448c12): the desktop address
-     *  for the email, the form Gmail's own links take, else the phone address. Gmail documents no way in to one
-     *  thread, so the app may show its inbox. "Open in browser" on the card is the sure path. Empty: no Gmail link. */
-    fun gmailAppLink(link: String, webLink: String): String = listOf(webLink, link).firstOrNull {
-        val u = runCatching { java.net.URI(it) }.getOrNull()
-        u != null && gmailLink(u.scheme, u.host)
-    }.orEmpty()
 
     /** The chats heading: "WhatsApp and Messages · 2". */
     fun chatsTitle(n: Int): String = "WhatsApp and Messages · $n"

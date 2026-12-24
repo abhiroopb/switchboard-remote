@@ -63,7 +63,6 @@ class DraftsActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MailActivity.blockScreenshots(this)
         api = Api(prefs)
         pal = Palette(this)
         openId = edit.on?.id?.takeIf { typing.isNotEmpty() } ?: intent.getStringExtra(ID).orEmpty()
@@ -87,11 +86,6 @@ class DraftsActivity : LockedActivity() {
         }
         setContentView(root)
         onBackPressedDispatcher.addCallback(this, back)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        MailActivity.blockScreenshots(this)
     }
 
     override fun onUnlockedContent() {

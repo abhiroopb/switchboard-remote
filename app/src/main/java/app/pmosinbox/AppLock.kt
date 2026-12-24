@@ -218,9 +218,12 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     /** What is open on this screen must stay out of screenshots (TodaySheet, InboxTab). */
-    val contentSecure: Boolean get() = cardSecure || alertSecure
+    val contentSecure: Boolean get() = cardSecure || alertSecure || mailSecure.isNotEmpty()
     private var cardSecure = false
     private var alertSecure = false
+    /** The email blocks on screen that may hold a code (MailPane). Each has its own say, whatever card or tab it is in. */
+    private val mailSecure = HashSet<Any>()
+    fun secureMail(who: Any, on: Boolean) { val was = contentSecure; if (on) mailSecure.add(who) else mailSecure.remove(who); secure(was) }
 
     fun secureContent(on: Boolean) { val was = contentSecure; cardSecure = on; secure(was) }
 

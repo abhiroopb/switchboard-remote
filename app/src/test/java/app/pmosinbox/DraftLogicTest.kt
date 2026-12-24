@@ -58,18 +58,16 @@ class DraftLogicTest {
         assertTrue(DraftLogic.said(500, "").contains("Nothing changed"))
     }
 
-    /** The promises that live in the screens themselves: no pictures, no live links, no screenshots, no send. */
+    /** The promises that live in the screens themselves: no pictures, no live links, no send. */
     @Test fun theScreensKeepTheirPromises() {
         val dir = File("src/main/java/app/pmosinbox")
         val mail = File(dir, "MailActivity.kt").readText()
         val drafts = File(dir, "DraftsActivity.kt").readText()
         for (text in listOf(mail, drafts)) {
-            assertTrue(text.contains("blockScreenshots(this)"))
-            assertTrue("again on every return", Regex("onStart\\(\\) \\{\\s+super.onStart\\(\\)\\s+(MailActivity\\.)?blockScreenshots").containsMatchIn(text))
             for (word in listOf("WebView", "Linkify", "Html.", "BitmapFactory", "ACTION_SEND", "/send", "mailto:", "setDraft(", "openFileOutput"))
                 assertFalse(word, text.contains(word))
         }
-        assertTrue(mail.contains("FLAG_SECURE") && mail.contains("TextClassifier.NO_OP") && mail.contains("autoLinkMask = 0"))
+        assertTrue(mail.contains("TextClassifier.NO_OP") && mail.contains("autoLinkMask = 0"))
         val manifest = File("src/main/AndroidManifest.xml").readText()
         for (name in listOf(".MailActivity", ".DraftsActivity"))
             assertTrue(name, Regex("android:name=\"\\$name\"\\s+android:exported=\"false\"").containsMatchIn(manifest))

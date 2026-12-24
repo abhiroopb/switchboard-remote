@@ -44,4 +44,19 @@ class ListGroupsTest {
     @Test fun theHandledRequestCarriesHisWordsSafely() {
         assertEquals("/api/today/handled?offset=50&n=50&search=fern+%26+kettle", TodayApi.handled(50, 50, "fern & kettle"))
     }
+
+    /** CoS, Thu Dec 24 2026: both pages can be regrouped from the laptop, and look as before when it names no group. */
+    @Test fun theLaptopsOwnHeadingsComeFirstAndTheRestKeepTheirDays() {
+        data class R(val id: String, val heading: String = "", val closed: Boolean = false)
+        fun parts(vararg r: R) = ListGroups.parts(r.toList(), { it.heading }, { it.closed }) { rest -> if (rest.isEmpty()) emptyList() else listOf("Today" to rest) }
+        val plain = parts(R("a"), R("b"))
+        assertEquals(listOf("Today"), plain.map { it.name })
+        assertEquals(listOf(false, false), listOf(plain[0].named, plain[0].collapsed))
+        val mixed = parts(R("a"), R("b", "Waiting on others", closed = true), R("c", "At home"), R("d", " Waiting on others "), R("e", "  "))
+        assertEquals(listOf("Waiting on others", "At home", "Today"), mixed.map { it.name })
+        assertEquals(listOf("b", "d"), mixed[0].rows.map { it.id })
+        assertEquals(listOf(true, false, false), mixed.map { it.collapsed })
+        assertEquals(listOf("a", "e"), mixed[2].rows.map { it.id })
+        assertEquals(emptyList<String>(), parts().map { it.name })
+    }
 }

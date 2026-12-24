@@ -47,7 +47,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
     }
 
     /** An answer sent from this device, shown until the laptop's own answer row takes over. */
-    class Pending(val line: String, val clientId: String) {
+    class Pending(val line: String, val clientId: String, /** The item is done with (TodayLogic.closes). */ val closes: Boolean = false) {
         /** The answers object that sent it, and when it was taken. */
         internal var by: CardAnswers? = null
         internal var takenAt = 0L
@@ -170,7 +170,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         val clientId = java.util.UUID.randomUUID().toString().replace("-", "")
         body.put("key", key).put("version", item.optString("version")).put("client_id", clientId)
         buzz(screen.anchor)
-        val mark = Pending(line, clientId).apply { held = true; by = this@CardAnswers; until = SystemClock.uptimeMillis() + UNDO_MS }
+        val mark = Pending(line, clientId, TodayLogic.closes(path, body.optString("action"), body.optString("letter"))).apply { held = true; by = this@CardAnswers; until = SystemClock.uptimeMillis() + UNDO_MS }
         pending[key] = mark
         mine[clientId] = System.currentTimeMillis()
         screen.leave(key)

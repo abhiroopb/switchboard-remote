@@ -67,8 +67,8 @@ object AlertTap {
     fun settles(saved: Boolean, listAt: Long, tappedAt: Long): Boolean = !saved && listAt >= tappedAt
     fun older(a: Alert, closedAt: Long?): Boolean = wide(a) && closedAt != null && closedAt < a.id
 
-    /** Its words stay out of screenshots, as its card does: an approval, an email, or what CoS asks to do. */
-    fun private(a: Alert): Boolean = a.kind == DIALOG || listOf("cd:", "o:", "msg:").any { a.key.startsWith(it) } || a.items.any { private(it) }
+    /** Its words stay out of screenshots, as a code card does, when they may hold a code, a password or a key. */
+    fun private(a: Alert): Boolean = SecretLook.holds(a.title + "\n" + a.body) || a.items.any { private(it) }
 
     fun age(a: Alert, now: Long): Long = if (a.kind == WAITING) Long.MAX_VALUE else now - a.id
 

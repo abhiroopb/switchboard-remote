@@ -94,6 +94,10 @@ class TodayItem(val json: JSONObject) {
         json.optString("stamp").let { if (it.isNotEmpty()) put("stamp", it) }
     }
 
+    /** The group the laptop puts it in on Later and Handled ("" for the page's own), and whether that group starts closed. */
+    val heading: String = json.optString("list_heading")
+    val headingClosed: Boolean = json.optBoolean("list_collapsed")
+
     /** Still on his list, on the page or in Later. */
     val open: Boolean = row.tier in TodayLogic.PAGE || row.tier == TodayLogic.Tier.LATER
 
@@ -106,8 +110,8 @@ class TodayItem(val json: JSONObject) {
     /** Its picture: the card's own emoji, else one for its kind. */
     val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }
 
-    /** A code, an approval or someone's message: kept out of screenshots while it is open. */
-    val private: Boolean = row.approval || message.isNotEmpty() || json.optJSONObject("code") != null
+    /** It shows him a sign-in code, or takes a code, a password or a key: kept out of screenshots while it is open. */
+    val private: Boolean = json.optJSONObject("code") != null
 
     companion object {
         private val EMOJI = mapOf("shipping" to "📦", "order" to "🛍️", "receipt" to "🧾", "bill" to "🧾", "newsletter" to "🗞️",

@@ -33,13 +33,18 @@ object Opener {
         when (val route = LinkRouter.route(url, prefs.host, prefs.port)) {
             is LinkRouter.Route.Resolve -> resolve(activity, api, route.ref)
             is LinkRouter.Route.Laptop -> resolve(activity, api, route.ref)
-            is LinkRouter.Route.Browser -> try {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(route.url)).addCategory(Intent.CATEGORY_BROWSABLE))
-            } catch (e: Exception) {
-                Toast.makeText(activity, "No browser to open it.", Toast.LENGTH_SHORT).show()
-            }
+            is LinkRouter.Route.Browser -> web(activity, route.url)
             LinkRouter.Route.Ignore -> {}
         }
+    }
+
+    /** A web address in the phone's browser. An email's goes through GmailSite: left to Android, the Gmail app takes
+     *  it and shows its inbox (rt-cf19fb9d5169). */
+    private fun web(activity: Activity, url: String) {
+        val opened = if (MailLogic.safeLink(url).isNotEmpty()) GmailSite.open(activity, url) else try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); true
+        } catch (e: Exception) { false }
+        if (!opened) Toast.makeText(activity, "No browser to open it.", Toast.LENGTH_SHORT).show()
     }
 
     private val inFlight = HashSet<String>()
@@ -61,11 +66,7 @@ object Opener {
                         .putExtra(ViewerActivity.EXTRA_KIND, kind)
                         .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name"))
                         .putExtra(ViewerActivity.EXTRA_SECURE, secure))
-                    "browser" -> if (ref.startsWith("https://")) try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ref)).addCategory(Intent.CATEGORY_BROWSABLE))
-                    } catch (e: Exception) {
-                        Toast.makeText(activity, "No browser to open it.", Toast.LENGTH_SHORT).show()
-                    } else Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
+                    "browser" -> if (ref.startsWith("https://")) web(activity, ref) else Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
                     "" -> Toast.makeText(activity, OpenerLogic.failMessage(failure), Toast.LENGTH_SHORT).show()
                     else -> Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
                 }

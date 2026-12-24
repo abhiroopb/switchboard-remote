@@ -7,7 +7,11 @@ import org.json.JSONObject
  * rt-31cfdc5bba6f). The laptop's side is mail_whole.py and today_api.py.
  */
 object MailLogic {
-    fun path(key: String): String = "/api/today/message?key=" + java.net.URLEncoder.encode(key, "UTF-8")
+    /** A nudge's key on the reading screen: "nudge:" and its id, read through the Nudges route. */
+    const val NUDGE = "nudge:"
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+    fun path(key: String): String = if (key.startsWith(NUDGE)) NudgesLogic.EMAIL + "?id=" + enc(key.removePrefix(NUDGE))
+        else "/api/today/message?key=" + enc(key)
 
     /** One message in full. `hidden` is why the text isn't here ("" when it is). */
     data class Whole(val title: String, val who: String, val at: Long, val body: String, val files: List<String>,
@@ -15,12 +19,33 @@ object MailLogic {
                      /** Shown above the text, such as a sender that may be fake. */
                      val warning: String = "")
 
-    fun parse(j: JSONObject): Whole = Whole(
-        plain(j.optString("title")).ifBlank { "No subject" }, plain(j.optString("who")), WorkersLogic.instant(j.optString("when"))?.toEpochMilli() ?: 0L,
+    /** `title` is the one on the card he tapped, for a laptop that sends none. */
+    fun parse(j: JSONObject, title: String = ""): Whole = Whole(
+        heading(j.optString("title"), title), plain(j.optString("who")), WorkersLogic.instant(j.optString("when"))?.toEpochMilli() ?: 0L,
         plain(j.optString("body")), strings(j, "files").map { plain(it) }, plain(j.optString("hidden")), safeLink(j.optString("link")),
         j.optBoolean("cut"), plain(j.optString("warning")))
 
-    /** The one link this screen may open: the message in its own app, over https, on a host the laptop's adapters use.
+    const val NO_SUBJECT = "No subject"
+    fun heading(sent: String, card: String): String = plain(sent).ifBlank { plain(card) }.ifBlank { NO_SUBJECT }
+
+    /** The whole email, or why it isn't here. Not on the main thread. */
+    fun read(api: Api, key: String, title: String): Pair<Whole?, String> = try { parse(api.getJson(path(key), 40), title) to "" }
+        catch (e: Api.Failed) { null to failed(key, e.code, e.body?.let { b -> b.optString("message").ifBlank { b.optString("error") } }.orEmpty(), e.plain()) }
+        catch (e: Api.Unpaired) { null to "Pair the laptop first (menu, Pair again)." }
+        catch (e: Exception) { null to "Cannot reach the laptop, so the email didn't load." }
+
+    /** What a failed read says: the laptop's own words, except a nudge that left its list. */
+    fun failed(key: String, code: Int, said: String, plain: String): String =
+        if (code == 404 && key.startsWith(NUDGE)) "This email is no longer on the list."
+        else said.ifBlank { plain }
+
+    /** The browser an email's web address goes to: the phone's default when it is one, never the Gmail app. */
+    fun browser(browsers: List<String>, default: String?): String? {
+        val real = browsers.filter { NudgesLogic.gmailInBrowser(it) }
+        return default?.takeIf { it in real } ?: real.firstOrNull()
+    }
+
+    /** The one link this screen may open: the message on its own site, over https, on a host the laptop's adapters use.
      *  A link in the message itself is only ever text. */
     private val HOSTS = setOf("mail.google.com")
     fun safeLink(raw: String): String = try {
@@ -51,6 +76,21 @@ object MailLogic {
         val a = j.optJSONArray(name) ?: return emptyList()
         return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
     }
+}
+
+/**
+ * Whether words on screen may hold a sign-in code, a password or a key. The laptop hides them where they stand, but no
+ * mask knows every shape, so an email or an alert that names one beside something that could be it, or where one was hidden,
+ * stays out of screenshots. Everything else can be pictured (Abhi, Thu Dec 24 2026).
+ */
+object SecretLook {
+    private const val NAME = "(?:pass(?:word|code|phrase)s?|pin|otp|(?:api|access|secret|private|licen[cs]e|product|recovery|security) keys?|token|" +
+        "(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your|the|this|enter|use) codes?|codes?(?= ?(?:is|are|:|\\d)))"
+    // Something with a digit in it, at least four long, that is no year, amount, date or time.
+    private const val VALUE = "(?<![\\w$€£.,/:-])(?!(?:19|20)\\d\\d\\b)(?=[\\w!#@%&*+=-]*\\d)[\\w!#@%&*+=-]{4,}(?![\\w/:%]|[.,]\\d)|\\b\\d{2,4}[ -]\\d{2,4}\\b"
+    private val NEAR = Regex("\\b$NAME\\b[\\s\\S]{0,60}?(?:$VALUE)|(?:$VALUE)[\\s\\S]{0,60}?\\b$NAME\\b", RegexOption.IGNORE_CASE)
+    private val SAID = Regex("\\bpass(?:word|code|phrase)\\s*(?:[:=]|is\\s|\\n)\\s*\\S|\\buser(?:name|[ -]?id)?\\b[^\\n]{1,60}\\bpass(?:word|code)\\s+\\S", RegexOption.IGNORE_CASE)
+    fun holds(words: String): Boolean = "[code hidden]" in words || "[hidden]" in words || SAID.containsMatchIn(words) || NEAR.containsMatchIn(words)
 }
 
 object DraftLogic {

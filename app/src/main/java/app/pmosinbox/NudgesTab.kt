@@ -49,8 +49,8 @@ import org.json.JSONObject
  *  - **A card per nudge** (tap an email or chat): the shared BriefCard shape (summary, What happened, Next step,
  *    Options with what each does, Details folded), the whole email under Details, read on the laptop when he opens
  *    it, and **Answer in your own words** (typed or dictated) at the bottom, sent to a Nudges worker.
- *  - **Open in Gmail** tries the Gmail app first (rt-c287ac448c12) and the phone's browser when the app can't take
- *    it. A card also has Open in browser, which opens the conversation on the phone's Gmail site.
+ *  - **Open email** shows the whole email here (MailActivity, rt-cf19fb9d5169), because the Gmail app can't open one
+ *    email from a link. A card also has Gmail's website, in the phone's browser (GmailSite).
  *
  * Rules and wording are in NudgesLogic; the laptop's feed is nudge_tab.py.
  */
@@ -673,9 +673,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
             actions.addView(Ui.button(host, "Read", "outlined", compact = true) { openDetail(item, bucketName) }.apply {
                 contentDescription = "Read $subject and answer in your own words"
             })
-            if (android.net.Uri.parse(item.link).let { NudgesLogic.gmailLink(it.scheme, it.host) }) {
-                actions.addView(Ui.button(host, "Open in Gmail", "text", R.drawable.ic_link, compact = true) { openGmail(item) }.apply {
-                    contentDescription = "Open $subject in Gmail"
+            if (NudgesLogic.hasEmail(item)) {
+                actions.addView(Ui.button(host, "Open email", "text", compact = true) { MailActivity.openNudge(host, item) }.apply {
+                    contentDescription = "Open $subject, the whole email"
                 })
             }
             row.addView(actions)
@@ -923,45 +923,6 @@ class NudgesTab(private val host: MainActivity) : Tab {
         if (page == null || tablet) swipe.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 
-    /** "Open in Gmail": the Gmail app first, with the email's desktop address (Abhi asked for the app,
-     *  rt-c287ac448c12), then the phone's browser with the conversation's phone address (nudge_tab.gmail_links).
-     *  `browserOnly` is the card's Open in browser, for when the app shows its inbox instead of the email. */
-    private fun openGmail(item: NudgesLogic.Item, browserOnly: Boolean = false) {
-        if (!browserOnly) {
-            val app = NudgesLogic.gmailAppLink(item.link, item.webLink)
-            if (app.isNotEmpty()) {
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app))
-                    .setPackage(NudgesLogic.GMAIL_APP)
-                // Only the preinstalled Gmail, and only an activity startActivity will really reach (code review).
-                val takes = try {
-                    val info = host.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                    info != null && (info.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                } catch (e: Exception) { false }
-                if (takes && runCatching { host.startActivity(intent) }.isSuccess) return
-            }
-        }
-        val uri = android.net.Uri.parse(item.link)
-        if (!NudgesLogic.gmailLink(uri.scheme, uri.host)) return
-        val view = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
-        val probe = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com/"))
-            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
-        val pm = host.packageManager
-        val pkg = try {
-            // Only apps that call themselves a browser, the default one first (security review).
-            val browsers = pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN)
-                .addCategory(android.content.Intent.CATEGORY_APP_BROWSER), 0).map { it.activityInfo.packageName }
-                .filter { NudgesLogic.gmailInBrowser(it) }
-            val default = pm.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-            default?.takeIf { it in browsers } ?: browsers.firstOrNull()
-        } catch (e: Exception) { null }
-        if (pkg == null) { host.snack(frame, "No browser on this phone to open it."); return }
-        try {
-            host.startActivity(view.setPackage(pkg))
-        } catch (e: Exception) {
-            host.snack(frame, "No browser on this phone to open it.")
-        }
-    }
-
     /** His own words on one nudge: straight to the laptop, or held on the phone while it can't be reached. */
     private fun sendAnswer(d: Detail, text: String) {
         val item = d.item
@@ -999,7 +960,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    /** One nudge as a card: the shared shape, its options, the whole email under Details, and his own words. */
+    /** The whole email in its card. */
+    private val mail = MailPane(host)
+
+    /** One nudge as a card: the shared shape, its options, the whole email, and his own words. */
     private inner class Detail(var item: NudgesLogic.Item, val where: String) {
         val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         val title: TextView
@@ -1041,32 +1005,31 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val text = NudgesLogic.isText(i.id)
             // A text with no answer yet has no "Looks right" option, so nothing shows as chosen.
             val chosen = if (held != null) "" else NudgesLogic.chosen(i).let { if (text && it == "ok") "" else it }
-            val extra = Ui.vbox(host)
-            drawBody(extra)
+            val mail = NudgesLogic.hasEmail(i)
+            val extra = if (mail) null else Ui.vbox(host).also { drawBody(it) }
             val card = BriefCard.build(host, pal, brief, scale, { },   // links off: email text never opens anything
                 options = NudgesLogic.optionsFor(i, wants), optionRow = { o -> optionRow(o, chosen) },
                 foldKey = "nudge:${i.id}", openFolds = folds, detailsExtra = extra,
-                onDetails = { open -> if (open && bodyState == "idle") loadBody() },
-                detailsHint = if (i.chat) "" else if (text) "the whole text" else "the whole email")
+                onDetails = { open -> if (open && !mail && bodyState == "idle") loadBody() },
+                detailsHint = if (i.chat || mail) "" else if (text) "the whole text" else "the whole message")
             box.addView(card)
+            if (mail) {
+                box.addView(Ui.text(host, "The whole email", 17f * scale, pal.ink, bold = true).apply {
+                    setPadding(0, Ui.dp(host, 20), 0, 0); isAccessibilityHeading = true })
+                box.addView(this@NudgesTab.mail.view(MailLogic.NUDGE + i.id, i.title, i.link, pal, scale))
+            }
             val marks = listOfNotNull(held?.let {
                 if (text) "Held on the phone: ${optionLabel(it.body.optString("want"))}. It goes when the laptop is back."
                 else NudgesLogic.heldLine(it.body.optBoolean("clear"), wantName(it.body.optString("want")))
             } ?: if (text) NudgesLogic.textMarkLine(i.wrong) else NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
             for (m in marks) box.addView(Ui.text(host, m, 15f * scale, pal.accent).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
             val actions = buttons(12)
-            if (!i.chat && android.net.Uri.parse(i.link).let { NudgesLogic.gmailLink(it.scheme, it.host) }) {
-                actions.addView(Ui.button(host, "Open in Gmail", "outlined", R.drawable.ic_link) { openGmail(i) })
-                actions.addView(Ui.button(host, "Open in browser", "text") { openGmail(i, browserOnly = true) }.apply {
-                    contentDescription = "Open in browser: this email on the Gmail website"
-                })
-            }
             if (!i.chat && !text && page != null) actions.addView(Ui.button(host, "More choices", "text") { correct(i) }.apply {
                 contentDescription = "More choices: every email from this sender, and a note"
             })
             if (actions.childCount > 0) box.addView(actions)
             box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 16)))
-            if ("nudge:${i.id}" in folds && bodyState == "idle") loadBody()
+            if (!mail && "nudge:${i.id}" in folds && bodyState == "idle") loadBody()
         }
 
         private fun optionRow(o: NudgesLogic.Option, chosen: String): View {

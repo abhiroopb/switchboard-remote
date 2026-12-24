@@ -58,7 +58,6 @@ class SendActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MailActivity.blockScreenshots(this)
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         api = Api(prefs)
         pal = Palette(this)
@@ -82,11 +81,6 @@ class SendActivity : LockedActivity() {
             Ui.consumed(insets)
         }
         setContentView(root)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        MailActivity.blockScreenshots(this)   // applyRecents clears the flag on older Android while the lock is off
     }
 
     /** Every time he comes to the page, with the lock open. */

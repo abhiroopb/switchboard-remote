@@ -30,7 +30,7 @@
         </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
-        <!-- 1.9.1: "Open in Gmail" tries the Gmail app first, then the phone's browser. -->
+        <!-- "Open the Gmail app's inbox" shows only when Gmail is installed. An email's web address never goes to it (GmailSite). -->
         <package android:name="com.google.android.gm" />
         <intent>
             <action android:name="android.intent.action.VIEW" />

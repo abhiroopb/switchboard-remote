@@ -63,6 +63,8 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         override val stale get() = old && problem.isEmpty() && !host.outbox.unreachable()   // out of reach: held, as on Today
         override fun changed() = draw()
         override fun ask() { reload(); tab.ask() }
+        override fun left(i: TodayItem) = draw()
+        override fun back(i: TodayItem, line: String) = draw()
     })
 
     init {
@@ -123,22 +125,33 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)
         box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f * host.prefs.textPercent / 100f)
         list.removeAllViews()
+        // What he finished a moment ago is here at once, while the laptop saves it (Abhi, Thu Dec 24 2026).
+        val here = items.flatMap { it.row.covers }.toSet()
+        val now = if (search.isNotEmpty()) emptyList() else tab.justDone().filter { it.key !in here }
+        if (now.isNotEmpty()) list.addView(tab.group("Just now", 0, tone, now) { it, on -> justNow(it, tone, on) }, tab.gap())
         if (problem.isNotEmpty() && items.isEmpty() && loading) list.addView(tab.plain("Loading…"), TodayLook.wide())
         else if (problem.isNotEmpty() && items.isEmpty()) list.addView(tab.trouble(problem) { reload() }, TodayLook.wide())
         else if (problem.isNotEmpty()) {
             list.addView(tab.plain("$problem This list may be old."))
             list.addView(more("Try again") { reload() }, morePlace())
-        } else if (items.isEmpty()) list.addView(when {
+        } else if (items.isEmpty() && (now.isEmpty() || !loaded)) list.addView(when {
             !loaded -> tab.plain("Loading…")
             search.isNotEmpty() -> tab.middle("🔎", "No match", "Nothing handled in the last 30 days matches \"$search\".")
             else -> tab.middle("🗂️", "Nothing handled yet", "What closes shows here for 30 days, with the reason.")
         }, TodayLook.wide())
-        for ((name, rows) in ListGroups.days(items, System.currentTimeMillis(), tab.zone) { TodayApi.time(it.json.optJSONObject("closed")?.optString("at").orEmpty()) })
-            list.addView(tab.group(name, 0, tone, rows) { it, on -> row(it, tone, on) }, tab.gap())
+        for (p in ListGroups.parts(items.filter { !ActionSheet.hides(it) }, { it.heading }, { it.headingClosed }) {
+                ListGroups.days(it, System.currentTimeMillis(), tab.zone) { i -> TodayApi.time(i.json.optJSONObject("closed")?.optString("at").orEmpty()) } })
+            list.addView(tab.part("handled", p, if (p.named) p.rows.size else 0, tone) { it, on -> row(it, tone, on) }, tab.gap())
         if (items.isNotEmpty() && items.size < total)
             list.addView(more(if (loading) "Loading…" else "Show more") { if (!loading) load(items.size, PAGE) }, morePlace())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
+    }
+
+    /** It opens nothing yet: the laptop hasn't filed it, and its card still has the buttons he just used. */
+    private fun justNow(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
+        val done = TodayItem(JSONObject(item.json.toString()).put("tier", "handled").put("buttons", org.json.JSONArray()).put("work", JSONObject()))
+        return tab.rowView(done, tone, on, "Done just now").apply { setOnClickListener(null); isClickable = false }
     }
 
     private fun row(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
@@ -155,7 +168,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     TodayLook.ripple(this)
                 }
             }
-        return tab.rowView(item, tone, on, item.handledLine, button)
+        return tab.rowView(item, tone, on, ActionSheet.doing(item.key) ?: item.handledLine, button)
     }
 
     private fun more(label: String, go: () -> Unit) =
