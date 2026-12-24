@@ -55,7 +55,6 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun save(i: TodayItem, date: String, day: DateLogic.Day?) {
-        if (tab.onlySaved) { host.snack(tab.anchor, InboxCache.WAIT_FOR_LIVE); return }
         if (!busy.add(i.key)) return
         if (day != null) moved[i.key] = move(date, day.tier, day.heading)
         send(i, i.clearBody().put("version", i.version).put("date", date)) { got ->

@@ -69,7 +69,6 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
         holds = SecretLook.says((items.flatMap { it.left + it.doing + it.title } + mine.flatMap { listOf(it.optString("name"), it.optString("description")) }).joinToString("\n"))
         guard()
         list.removeAllViews()
-        list.alpha = if (tab.onlySaved) 0.6f else 1f
         for (v in tab.notes()) list.addView(v, TodayLook.wide())
         if (items.isNotEmpty()) list.addView(tab.group("What you answered", items.size, tone, items) { i, on ->
             tab.rowView(i, tone, on, TodayLogic.working(i.left, i.doing, TodayLogic.since(i.askedAt, now, tab.zone, tab.h24)), lines = 3) }, tab.gap())

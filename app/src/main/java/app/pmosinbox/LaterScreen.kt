@@ -22,7 +22,6 @@ class LaterScreen(private val host: MainActivity, private val tab: TodayTab) {
         val items = tab.live(TodayLogic.Tier.LATER)
         val tone = TodayLook.tone(TodayLogic.Tier.LATER, TodayLook.dark(host))
         list.removeAllViews()
-        list.alpha = if (tab.onlySaved) 0.6f else 1f
         for (v in tab.notes()) list.addView(v, TodayLook.wide())
         if (items.isEmpty()) list.addView(when {
             tab.loaded -> tab.middle("🗓️", "Nothing set aside", "What isn't due today waits here until it's time.")

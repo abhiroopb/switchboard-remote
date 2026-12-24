@@ -62,7 +62,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val acts = ActionSheet(host, host.api, object : ActionSheet.Where {
         override val page get() = "today"
         override val anchor: View get() = tab.anchor
-        override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
+        override val stale get() = tab.refreshing
         override fun changed() { redraw(); tab.redraw() }   // the page too: an item the laptop kept open comes back (code review)
         override fun ask() = tab.ask()
         override fun left(i: TodayItem) { answered(i.key); tab.redraw() }
@@ -209,6 +209,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
         item = now
         if (!same) { settle(); build(); fetchWhole(now) }     // new words or buttons: a tap on its way was for the old ones
+        else if (marked != marks(now)) build()            // only the mark on a button changed, so his tap is still good
     }
 
     /** A newer message took the open item's place. The sheet moves to it with what he typed, and says so. */
@@ -277,8 +278,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     // --- drawing ----------------------------------------------------------------------------------------------------------------
 
+    private var marked = false
+    private fun marks(i: TodayItem) = tab.refreshing && LiveRule.marks(i.json, (i.buttons + i.bar + i.more).map { it.label } + i.actions.map { it.optString("label") })
     private fun build() {
         val i = full(item ?: return)
+        marked = marks(i)
         guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
         val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
         val y = scroll?.scrollY?.takeIf { panel.tag == i.key } ?: 0
@@ -478,6 +482,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun stepButtons(i: TodayItem, tone: TodayLook.Tone, box: LinearLayout, foot: LinearLayout) {
         val opts = i.options
         val fill = TodayLogic.filled(opts.map { it.optBoolean("lean") }, opts.map { it.optBoolean("default") })
+        if (tab.refreshing && LiveRule.card(i.json)) foot.addView(Ui.text(host, LiveRule.LINE, 15f * scale, quiet), TodayLook.wide())
         val offered = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() }
         val beside = sideBySide(i)
         // A choice with a picture each shows them as things to pick. Up to four plain ones are the sheet's own buttons, in
@@ -492,13 +497,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         } }
         else opts.forEachIndexed { n, o -> box.addView(option(i, o, tone, n == fill), TodayLook.wide(Ui.dp(host, if (n == 0) 16 else 8))) }
         val lead = TodayLook.main(tone, dark)
-        fun pick(o: JSONObject, first: Boolean) = TodayLook.button(host, name(o), if (first) lead else TodayLook.side(dark), filled = first,
+        fun pick(o: JSONObject, first: Boolean) = TodayLook.button(host, name(o) + mark(i, o), if (first) lead else TodayLook.side(dark), filled = first,
             sp = (if (first) 17f else 15f) * scale, minDp = if (first) 56 else 48) { tab.answer(i, o, CardAnswers.now(host)) }
-            .apply { contentDescription = spoken(o) }
+            .apply { contentDescription = spoken(o) + mark(i, o) }
         if (plain && fill >= 0) foot.addView(pick(opts[fill], true), TodayLook.wide(if (foot.childCount == 0) 0 else Ui.dp(host, 14)))
         val choices = if (plain) opts.filterIndexed { n, _ -> n != fill }.map { pick(it, false) } else emptyList()
         val main = if (opts.isEmpty()) offered.getOrNull(TodayLogic.mainAction(offered.map { it.optString("id") }, i.row.person.isNotEmpty())) else null
-        if (main != null) foot.addView(TodayLook.button(host, main.optString("label"), lead, filled = true, sp = 17f * scale, minDp = 56) {
+        if (main != null) foot.addView(TodayLook.button(host, said(main), lead, filled = true, sp = 17f * scale, minDp = 56) {
             tab.action(i, main, CardAnswers.now(host)) }.apply { describe(main) }, TodayLook.wide())
         // The Inbox's routes don't know a message, an alert or a trip step, so its Done goes by the Today route. With a
         // person waiting, the laptop's offer to draft the reply leads (code review: such a step had no way to finish).
@@ -511,7 +516,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (done != null && reply == null && opts.isEmpty()) foot.addView(done, TodayLook.wide())
         val rest = offered.filter { it !== main }
         val own = choices + listOfNotNull(done.takeIf { reply != null || opts.isNotEmpty() }) + rest.map { a ->
-            TodayLook.button(host, a.optString("label"), TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { tab.action(i, a, CardAnswers.now(host)) }.apply { describe(a) }
+            TodayLook.button(host, said(a), TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { tab.action(i, a, CardAnswers.now(host)) }.apply { describe(a) }
         }
         // One grid: the card's own actions, then the laptop's while they fit. Something else is the box under them, in the
         // same place on every item. A question's box takes his words as the answer.
@@ -522,6 +527,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun name(o: JSONObject) = o.optString("label").ifBlank { o.optString("letter") }
+    private fun said(a: JSONObject) = a.optString("label").let { if (tab.refreshing && LiveRule.button(it)) "$it · ${LiveRule.MARK}" else it }
+    /** Said on a choice that waits for the live list, before he taps it. */
+    private fun mark(i: TodayItem, o: JSONObject) = if (tab.refreshing && LiveRule.option(i.json, o)) " · ${LiveRule.MARK}" else ""
     private fun does(o: JSONObject) = TodayLogic.does(name(o), if (o.has("outcome")) o.optString("outcome") else null, o.optString("body"),
         o.optString("sentence"), item?.row?.approval == true)
     private fun spoken(o: JSONObject): String {
@@ -549,8 +557,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun picks(i: TodayItem, pics: List<CardMedia.Media>, fill: Int, tone: TodayLook.Tone, box: LinearLayout) {
         val opts = i.options
         val lead = TodayLook.main(tone, dark)
-        fun pick(n: Int) = TodayLook.button(host, "Pick", if (n == fill) lead else TodayLook.side(dark).copy(body = skin.higher),
-            filled = n == fill, sp = 15f * scale, minDp = 48) { tab.answer(i, opts[n], CardAnswers.now(host)) }.apply { contentDescription = "Pick ${spoken(opts[n])}" }
+        fun pick(n: Int) = TodayLook.button(host, "Pick" + mark(i, opts[n]), if (n == fill) lead else TodayLook.side(dark).copy(body = skin.higher),
+            filled = n == fill, sp = 15f * scale, minDp = 48) { tab.answer(i, opts[n], CardAnswers.now(host)) }.apply { contentDescription = "Pick ${spoken(opts[n])}" + mark(i, opts[n]) }
         fun words(n: Int) = Ui.vbox(host).apply {
             addView(Ui.text(host, name(opts[n]), 16f * scale, ink, bold = true))
             does(opts[n]).takeIf { it.isNotBlank() }?.let { addView(Ui.text(host, it, 14.5f * scale, quiet)) }
@@ -599,7 +607,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             contentDescription = listOf(name, if (lean) "Recommended" else "", does,
                 if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
             setOnClickListener { tab.answer(i, o, CardAnswers.now(host)) }
-            addView(Ui.text(host, name, 16f * scale, fg, bold = true))
+            addView(Ui.text(host, name + mark(i, o), 16f * scale, fg, bold = true))
             if (does.isNotBlank()) addView(Ui.text(host, does, 15f * scale, if (filled) lead.onHead else quiet).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
             if (lean) addView(leanLine(o, tone).apply { if (filled) setTextColor(lead.onHead) })
         }

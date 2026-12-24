@@ -58,7 +58,21 @@ class TodayTab(private val host: MainActivity) : Tab {
     override val fullBleed get() = true   // it has its own title row, with the next event and the laptop's state
 
     private val list = Ui.vbox(host)
-    private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
+    /** While his finger is on the list it is not drawn again: the row under it would go, and his tap with it. */
+    private var touching = false
+    private var owed = false
+    private val scroller = object : ScrollView(host) {
+        override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> touching = true
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    touching = false
+                    if (owed) postDelayed({ if (owed && !touching) draw() }, 50)     // after the tap, which Android posts too
+                }
+            }
+            return super.dispatchTouchEvent(e)
+        }
+    }.apply { isFillViewport = true; addView(list) }
     private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(pal.accent) }
     /** The header of the section in view, kept on top of the list. */
     private val pin = FrameLayout(host).apply { visibility = View.GONE }
@@ -195,6 +209,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     override fun hidden() {
         if (showing) hiddenAt = System.currentTimeMillis()
         showing = false
+        touching = false
         answers.hidden()
         poller.stop()
         if (handledLazy.isInitialized()) handledLazy.value.hidden()
@@ -425,7 +440,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         val left = TodayLogic.PAGE.sumOf { live(it).size }
         if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() || shape() != drawn ||
             TodayApi.list(json.optJSONArray("answers")).any { it.optString("state") == "failed" }) return false
-        list.alpha = 1f
         had = left
         finished = false
         drawState()
@@ -436,6 +450,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     private fun draw() {
+        if (touching && face == Face.TODAY) { owed = true; return }
+        owed = false
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
         if (face == Face.WORKING) workingLazy.value.draw()
@@ -454,7 +470,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.removeAllViews()
         heads.clear()
         drawn = shape()
-        list.alpha = if (savedOnly) 0.6f else 1f
         for (v in notes(json)) list.addView(v, TodayLook.wide())
         val urgent = sections.first().second.size
         if (strip != null && TodayLogic.stripAfter(urgent) == 0) list.addView(briefingStrip(strip), gap())
@@ -868,7 +883,6 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Off the page for 3 hours, as the old Inbox's Later. */
     fun later(item: TodayItem) {
-        if (savedOnly && !away) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return }
         putOff.add(item.key)
         sheet.answered(item.key)
@@ -909,7 +923,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     val anchor: View get() = frame
     /** The page under an open item, hidden from a screen reader while one is open. */
     val pageBehind: View get() = page
-    val onlySaved: Boolean get() = savedOnly
+    /** The live list is on its way. Only a tap that can't be taken back waits for it (LiveRule). */
+    val refreshing: Boolean get() = savedOnly && !away && !host.outbox.unreachable()
 
     // --- the last list, on the phone ------------------------------------------------------------------------------------------
 

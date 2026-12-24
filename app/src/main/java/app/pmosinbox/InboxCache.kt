@@ -48,9 +48,6 @@ object InboxCache {
     fun refreshingLine(time: String): String =
         if (time.isBlank()) "Refreshing. This is the list from your last visit." else "Refreshing. This is the list from $time."
 
-    /** What a send, swipe or Done says while only the saved list is up. */
-    const val WAIT_FOR_LIVE = "Refreshing the list first. Try again in a moment."
-
     /** The card route for one key. */
     fun cardPath(key: String): String = "/api/inbox/card?details=1&brief=1&key=" + java.net.URLEncoder.encode(key, "UTF-8")
 

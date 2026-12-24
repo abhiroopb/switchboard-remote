@@ -376,8 +376,11 @@ class InboxTab(private val host: MainActivity) : Tab {
         save(json)
         keepOpenPageWhole()
         wanted?.let { w -> wanted = null; fromNotification(json, w) }
+        whenLive?.let { whenLive = null; it() }
         host.alerts.moved()
     }
+    /** What he asked for on the saved list, done when the live one is here. */
+    private var whenLive: (() -> Unit)? = null
 
     /** The live list is the saved one on screen (1.8.2): same version, no answer lines to add, nothing sent or swiped
      *  here. Then only the dimming and the Refreshing line go: rebuilding every card again cost about 1.5 s of main
@@ -1607,11 +1610,6 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Swipe left (dismiss) or right (later, 3 hours): the card leaves at once, with Undo. */
     private fun swipeAct(item: JSONObject, action: String) {
-        if (fromCache) {   // 1.8.2: never act on a saved list. The swiped card has slid away, so it is drawn again.
-            last?.let { render(it) }
-            host.snack(frame, InboxCache.WAIT_FOR_LIVE)
-            return
-        }
         val key = item.optString("key")
         hiddenHere.add(key)
         if (pageKey == key) closePage()
@@ -1655,7 +1653,6 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Protocol 7 Later: the step leaves the cards for the quiet Later row at once; nothing closes and nothing is sent. */
     private fun putOff(item: JSONObject) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
         val key = item.optString("key")
         val body = JSONObject().put("key", key).put("version", item.optString("version"))
         hiddenHere.add(key)
@@ -2075,7 +2072,6 @@ class InboxTab(private val host: MainActivity) : Tab {
     }
 
     private fun reopenTodo(id: String, title: String) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val body = JSONObject().put("key", "t:$id").put("action", "reopen")
         Thread {
             val (code, json) = try { host.api.postJson("/api/inbox/act", body, timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
@@ -2144,7 +2140,15 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Marks every card read at once (POST /api/inbox/swipe with `keys`), with one Undo for all of them. */
     private fun dismissAll(items: List<JSONObject>) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // never act on a saved list
+        // Sent by key alone, so it goes when the live list is here, for the cards that still read as he saw them.
+        if (fromCache) {
+            host.snack(frame, "Marking them read as soon as the laptop answers.")
+            whenLive = {
+                val same = items.filter { i -> current(i.optString("key"))?.optString("version") == i.optString("version") }
+                if (same.isEmpty()) host.snack(frame, "Those cards changed. Look again.") else dismissAll(same)
+            }
+            return
+        }
         val keys = items.map { it.optString("key") }
         hiddenHere.addAll(keys)
         if (pageKey?.let { it in keys } == true) closePage()
@@ -2231,7 +2235,6 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     /** Mark unread: a card in Read goes back to Done (a dismissed question to Needs you), as an Undo of its Got it. */
     private fun moveBack(item: JSONObject) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val key = item.optString("key")
         movedBack.add(key)
         if (pageKey == key) closePage()

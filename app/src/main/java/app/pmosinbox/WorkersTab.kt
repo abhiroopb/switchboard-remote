@@ -97,7 +97,17 @@ class WorkersTab(private val host: MainActivity) : Tab {
     /** The pairing the lists on screen came from (Prefs.base), so a new pairing never shows the old laptop's lists. */
     private var listsFor: String? = null
 
+    /** What he asked for on the saved lists, done when the live ones are here. */
+    private var whenLive: (() -> Unit)? = null
+
+    private fun stillThere(ref: String, title: String): Boolean {
+        val json = last ?: return false
+        return json.keys().asSequence().mapNotNull { json.optJSONArray(it) }.flatMap { a -> (0 until a.length()).asSequence().mapNotNull { a.optJSONObject(it) } }
+            .any { it.optString("ref") == ref && it.optString("name").isNotBlank() && it.optString("name") in title }
+    }
+
     private fun dropLists() {
+        whenLive = null
         back()
         last = null
         listsFor = null
@@ -122,6 +132,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         listsFor = host.prefs.base
         render(json)
         unsaved = json
+        whenLive?.let { whenLive = null; it() }
         if (System.currentTimeMillis() - lastWrite >= 60_000) writeSaved()
         if (BuildConfig.DEBUG) markPaint("saved=false after_saved=$wasSaved")
     }
@@ -581,7 +592,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     /** A swipe either way hides the card (the owner, Dec 11 2026: "give me a swipe to dismiss option"). */
     private fun swipeable(o: JSONObject, c: MaterialCardView): View {
-        if (isHidden(o) || fromCache) return wrap(c)   // 1.8.2: a saved card may be gone already, so no swipe on it
+        if (isHidden(o)) return wrap(c)
         androidx.core.view.ViewCompat.addAccessibilityAction(c, "Hide this card") { _, _ -> hide(o); true }
         val row = SwipeRow(host, c,
             "Hide", R.drawable.ic_close, pal.cardHigh to pal.ink,
@@ -592,10 +603,8 @@ class WorkersTab(private val host: MainActivity) : Tab {
 
     private fun overflow(anchor: View, o: JSONObject) {
         val p = android.widget.PopupMenu(host, anchor)
-        // 1.8.2: no Hide or Unhide on the saved lists; they wait for the live ones (code review).
-        if (!fromCache) { if (isHidden(o)) p.menu.add(0, 2, 0, "Unhide") else p.menu.add(0, 1, 0, "Hide") }
+        if (isHidden(o)) p.menu.add(0, 2, 0, "Unhide") else p.menu.add(0, 1, 0, "Hide")
         if (segment == "finished" || o.optString("ref").isBlank()) p.menu.add(0, 3, 1, if (segment == "queue") "Details" else "Full report")
-        if (p.menu.size() == 0) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         p.setOnMenuItemClickListener { mi ->
             when (mi.itemId) { 1 -> hide(o); 2 -> unhide(o); else -> if (segment == "queue") queueSheet(o) else reportSheet(o) }
             true
@@ -613,7 +622,6 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     private fun hide(o: JSONObject) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }   // 1.8.2: never act on a saved list
         val id = o.optString("id")
         showPending.remove(id)
         hidePending.add(id)
@@ -625,7 +633,6 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     private fun unhide(o: JSONObject) {
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
         val id = o.optString("id")
         hidePending.remove(id)
         showPending.add(id)
@@ -775,7 +782,12 @@ class WorkersTab(private val host: MainActivity) : Tab {
      *  scroll up, and a composer that steers its task when the laptop allows it. */
     private fun openDetail(ref: String, title: String) {
         // 1.8.2: a saved card's tab may be gone or reused by now, so its chat waits for the live lists (security review).
-        if (fromCache) { host.snack(frame, InboxCache.WAIT_FOR_LIVE); return }
+        // His tap is kept: the chat opens by itself when they are here, if that tab still belongs to that worker.
+        if (fromCache) {
+            host.snack(frame, "Opening it as soon as the laptop answers.")
+            whenLive = { if (stillThere(ref, title)) openDetail(ref, title) else host.snack(frame, "That worker's tab closed or changed.") }
+            return
+        }
         detailRef = ref
         detailTask = ""
         chat?.stop()
