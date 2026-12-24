@@ -100,10 +100,11 @@ class WorkersTab(private val host: MainActivity) : Tab {
     /** What he asked for on the saved lists, done when the live ones are here. */
     private var whenLive: (() -> Unit)? = null
 
-    private fun stillThere(ref: String, title: String): Boolean {
+    /** The live lists show the same worker in the same tab. By its id, and by its whole name where a row has none. */
+    private fun stillThere(ref: String, row: JSONObject): Boolean {
         val json = last ?: return false
         return json.keys().asSequence().mapNotNull { json.optJSONArray(it) }.flatMap { a -> (0 until a.length()).asSequence().mapNotNull { a.optJSONObject(it) } }
-            .any { it.optString("ref") == ref && it.optString("name").isNotBlank() && it.optString("name") in title }
+            .any { it.optString("ref") == ref && it.optString("id") == row.optString("id") && who(it) == who(row) }
     }
 
     private fun dropLists() {
@@ -451,7 +452,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         c.addView(body)
         val ref = r.optString("ref")
         c.contentDescription = "${r.optString("name")}. $desc. ${r.optString("state_label")}"
-        c.setOnClickListener { if (ref.isNotBlank()) openDetail(ref, who(r)) else reportSheet(r) }
+        c.setOnClickListener { if (ref.isNotBlank()) openDetail(ref, who(r), r) else reportSheet(r) }
         androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
             androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
             if (ref.isNotBlank()) "Open this worker" else "Open details", null)
@@ -684,7 +685,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 if (ref.isNotBlank()) actions.addView(Ui.button(host, "Open chat", "text", R.drawable.ic_chat, compact = true) {
                     sheet.dismiss()
                     if (over !== view) host.select(MainActivity.TAB_WORKERS)
-                    openDetail(ref, who(o))
+                    openDetail(ref, who(o), o)
                 })
                 body.addView(actions)
                 sheet.setContentView(ScrollView(host).apply { addView(body) })
@@ -756,7 +757,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         if (summary.isNotBlank()) col.addView(Ui.text(host, summary, 14f * scale, pal.muted, maxLines = 2).apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
         c.addView(col)
         c.contentDescription = "${w.optString("name")}. ${w.optString("state_label")}. ${activity ?: ""}"
-        c.setOnClickListener { openDetail(ref, title) }
+        c.setOnClickListener { openDetail(ref, title, w) }
         androidx.core.view.ViewCompat.replaceAccessibilityAction(c,
             androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK, "Open latest report", null)
         cards[ref] = c
@@ -780,12 +781,12 @@ class WorkersTab(private val host: MainActivity) : Tab {
     /** A worker opens as the same chat view as CoS (the owner, Dec 10 2026: "Then on the workers tab, when you click
      *  into a worker, it should show the same thing"): its turns from the session transcript, live, older turns on
      *  scroll up, and a composer that steers its task when the laptop allows it. */
-    private fun openDetail(ref: String, title: String) {
+    private fun openDetail(ref: String, title: String, row: JSONObject) {
         // 1.8.2: a saved card's tab may be gone or reused by now, so its chat waits for the live lists (security review).
         // His tap is kept: the chat opens by itself when they are here, if that tab still belongs to that worker.
         if (fromCache) {
             host.snack(frame, "Opening it as soon as the laptop answers.")
-            whenLive = { if (stillThere(ref, title)) openDetail(ref, title) else host.snack(frame, "That worker's tab closed or changed.") }
+            whenLive = { if (stillThere(ref, row)) openDetail(ref, title, row) else host.snack(frame, "That worker's tab closed or changed.") }
             return
         }
         detailRef = ref

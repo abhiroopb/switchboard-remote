@@ -16,6 +16,11 @@ class LiveRuleTest {
             assertTrue(said, LiveRule.option(said))
     }
 
+    @Test fun whatAChoiceDoesCountsToo() {
+        assertTrue(LiveRule.option("Yes", "", "Sends the invented note to Sam", ""))
+        assertFalse(LiveRule.option("Yes", "", "Keeps the blue pot", ""))
+    }
+
     @Test fun aPriceInFrontOfTheVerbStillWaits() {
         assertTrue(LiveRule.option("The yearly plan", "$20 a month: Buy the yearly plan"))
     }

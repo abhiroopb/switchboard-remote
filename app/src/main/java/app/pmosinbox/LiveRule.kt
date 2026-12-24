@@ -15,8 +15,8 @@ object LiveRule {
     const val MARK = "refreshing"
     const val SAY = "This one waits for the latest list, a moment more. Its button says when it is ready."
 
-    private val ACTS = Regex("\\b(?:approve|send|post|reply|publish|share|buy|purchase|pay|order|book|delete|remove|trash|unsubscribe|cancel|" +
-        "confirm|accept|submit|forward|invite|merge|sign|go ahead)\\b", RegexOption.IGNORE_CASE)
+    private val ACTS = Regex("\\b(?:(?:approve|send|post|publish|share|buy|purchase|pay|order|book|delete|remove|trash|unsubscribe|cancel|" +
+        "confirm|accept|submit|forward|invite|merge|sign)s?|repl(?:y|ies)|go ahead)\\b", RegexOption.IGNORE_CASE)
     /** The laptop's own buttons: "Have a reply drafted" only starts work, so fewer words count. */
     private val DOES = Regex("\\b(?:approve|send|post|publish|buy|purchase|pay|delete|trash|unsubscribe)\\b", RegexOption.IGNORE_CASE)
 
@@ -26,8 +26,12 @@ object LiveRule {
     /** This whole card waits: every choice on it is one of those. */
     fun card(item: JSONObject) = item.optBoolean("approval") || item.optJSONObject("code") != null
 
-    /** A tap on this option. The laptop may keep an option's first name under `price` (card_brief.button_names). */
-    fun option(item: JSONObject, o: JSONObject) = card(item) || option(o.optString("label"), o.optString("price"))
+    /** A tap on this option, by its name and by what the laptop says it does ("Yes": "Sends the email to Sam"). The laptop
+     *  may keep an option's first name under `price` (card_brief.button_names). */
+    fun option(item: JSONObject, o: JSONObject) = card(item) || option(o.optString("label"), o.optString("price"), o.optString("outcome"), o.optString("sentence"))
+
+    /** One of the laptop's own buttons on this item, with any words he typed for it. */
+    fun button(item: JSONObject, label: String, text: String = "") = card(item) || button(label) || option(text)
 
     /** Any button of this item says it waits. `labels` are the laptop's own buttons on it. */
     fun marks(item: JSONObject, labels: List<String>) =
@@ -40,8 +44,9 @@ object LiveRule {
         val letter = body.optString("letter")
         if (letter.isNotEmpty()) return options.firstOrNull { it.optString("letter") == letter }?.let { option(item, it) } ?: true
         val action = body.optString("action")
+        // One the card doesn't list is one this can't judge, so it waits.
         if (action.isNotEmpty()) return TodayApi.list(item.optJSONArray("actions")).firstOrNull { it.optString("id") == action }
-            ?.let { button(it.optString("label")) } ?: false
+            ?.let { button(it.optString("label")) } ?: true
         return body.optString("text").isNotBlank() && options.any { option(item, it) }
     }
 }
