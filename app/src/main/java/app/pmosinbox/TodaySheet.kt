@@ -35,11 +35,26 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     val view: FrameLayout = object : FrameLayout(host) {
         // The buttons are in the same place on every item, so the second half of a double tap would answer the next one.
         override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
-            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) deaf = android.os.SystemClock.uptimeMillis() < settled
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { deaf = android.os.SystemClock.uptimeMillis() < settled; touching = true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    touching = false
+                    if (owed) postDelayed({ if (owed && !touching) remark() }, 50)     // after the tap, which Android posts too
+                }
+            }
             return deaf || super.dispatchTouchEvent(e)
         }
     }.apply { visibility = View.GONE }
     private var deaf = false
+    /** While his finger is down, a new mark on a button waits: drawing it takes the button away, and his tap with it. */
+    private var touching = false
+    private var owed = false
+    /** Draws the open item again when only the marks on its buttons changed. */
+    fun remark() {
+        val i = item ?: run { owed = false; return }
+        owed = touching && marked != marks(i)
+        if (!owed && marked != marks(i)) build()
+    }
     private var settled = 0L
     private fun settle() { settled = android.os.SystemClock.uptimeMillis() + SETTLE_MS }
     private val panel = Ui.vbox(host)
@@ -209,7 +224,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
         item = now
         if (!same) { settle(); build(); fetchWhole(now) }     // new words or buttons: a tap on its way was for the old ones
-        else if (marked != marks(now)) build()            // only the mark on a button changed, so his tap is still good
+        else remark()            // only the mark on a button changed, so his tap is still good
     }
 
     /** A newer message took the open item's place. The sheet moves to it with what he typed, and says so. */
@@ -279,7 +294,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     // --- drawing ----------------------------------------------------------------------------------------------------------------
 
     private var marked = false
-    private fun marks(i: TodayItem) = tab.refreshing && LiveRule.marks(i.json, (i.buttons + i.bar + i.more).map { it.label } + i.actions.map { it.optString("label") })
+    private fun marks(i: TodayItem) = tab.refreshing && LiveRule.marks(i.json, (i.buttons + i.bar + i.more).map { it.label })
     private fun build() {
         val i = full(item ?: return)
         marked = marks(i)
@@ -527,7 +542,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun name(o: JSONObject) = o.optString("label").ifBlank { o.optString("letter") }
-    private fun said(a: JSONObject) = a.optString("label").let { if (tab.refreshing && LiveRule.button(it)) "$it · ${LiveRule.MARK}" else it }
+    private fun said(a: JSONObject) = a.optString("label").let { if (tab.refreshing && item?.let { i -> LiveRule.action(i.json, a) } == true) "$it · ${LiveRule.MARK}" else it }
     /** Said on a choice that waits for the live list, before he taps it. */
     private fun mark(i: TodayItem, o: JSONObject) = if (tab.refreshing && LiveRule.option(i.json, o)) " · ${LiveRule.MARK}" else ""
     private fun does(o: JSONObject) = TodayLogic.does(name(o), if (o.has("outcome")) o.optString("outcome") else null, o.optString("body"),
@@ -605,7 +620,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             isFocusable = true
             ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
             contentDescription = listOf(name, if (lean) "Recommended" else "", does,
-                if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ")
+                if (lean) o.optString("reason") else "").filter { it.isNotBlank() }.joinToString(". ") + mark(i, o)
             setOnClickListener { tab.answer(i, o, CardAnswers.now(host)) }
             addView(Ui.text(host, name + mark(i, o), 16f * scale, fg, bold = true))
             if (does.isNotBlank()) addView(Ui.text(host, does, 15f * scale, if (filled) lead.onHead else quiet).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
@@ -631,7 +646,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun grid(i: TodayItem, foot: LinearLayout, views: List<View>) {
         val all = views + listOfNotNull(
-            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more) { b -> if (b.asks.isNotEmpty()) askFirst(i, b) else acts.run(i, b, "") },
+            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more, { acts.wait(i, it) }) { b -> if (b.asks.isNotEmpty()) askFirst(i, b) else acts.run(i, b, "") },
             if (i.message.isEmpty()) null else MailBar.gmailButton(host, i.link, dark, scale) { host.snack(tab.anchor, it) })
         if (all.isNotEmpty()) foot.addView(acts.flow(all), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
     }

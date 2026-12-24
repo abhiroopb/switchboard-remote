@@ -266,7 +266,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         poller.start(); chat?.start()
         frame.removeCallbacks(tick); frame.postDelayed(tick, 60_000)
     }
-    override fun hidden() { poller.stop(); chat?.stop(); frame.removeCallbacks(tick); writeSaved() }
+    override fun hidden() { whenLive = null; poller.stop(); chat?.stop(); frame.removeCallbacks(tick); writeSaved() }
     /** 1.6.0: a network change or Refresh keeps an open worker's visit (and its dashed line). */
     override fun reconnect() { poller.stop(); poller.start(); chat?.restart() }
     /** 1.9.x: a tap on the open Workers tab, like a pull down: the lists, and an open worker's chat, ask again. */
@@ -842,6 +842,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
             val (ok, why) = try {
                 val ids = c.composer.attach.upload(images)
                 val body = JSONObject().put("ref", ref).put("text", text).put("client_id", clientId)
+                if (task.isNotBlank()) body.put("task_id", task)      // the laptop refuses it when the tab went to another worker
                 if (ids.isNotEmpty()) body.put("images", org.json.JSONArray(ids))
                 val (code, json) = host.api.postJson("/api/session/send", body, 20)
                 if (code in 200..299) true to "" else false to json.optString("text").ifBlank { "Not sent (HTTP $code)." }

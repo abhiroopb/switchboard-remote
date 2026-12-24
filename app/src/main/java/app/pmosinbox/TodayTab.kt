@@ -106,7 +106,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val heads = ArrayList<Pair<View, TodayLogic.Tier>>()
     private var pinned: TodayLogic.Tier? = null
 
-    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState(); host.alerts.trouble(it) },
+    private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState(); sheet.remark(); host.alerts.trouble(it) },
         onGone = { host.todayGone() }, have = { host.fetchedToday() ?: last?.optString("tag").orEmpty() })
 
     val answers = CardAnswers(host, object : CardAnswers.Screen {

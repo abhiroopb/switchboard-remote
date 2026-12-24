@@ -41,9 +41,12 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
     /** One of the laptop's buttons. `ask` is called when it needs his words first. */
     fun button(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone, sp: Float, filled: Boolean = false, minDp: Int = 48,
                ask: (TodayLogic.Button) -> Unit): View =
-        TodayLook.button(host, if (where.stale && LiveRule.button(i.json, b.label)) "${b.label} · ${LiveRule.MARK}" else b.label, tone, filled = filled, sp = sp, minDp = minDp) {
+        TodayLook.button(host, b.label + wait(i, b), tone, filled = filled, sp = sp, minDp = minDp) {
             if (b.asks.isNotEmpty()) ask(b) else run(i, b, "")
         }.apply { alpha = if (tag(i, b) in busy) 0.5f else 1f }
+
+    /** The end of a button's name while it waits for the live list, or nothing. */
+    fun wait(i: TodayItem, b: TodayLogic.Button) = if (where.stale && LiveRule.button(i.json, b.label)) " · ${LiveRule.MARK}" else ""
 
     /** Second buttons in the one grid: two equal halves to a line. */
     fun flow(views: List<View>): View = TodayLook.Grid(host, Ui.dp(host, 8)).apply { for (v in views) addView(v) }
@@ -85,7 +88,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             if (mine != null || closes) here()?.where?.back(i, if (sure) "Not saved. $line" else line)
             LockedActivity.tell(if (undoing && sure) "Not undone, so your answer stands. $line" else line)
         }
-        if (where.stale && !undoing && LiveRule.button(i.json, b.label, text)) { no(LiveRule.SAY); return }
+        if (where.stale && !undoing && LiveRule.button(i.json, b.label, text)) { no(if (text.isBlank()) LiveRule.SAY else LiveRule.WORDS); return }
         if (tag in busy || (!undoing && hides(i))) { back(); return }
         if (heldAlready(i, b, text)) { no("That already waits on the phone. It goes when the laptop is back."); return }
         CardAnswers.buzz(where.anchor)

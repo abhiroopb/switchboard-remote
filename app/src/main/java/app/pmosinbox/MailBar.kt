@@ -81,7 +81,7 @@ class MailBar(private val host: LockedActivity, private val api: Api, private va
                 val v = acts.button(item, b, if (main) TodayLook.main(side, dark) else side, (if (main) 17f else 15f) * scale, filled = main, minDp = if (main) 56 else 48) { ask(item, it) }
                 if (main) box.addView(v, TodayLook.wide()) else views.add(v)
             }
-            if (item.more.isNotEmpty()) views.add(moreButton(host, dark, scale, item.more) { b -> if (b.asks.isNotEmpty()) ask(item, b) else acts.run(item, b, "") })
+            if (item.more.isNotEmpty()) views.add(moreButton(host, dark, scale, item.more, { acts.wait(item, it) }) { b -> if (b.asks.isNotEmpty()) ask(item, b) else acts.run(item, b, "") })
             if (ownWords) views.add(TodayLook.button(host, "Something else", side, filled = false, sp = 15f * scale) { ask(item, item.buttons.last()) })
         } else (if (problem == null) WAIT else problem?.line.orEmpty()).takeIf { it.isNotEmpty() }
             ?.let { box.addView(MailParts.muted(host, pal, scale, it).apply { setPadding(0, 0, 0, Ui.dp(host, 4)) }) }
@@ -130,10 +130,11 @@ class MailBar(private val host: LockedActivity, private val api: Api, private va
         }
 
         /** What still fits a finished email and doesn't belong on its face, such as "Not me" on one he cleared. */
-        fun moreButton(a: LockedActivity, dark: Boolean, scale: Float, more: List<TodayLogic.Button>, go: (TodayLogic.Button) -> Unit): View =
+        fun moreButton(a: LockedActivity, dark: Boolean, scale: Float, more: List<TodayLogic.Button>, wait: (TodayLogic.Button) -> String,
+                       go: (TodayLogic.Button) -> Unit): View =
             TodayLook.button(a, "More", TodayLook.side(dark), filled = false, sp = 15f * scale) { v ->
                 val menu = PopupMenu(a, v)
-                more.forEachIndexed { n, b -> menu.menu.add(0, n, n, b.label) }
+                more.forEachIndexed { n, b -> menu.menu.add(0, n, n, b.label + wait(b)) }
                 menu.setOnMenuItemClickListener { m -> more.getOrNull(m.itemId)?.let(go); true }
                 a.track(menu).show()
             }.apply { contentDescription = "More choices" }

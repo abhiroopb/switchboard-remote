@@ -310,6 +310,7 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     override fun hidden() {
         hiddenAt = System.currentTimeMillis()
+        whenLive = null       // he moved on, so it never happens by itself later
         answers.hidden()
         poller.stop()
         sheet?.dismiss()
@@ -668,7 +669,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         refreshView = null
         cards.clear()
         if (stale) list.addView(staleBanner())
-        else if (fromCache) list.addView(statusLine(InboxCache.refreshingLine(clock(lastOkAt)), "sending").also { refreshView = it })
+        else if (fromCache) list.addView(statusLine(InboxCache.refreshingLine(clock(lastOkAt)) + " What sends, buys or deletes waits for the new one.", "sending").also { refreshView = it })
 
         // Answers in flight or just sent from here: one quiet line each (never from a saved list: they are old news).
         val now = System.currentTimeMillis()
