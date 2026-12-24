@@ -89,7 +89,10 @@ class NudgesCardTest {
         val dir = java.io.File("src/main/java/app/pmosinbox")
         val all = dir.listFiles()!!.filter { it.extension == "kt" }.associate { it.name to it.readText() }
         assertTrue(all.none { it.value.contains("setPackage(NudgesLogic.GMAIL_APP)") })
-        assertTrue(all.none { it.value.contains("\"Open in Gmail\"") })
+        // One button says Gmail, and it asks which: the website has this email, the app only its inbox.
+        assertEquals(listOf("MailBar.kt"), all.filter { it.value.contains("\"Open in Gmail\"") }.keys.toList())
+        val bar = all.getValue("MailBar.kt").substringAfter("\"Open in Gmail\"").substringBefore("fun moreButton")
+        assertTrue(bar.contains("\"This email on Gmail's website\"") && bar.contains("\"The Gmail app's inbox\""))
         val tab = all.getValue("NudgesTab.kt")
         assertEquals(1, Regex("\"Open email\", \"\\w+\"(, compact = true)?\\) \\{ MailActivity\\.openNudge\\(").findAll(tab).count())
         // Both kinds of card show the email by themselves, with no tap to load it.
@@ -110,8 +113,8 @@ class NudgesCardTest {
         assertTrue(java.io.File(dir, "TodayApi.kt").readText().contains("val private: Boolean by lazy { json.optJSONObject(\"code\") != null || SecretLook.says("))
         assertTrue(java.io.File(dir, "InboxTab.kt").readText().contains("codeOpen = item.optJSONObject(\"code\") != null"))
         // Each screen that shows someone's words asks before it draws them.
-        for ((f, how) in listOf("MailActivity.kt" to "secureMail(this, holds)", "MailPane.kt" to "host.secureMail(this,", "DraftsActivity.kt" to "secureMail(this, Api.preview == null && (SecretLook.says(",
-                "SendActivity.kt" to "secureMail(this, Api.preview == null && SecretLook.says(", "ViewerActivity.kt" to "ViewerPage.mayHold(path, got)"))
+        for ((f, how) in listOf("MailActivity.kt" to "secureMail(this, holds)", "MailPane.kt" to "host.secureMail(this,", "DraftsActivity.kt" to "secureMail(this, Api.guards && (SecretLook.says(",
+                "SendActivity.kt" to "secureMail(this, Api.guards && SecretLook.says(", "ViewerActivity.kt" to "ViewerPage.mayHold(path, got)"))
             assertTrue(f, java.io.File(dir, f).readText().contains(how))
         val page = "<html><style>p{x:1}</style><p>Your code:</p><p><b>QWJK-PLMN</b></p></html>".toByteArray()
         assertTrue(ViewerPage.mayHold("/view?ref=pm-os%3Acard%3Amail%3A1a2b3c4d5e6f7081", page))
@@ -173,7 +176,7 @@ class NudgesCardTest {
         for (a in listOf("do_later", "do_it", "snooze")) assertFalse(a, TodayLogic.closes("/api/inbox/act", a, ""))
         // The tap draws first, and the request goes after it.
         val run = java.io.File("src/main/java/app/pmosinbox/ActionSheet.kt").readText().substringAfter("fun run(")
-        assertTrue(run.indexOf("where.left(i)") in 1 until run.indexOf("host.api.postJson"))
+        assertTrue(run.indexOf("where.left(i)") in 1 until run.indexOf("api.postJson"))
     }
 
     @Test fun onlyAnEmailCarriesOpenEmail() {

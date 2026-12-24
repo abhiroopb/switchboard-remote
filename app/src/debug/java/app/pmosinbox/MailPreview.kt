@@ -59,12 +59,17 @@ object MailPreview {
         path.startsWith(DraftLogic.LIST) -> drafts()
         // An email takes a moment, so "loading" shows, and with no laptop it fails, so "try again" does.
         variant(app).also { Thread.sleep(1500) } == "offline" -> throw java.net.ConnectException("preview: no laptop")
-        path.contains("hidden") -> JSONObject().put("ok", true).put("title", "A money notice").put("who", "").put("when", "2026-12-21T09:10:00+00:00")
+        path.contains("signin") && variant(app) != "guards" -> throw Api.Failed("HTTP 409", 409, JSONObject().put("ok", false).put("message", "Gmail could not be read just now. Try again, or open it in Gmail."))
+        path.contains("order") -> JSONObject().put("ok", true).put("title", "Your order from Fern and Kettle").put("who", "Fern and Kettle (kettle.example)")
+            .put("when", "2026-12-21T08:05:00+00:00").put("link", "https://mail.google.com/mail/u/0/#all/0000000000000003").put("hidden", "")
+            .put("body", (if (variant(app) == "guards") "Your sign-in code:\n\nQWJK-PLMN\n\n" else "") + "Hi there,\n\nThanks for your order.\n\n" +
+                (1..40).joinToString("\n\n") { "$it. Invented line about the coffee, how it was roasted and when to drink it. It runs on so the email is a long one." } + "\n\nFern and Kettle")
+        path.contains("hidden") || path.contains("statement") -> JSONObject().put("ok", true).put("title", "A money notice").put("who", "").put("when", "2026-12-21T09:10:00+00:00")
             .put("body", "").put("link", "https://mail.google.com/mail/u/0/#all/0000000000000002")
             .put("hidden", "This looks like bank, sign-in or other private mail, so it isn't shown here. Open it in Gmail to read it.")
         else -> JSONObject().put("ok", true).put("title", "Shed measurements").put("who", "Pat Invented").put("when", "2026-12-21T08:05:00+00:00")
             .put("files", JSONArray().put("shed-plan.pdf")).put("link", "https://mail.google.com/mail/u/0/#all/0000000000000001").put("hidden", "")
-            .put("body", "Hi Abhi,\n\nThe shed is 2.4 by 1.8 meters. Does Saturday morning work for a first look?\n\n" +
+            .put("body", "Hi there,\n\nThe shed is 2.4 by 1.8 meters. Does Saturday morning work for a first look?\n\n" +
                 "The plan is at https://shed.example/plan and my number is on it.\n\nThanks,\nPat")
     }
 
@@ -77,10 +82,10 @@ object MailPreview {
     private fun drafts(): JSONObject {
         val all = listOf(
             draft("p1", "Reply to Pat about the shed", "Garden Shed", "pat@shed.example", "Pat Invented", "Re: Shed measurements",
-                "Hi Pat,\n\nSaturday at 10 works. I'll bring the tape measure.\n\nAbhi")
+                "Hi Pat,\n\nSaturday at 10 works. I'll bring the tape measure.\n\nRobin")
                 .put("note", "Goes to pat@shed.example only. 2 others on the email won't get it."),
             draft("p2", "Ask the library to extend a loan", "Reading List", "", "The library desk", "A longer loan",
-                "Hello,\n\nCould I keep the atlas for two more weeks?\n\nThanks,\nAbhi"))
+                "Hello,\n\nCould I keep the atlas for two more weeks?\n\nThanks,\nRobin"))
         return JSONObject().put("line", "Nothing is sent from this page.").put("drafts", JSONArray(all.filter { it.optString("id") !in dropped }))
     }
 

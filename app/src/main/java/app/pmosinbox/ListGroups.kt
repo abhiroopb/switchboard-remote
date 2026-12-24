@@ -42,6 +42,13 @@ object ListGroups {
     }
     private const val HEADING_MAX = 80
 
+    /** The count beside a heading. A laptop that sends one means the whole group, which can be longer than the rows here, and 0
+     *  means none is drawn. Without one (`sent` below 0) it is the rows on the page. */
+    fun count(sent: Int, rows: Int): Int = if (sent < 0) rows else sent
+
+    /** Whether the page makes its own "New since you looked": only when the laptop named no group, or it would show twice. */
+    fun ownNew(headings: List<String>): Boolean = headings.none { it.isNotBlank() }
+
     private fun dayName(d: LocalDate, today: LocalDate): String = when {
         !d.isBefore(today) -> "Today"   // a laptop clock a minute ahead is still today
         d == today.minusDays(1) -> "Yesterday"

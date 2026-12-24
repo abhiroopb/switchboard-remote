@@ -34,21 +34,31 @@ object TodayPreview {
             val card = (if (v == "look") look() else all()).firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
             return JSONObject().put("ok", true).put("card", card.apply { remove("lite"); put("details", LONG) })
         }
+        if (path.startsWith("/api/today/bar")) {
+            Thread.sleep(700)
+            val name = MailBars.name(java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8"))
+            val card = (all() + handled()).map { barred(it) }.firstOrNull { MailBars.name(it.optString("message")) == name } ?: JSONObject()
+                .put("key", "msg:gmail:$name").put("message", "msg:gmail:$name").put("title", "The email you opened").put("source", "Email").put("tier", "none")
+                .put("answer_with", "today").put("version", "1").put("link", "https://mail.google.com/mail/u/0/#all/$name")
+                .put("buttons", list(btn("else", "Something else", "What should happen with this?")))
+                .put("bar", list(btn("reply", "Have a reply drafted"), btn("todo", "Make a to-do"), btn("remind", "Remind me tomorrow")))
+            return JSONObject().put("ok", true).put("card", card)
+        }
         if (path.startsWith("/api/today/handled")) {
             fun q(name: String) = java.net.URLDecoder.decode(path.substringAfter("$name=", "").substringBefore("&"), "UTF-8")
             val words = q("search").lowercase().split(" ").filter { it.isNotBlank() }
             val rows = handled().filter { r -> words.all { it in r.toString().lowercase() } }
             val from = q("offset").toIntOrNull() ?: 0
-            return JSONObject().put("total", rows.size).put("items", JSONArray(rows.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
+            return JSONObject().put("total", rows.size).put("items", JSONArray(rows.map { barred(it) }.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
         }
         val left = (if (v == "look") look() else all()).filter { i ->
             val tier = i.optString("tier")
             i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
-                "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved" -> i.optString("key").startsWith("m:")
+                "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved", "guards" -> i.optString("key").startsWith("m:")
                 else -> !i.optString("key").startsWith("m:") && i.optString("key") != "q:code" }
         }
         val out = JSONObject().put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
-            .put("items", JSONArray(left))
+            .put("items", JSONArray(left.map { headed(barred(it)) }.sortedBy { i -> if (i.optString("tier") != "later") 0L else if (i.optString("due_at").isEmpty()) 1L else 2L + TodayApi.time(i.optString("due_at")) }))
             .put("next", JSONObject().put("title", "Call with Ana Ribeiro").put("emoji", "📞").put("at", ZonedDateTime.now().plusMinutes(64).toInstant().toString()))
         if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
         if (v == "refused") out.put("answers", JSONArray().put(JSONObject().put("id", "j9").put("state", "failed")
@@ -60,12 +70,20 @@ object TodayPreview {
         if (variant(app) == "offline") throw java.net.ConnectException("preview: no laptop")
         val id = body.optString("id")
         return when (path) {
-            TodayApi.CLEAR -> { take(id); 200 to JSONObject().put("ok", true).put("message", "Cleared.") }
+            SetDate.PATH -> {
+                val d = body.optString("date")
+                if (d.isEmpty()) dated.remove(id) else dated[id] = d
+                version++
+                val under = if (d.isEmpty()) "" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now())
+                200 to JSONObject().put("ok", true).put("message", if (d.isEmpty()) "The date is off again." else "It's under $under.").put("tier", "later").put("heading", under)
+                    .apply { if (!body.optBoolean("undo")) put("undo", JSONObject().put("date", "").put("aside", false)) }
+            }
+            TodayApi.CLEAR -> { if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one."); take(id); 200 to JSONObject().put("ok", true).put("message", "Cleared.") }
             TodayApi.BACK -> { gone.remove(id); version++; 200 to JSONObject().put("ok", true).put("message", "It is back on the page.") }
             else -> 200 to when (body.optString("action")) {
                 "inbox" -> JSONObject().put("message", "It is in your inbox again.").put("undo", "archive-again").put("undo_label", "File it again")
                 "archive-again" -> JSONObject().put("message", "Filed in Orders again.")
-                "was-me" -> JSONObject().put("message", "Noted. Nothing more to do on it.")
+                "was-me" -> { take(id); JSONObject().put("message", "Noted. Nothing more to do on it.") }
                 "todo" -> JSONObject().put("message", "Made a to-do: check the parcel.").put("undo", "todo-undo").put("undo_label", "Remove it")
                 "else" -> JSONObject().put("message", "A worker has it: ${body.optString("text").take(60)}")
                 else -> JSONObject().put("message", "Done.")
@@ -183,6 +201,34 @@ object TodayPreview {
             btn("was-me", "That was me"), btn("not-me", "Not me")),
     )
 
+    /** Later's headings and days, as one_list.heading and today_dates.choices send them. */
+    private fun heading(d: java.time.LocalDate, today: java.time.LocalDate): String {
+        val monday = today.minusDays(today.dayOfWeek.value - 1L)
+        return if (d < monday.plusDays(7)) "This week" else if (d < monday.plusDays(14)) "Next week"
+            else d.format(java.time.format.DateTimeFormatter.ofPattern(if (d.year == today.year) "MMMM" else "MMMM yyyy", java.util.Locale.US))
+    }
+    private val dated = HashMap<String, String>()
+    private fun headed(i: JSONObject): JSONObject {
+        dated[i.optString("key")]?.let { d -> i.put("due_at", DateLogic.endOf(d, java.time.ZoneId.systemDefault())) }
+        if (i.optString("tier") != "later") return i
+        val today = java.time.LocalDate.now()
+        val due = TodayApi.time(i.optString("due_at"))
+        if (due > 0) return i.put("list_heading", heading(java.time.Instant.ofEpochMilli(due).atZone(java.time.ZoneId.systemDefault()).toLocalDate(), today))
+        fun day(label: String, d: java.time.LocalDate) = JSONObject().put("label", label).put("date", d.toString()).put("tier", "later").put("heading", heading(d, today))
+        return i.put("list_heading", "No date").put("dates", list(day("Tomorrow", today.plusDays(1)),
+            day("This weekend", today.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SATURDAY))), day("Next week", today.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY)))))
+    }
+
+    /** The choices under an open email, as today_actions.with_bar sends them. */
+    private fun barred(i: JSONObject): JSONObject {
+        if (i.optString("message").isEmpty()) return i
+        val own = TodayApi.list(i.optJSONArray("buttons")).filter { it.optString("id") != "else" }
+        val asks = own.any { it.optString("id") in setOf("was-me", "not-me") }
+        val done = when (i.optString("tier")) { "handled" -> null; "read" -> btn("handled", "Got it"); else -> btn("handled", "Handled") }
+        val bar = if (asks || done == null || i.has("work")) own else listOf(done) + own.take(3)
+        return i.put("bar", JSONArray(bar)).put("link", "https://mail.google.com/mail/u/0/#all/0000000000000001")
+    }
+
     private fun JSONObject.short(s: String) = put("short", s)
 
     /** The page the look is judged on: titles as long as real ones, with the laptop's short form where it has one. */
@@ -215,13 +261,18 @@ object TodayPreview {
             btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is")),
         filed("m:lamp", "💡", "Your lamp from Alder and Pine", "Return label saved in Home", "The label is good for 30 days.")
             .put("closed", JSONObject().put("why", "Everything you asked for on it is done.")),
+        filed("m:cleared", "🔑", "Your Low Tide account was opened on a tablet", "", "A sign-in from a tablet at 9:12 AM.", btn("inbox", "Move it to my inbox"))
+            .put("did", JSONObject()).put("more", list(btn("check", "Not me, have it checked"))).put("closed", JSONObject().put("why", "You cleared it.")),
         card("q:paint", "handled", "question", "🎨", "Which green for the garden shed?", "", "You picked the darker one.")
             .put("closed", JSONObject().put("why", "You answered: the darker one.")).put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
         card("d:tyres", "handled", "report", "🚲", "Winter tyres for the bike, compared", "", "The mid-price pair wins.")
             .put("closed", JSONObject().put("why", "You cleared it.")).put("buttons", list(btn("todo", "Make a to-do"), btn("else", "Something else", "What should happen with this?"))),
     ) + (1..42).map { n -> filed("m:old$n", "🗞️", "Port Alder weekly, issue $n", "Filed in Newsletters", "Local news.", btn("inbox", "Move it to my inbox")) })
         .mapIndexed { n, c -> c.put("tier", "handled").put("id", c.optString("key")).apply {
-            put("closed", (optJSONObject("closed") ?: JSONObject()).put("at", ZonedDateTime.now().minusHours(n * 9L).toInstant().toString())) } }
+            put("closed", (optJSONObject("closed") ?: JSONObject()).put("at", ZonedDateTime.now().minusHours(n * 9L).toInstant().toString()))
+            // `hgroups`: a laptop that names the groups on Handled (rt-f77dae7e0632).
+            if (v == "hgroups") put("list_heading", if (n < 2) "New since you looked" else if (n < 9) "Reviewed" else "Done by you")
+                .put("list_collapsed", n >= 2).put("list_count", if (n < 2) 2 else if (n < 9) 63 else 0) } }
 
     private fun filed(key: String, emoji: String, title: String, did: String, text: String, vararg b: JSONObject) =
         card(key, if (v == "moved") "handled" else if (key == "m:signin") "urgent" else "read", "nudge", emoji, title, "Nothing needed", text)

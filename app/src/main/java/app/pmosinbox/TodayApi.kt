@@ -101,15 +101,27 @@ class TodayItem(val json: JSONObject) {
     /** The group the laptop puts it in on Later and Handled ("" for the page's own), and whether that group starts closed. */
     val heading: String = json.optString("list_heading")
     val headingClosed: Boolean = json.optBoolean("list_collapsed")
+    /** How many the laptop says that group holds: 0 for no count, below 0 when it didn't say. */
+    val headingCount: Int = json.optInt("list_count", -1)
 
     /** Still on his list: on the page, on Working on, or in Later. */
     val open: Boolean = row.tier in TodayLogic.ON || row.tier == TodayLogic.Tier.LATER
 
-    val buttons: List<TodayLogic.Button> = TodayLogic.buttons(TodayApi.list(json.optJSONArray("buttons"))
-        .map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) })
+    val buttons: List<TodayLogic.Button> = TodayLogic.buttons(sent("buttons"))
+
+    /** The choices under its open email, and what waits behind More: both the laptop's own pick (today_actions.with_bar). Empty
+     *  from an older laptop. */
+    val bar: List<TodayLogic.Button> = TodayLogic.bar(sent("bar"))
+    val more: List<TodayLogic.Button> = TodayLogic.bar(sent("more"))
+    /** The days "Set a date" offers, on a row under No date. The laptop's, like the headings. */
+    val dates: List<DateLogic.Day> = TodayApi.list(json.optJSONArray("dates")).map { DateLogic.Day(it.optString("label"), it.optString("date"), it.optString("tier"), it.optString("heading")) }
+        .filter { it.label.isNotBlank() && it.date.isNotBlank() }
+    /** The message on its own site. */
+    val link: String = json.optString("link")
+    private fun sent(name: String) = TodayApi.list(json.optJSONArray(name)).map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) }
 
     /** An account alert still waiting to hear whether it was him. */
-    val asksWho: Boolean = open && TodayLogic.asksWho(buttons)
+    val asksWho: Boolean = open && (TodayLogic.asksWho(buttons) || TodayLogic.asksWho(bar))
 
     /** Its picture: the card's own emoji, else one for its kind. */
     val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }

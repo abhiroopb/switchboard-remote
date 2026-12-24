@@ -59,13 +59,15 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Answers he took back since the last list, for One by one. */
     private val undone = HashSet<String>()
     private val secretBoxes = HashSet<String>()
-    private val acts = ActionSheet(host, object : ActionSheet.Where {
+    private val acts = ActionSheet(host, host.api, object : ActionSheet.Where {
         override val page get() = "today"
         override val anchor: View get() = tab.anchor
         override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
         override fun changed() { redraw(); tab.redraw() }   // the page too: an item the laptop kept open comes back (code review)
         override fun ask() = tab.ask()
         override fun left(i: TodayItem) { answered(i.key); tab.redraw() }
+        override fun closed(i: TodayItem) = putAway(i.key)
+        override fun undone(i: TodayItem) = undone(i.key)
         override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
     })
     private val mail = MailPane(host)
@@ -137,7 +139,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
      *  does (Abhi, Thu Dec 24 2026). The preview's are invented. Set again at
      *  every draw and every return to the tab, since the app lock's own rule can clear the flag on older phones. */
     private fun guard(on: Boolean) {
-        if (Api.preview != null) return
+        if (!Api.guards) return
         if (on || secure) host.secureContent(on)
         secure = on
     }
@@ -156,6 +158,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             if (item?.key == key) advance()
         }
         else if (item?.key == key) close()
+    }
+
+    /** A tap that asked for something on an email: One by one goes on, and it comes round again. Else back to the page. */
+    private fun putAway(key: String) {
+        if (item?.key != key) return
+        val w = walk
+        if (w?.following != null) { w.skip(); advance() } else close()
     }
 
     private fun advance() {
@@ -285,6 +294,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         words(i, tone, box)
         cut(i, box)
         when {
+            byBar(i) -> barButtons(i, tone, foot)
             i.asksWho && i.options.isEmpty() -> {
                 foot.addView(Ui.text(host, "Was this you?", 17f * scale, ink, bold = true).apply { setPadding(0, 0, 0, Ui.dp(host, 12)) })
                 sideButtons(i, tone, foot)
@@ -296,7 +306,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             else -> readButtons(i, tone, box, foot)
         }
         // At large sizes, and with the phone on its side, the buttons scroll with the words, so none is ever cut off.
-        val flows = large || short
+        // An email's stay at the bottom at any size, and scroll by themselves when they need more than their share (MailBar).
+        val mailed = i.message.isNotEmpty()
+        val flows = (large || short) && !mailed
         drawnShort = short
         // The email comes after every button in the scrolling part, so its arrival moves none of them down.
         if (!flows) email(i, box)
@@ -306,12 +318,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
         scroll = ScrollView(host).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (!flows && foot.childCount > 0) panel.addView(foot, TodayLook.wide())
+        val fixed: View = if (mailed) MailBar.capped(host, foot) else foot
+        if (!flows && foot.childCount > 0) panel.addView(fixed, TodayLook.wide())
         val comp = composer(i)
         (comp.view.parent as? ViewGroup)?.removeView(comp.view)
         comp.view.setPadding(Ui.dp(host, SIDE - 16), Ui.dp(host, 4), Ui.dp(host, SIDE - 16), Ui.dp(host, 6))
         (comp.box.parent as? View)?.background = TodayLook.field(host)
-        buttons = foot.takeIf { !flows && it.childCount > 0 }
+        buttons = fixed.takeIf { !flows && foot.childCount > 0 }
         comp.onText = { makeRoom() }
         typing = { host.typing && comp.box.hasFocus() }       // from the first tap, or a long approval pushes the box under the keyboard
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
@@ -504,7 +517,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         // same place on every item. A question's box takes his words as the answer.
         val sent = if (i.typed || i.asksCode) emptyList()
             else i.buttons.dropLast(1).filter { it != reply }.take(TodayLogic.room(own.size))
-        grid(foot, own + sent.map { sideButton(i, it) })
+        grid(i, foot, own + sent.map { sideButton(i, it) })
         nextUp(foot)
     }
 
@@ -605,11 +618,33 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** The two or three things that fit this item, picked by the laptop. Something else is the box under them. */
     private fun sideButtons(i: TodayItem, tone: TodayLook.Tone, foot: LinearLayout) {
         if (i.asksCode || (i.briefing && !i.hasButtons)) return
-        grid(foot, i.buttons.dropLast(1).map { sideButton(i, it) })
+        grid(i, foot, i.buttons.dropLast(1).map { sideButton(i, it) })
     }
 
-    private fun grid(foot: LinearLayout, views: List<View>) {
-        if (views.isNotEmpty()) foot.addView(acts.flow(views), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
+    private fun grid(i: TodayItem, foot: LinearLayout, views: List<View>) {
+        val all = views + listOfNotNull(
+            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more) { b -> if (b.asks.isNotEmpty()) askFirst(i, b) else acts.run(i, b, "") },
+            if (i.message.isEmpty()) null else MailBar.gmailButton(host, i.link, dark, scale) { host.snack(tab.anchor, it) })
+        if (all.isNotEmpty()) foot.addView(acts.flow(all), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
+    }
+
+    /** An email whose choices the laptop sent whole (today_actions.bar). One with an Inbox card keeps that card's own. */
+    private fun byBar(i: TodayItem) = i.bar.isNotEmpty() && !i.inbox && i.options.isEmpty() && !i.asksCode
+
+    private fun barButtons(i: TodayItem, tone: TodayLook.Tone, foot: LinearLayout) {
+        if (i.asksWho) foot.addView(Ui.text(host, "Was this you?", 17f * scale, ink, bold = true).apply { setPadding(0, 0, 0, Ui.dp(host, 12)) })
+        val lead = TodayLogic.leads(i.bar, i.row.tier)
+        fun one(b: TodayLogic.Button): View {
+            val main = b == lead
+            val look = if (main) TodayLook.main(tone, dark) else TodayLook.side(dark)
+            val sp = (if (main) 17f else 15f) * scale
+            // Done with it goes the way Done always has: it may wait on the phone while the laptop is away.
+            return if (b.id == TodayLogic.HANDLED) TodayLook.button(host, b.label, look, filled = main, sp = sp, minDp = if (main) 56 else 48) { tab.done(i, b.label) }
+                else acts.button(i, b, look, sp, filled = main, minDp = if (main) 56 else 48) { askFirst(i, it) }
+        }
+        if (lead != null) foot.addView(one(lead), TodayLook.wide())
+        grid(i, foot, i.bar.filter { it != lead }.map { one(it) })
+        nextUp(foot)
     }
 
     /** Whether the box shows: a code card only while the laptop takes a code, and the briefing only when it has buttons. */
@@ -655,7 +690,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (i.message.isEmpty()) return
         box.addView(Ui.text(host, "The whole ${i.source.lowercase()}", 17f * scale, ink, bold = true).apply {
             setPadding(0, Ui.dp(host, 20), 0, 0); ViewCompat.setAccessibilityHeading(this, true) })
-        box.addView(mail.view(i.message, i.title, i.json.optString("link"), pal, scale) { settle() }, TodayLook.wide())
+        box.addView(mail.view(i.message, i.title, pal, scale) { settle() }, TodayLook.wide())
     }
 
     // --- typed and spoken words ---------------------------------------------------------------------------------------------------

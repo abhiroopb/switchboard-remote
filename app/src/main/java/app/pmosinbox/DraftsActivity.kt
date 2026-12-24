@@ -125,7 +125,7 @@ class DraftsActivity : LockedActivity() {
         val words = typed
         stopTyping()
         if (words.isBlank()) return
-        if (SecretLook.says(words)) secureMail(this, Api.preview == null)
+        if (SecretLook.says(words)) secureMail(this, Api.guards)
         list.addView(muted("That draft is gone. This is what you typed:"), 0)
         list.addView(MailActivity.plainText(this, pal, words).apply { setPadding(0, dp(8), 0, dp(16)) }, 1)
     }
@@ -133,7 +133,7 @@ class DraftsActivity : LockedActivity() {
     private fun draw() {
         drawn = true
         list.removeAllViews()
-        secureMail(this, Api.preview == null && (SecretLook.says(typed) || drafts.any { SecretLook.says(listOf(it.title, it.subject, it.body, it.hidden, it.note).joinToString("\n")) }))
+        secureMail(this, Api.guards && (SecretLook.says(typed) || drafts.any { SecretLook.says(listOf(it.title, it.subject, it.body, it.hidden, it.note).joinToString("\n")) }))
         if (drafts.isEmpty()) {
             list.addView(muted("No drafts are waiting."))
             return
@@ -219,7 +219,7 @@ class DraftsActivity : LockedActivity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
                     typed = s?.toString().orEmpty()
-                    if (SecretLook.says(typed)) secureMail(this@DraftsActivity, Api.preview == null)
+                    if (SecretLook.says(typed)) secureMail(this@DraftsActivity, Api.guards)
                 }
             })
         }

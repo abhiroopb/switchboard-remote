@@ -66,9 +66,9 @@ class NudgesPartsTest {
         val g = NudgesParts.Group("g-junk", "Junk", "To Gmail Trash, one count in your digest.", 2, 1, null, "g-junk")
         assertEquals("Junk, 2. To Gmail Trash, one count in your digest. 1 brought back. Opens the list.",
             NudgesParts.groupSpoken(g))
-        val a = NudgesParts.Alert("mail|x", "Not you?", "", "2:14 AM MYT", "New sign-in", "Kept in your Inbox.", false, emptyList())
-        assertEquals("Not you? New sign-in. Kept in your Inbox. 2:14 AM MYT.", NudgesParts.alertSpoken(a))
-        assertEquals("10:00 AM MYT  Interview loop", NudgesParts.calendarText(NudgesParts.CalLine("10:00 AM MYT", "Interview loop")))
+        val a = NudgesParts.Alert("mail|x", "Not you?", "", "2:14 AM UTC", "New sign-in", "Kept in your Inbox.", false, emptyList())
+        assertEquals("Not you? New sign-in. Kept in your Inbox. 2:14 AM UTC.", NudgesParts.alertSpoken(a))
+        assertEquals("10:00 AM UTC  Interview loop", NudgesParts.calendarText(NudgesParts.CalLine("10:00 AM UTC", "Interview loop")))
     }
 
     @Test fun doneTodayStillShowsWhenTheLaptopSendsNoGroups() {

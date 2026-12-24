@@ -14,13 +14,13 @@ import org.junit.Test
  * that promises an exact minute, a selection read back with its JSON quoting, and a quote that spans many lines.
  */
 class BatchTwoLogicTest {
-    private val kl = ZoneId.of("Asia/Kuala_Lumpur")
-    private fun at(h: Int, m: Int, day: Int = 21) = ZonedDateTime.of(2026, 12, day, h, m, 17, 0, kl)
+    private val east = ZoneId.of("Etc/GMT-8")
+    private fun at(h: Int, m: Int, day: Int = 21) = ZonedDateTime.of(2026, 12, day, h, m, 17, 0, east)
 
     @Test fun suggestedIsTheNextHalfHourAnHourOut() {
         assertEquals(at(13, 30).withSecond(0), ScheduleLogic.suggested(at(12, 10)))
         assertEquals(at(13, 0).withSecond(0), ScheduleLogic.suggested(at(12, 0)))
-        assertEquals(ZonedDateTime.of(2026, 12, 22, 9, 0, 0, 0, kl), ScheduleLogic.suggested(at(21, 5)))
+        assertEquals(ZonedDateTime.of(2026, 12, 22, 9, 0, 0, 0, east), ScheduleLogic.suggested(at(21, 5)))
     }
 
     @Test fun refusals() {
@@ -43,14 +43,14 @@ class BatchTwoLogicTest {
     }
 
     @Test fun whenLine() {
-        val now = Instant.parse("2026-12-21T04:00:00Z")   // 12:00 PM in Kuala Lumpur
+        val now = Instant.parse("2026-12-21T04:00:00Z")   // 12:00 PM eight hours ahead of UTC
         assertEquals("Starts Tomorrow 9:00 AM, within 30 min of it",
-            ScheduleLogic.whenLine("scheduled", "2026-12-22T01:00:00Z", 30, now, kl))
-        assertEquals("Starting now", ScheduleLogic.whenLine("starting", "2026-12-22T01:00:00Z", 30, now, kl))
-        assertEquals("Starting now", ScheduleLogic.whenLine("scheduled", "2026-12-21T03:59:00Z", 30, now, kl))
-        assertEquals("Start time unknown", ScheduleLogic.whenLine("scheduled", "", 30, now, kl))
+            ScheduleLogic.whenLine("scheduled", "2026-12-22T01:00:00Z", 30, now, east))
+        assertEquals("Starting now", ScheduleLogic.whenLine("starting", "2026-12-22T01:00:00Z", 30, now, east))
+        assertEquals("Starting now", ScheduleLogic.whenLine("scheduled", "2026-12-21T03:59:00Z", 30, now, east))
+        assertEquals("Start time unknown", ScheduleLogic.whenLine("scheduled", "", 30, now, east))
         assertEquals("Didn't start. Start it again from New worker, or ask CoS",
-            ScheduleLogic.whenLine("failed", "2026-12-21T03:00:00Z", 30, now, kl))
+            ScheduleLogic.whenLine("failed", "2026-12-21T03:00:00Z", 30, now, east))
     }
 
     @Test fun sectionNote() {

@@ -916,11 +916,19 @@ class MainActivity : LockedActivity() {
         if (n == current) { tabs[n].shown(); alerts.at(n); return }
         if (current >= 0) tabs[current].hidden()
         current = n
+        secureAgain()
         content.removeAllViews()
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
         alerts.at(n)
+        secureAgain()
+    }
+
+    override val alwaysPictured: Boolean get() = current == TAB_COS
+
+    override fun line(text: String, action: String, ms: Int, go: (() -> Unit)?) {
+        if (go != null) snackAction(window.decorView, text, action, ms, go) else snack(window.decorView, text)
     }
 
     /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
@@ -1277,6 +1285,8 @@ class MainActivity : LockedActivity() {
             ModesUi.forget()
             SlashList.forget()
             SendActivity.forget()
+            MailBars.forgetAll()
+            WordsSheet.forget()
             c.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         }
 

@@ -9,6 +9,11 @@ import org.json.JSONObject
 object MailLogic {
     /** A nudge's key on the reading screen: "nudge:" and its id, read through the Nudges route. */
     const val NUDGE = "nudge:"
+    /** An email named by an "Open the email" link: "mail:" and its id. */
+    const val LINKED = "mail:"
+    private val LINK_REF = Regex("pm-os:card:mail:([0-9a-f]{8,24})")
+    /** The reading screen's key for the page such a link names (card_page.py), or "" for any other page. */
+    fun linked(ref: String): String = LINK_REF.matchEntire(ref)?.let { LINKED + it.groupValues[1] }.orEmpty()
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
     fun path(key: String): String = if (key.startsWith(NUDGE)) NudgesLogic.EMAIL + "?id=" + enc(key.removePrefix(NUDGE))
         else "/api/today/message?key=" + enc(key)
@@ -33,6 +38,9 @@ object MailLogic {
         catch (e: Api.Failed) { null to failed(key, e.code, e.body?.let { b -> b.optString("message").ifBlank { b.optString("error") } }.orEmpty(), e.plain()) }
         catch (e: Api.Unpaired) { null to "Pair the laptop first (menu, Pair again)." }
         catch (e: Exception) { null to "Cannot reach the laptop, so the email didn't load." }
+
+    /** An older laptop has no way to open an "Open the email" link here, and says it like this (message_sources.whole). */
+    fun olderLaptop(key: String, why: String): Boolean = key.startsWith("mail:") && why == "That message isn't one the phone can open."
 
     /** What a failed read says: the laptop's own words, except a nudge that left its list. */
     fun failed(key: String, code: Int, said: String, plain: String): String =

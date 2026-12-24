@@ -9,7 +9,7 @@ import java.time.ZonedDateTime
 
 /** Later by month, Handled by day, and what the bottom bar holds (2.0.0). */
 class ListGroupsTest {
-    private val zone = ZoneId.of("Asia/Kuala_Lumpur")
+    private val zone = ZoneId.of("Etc/GMT-8")
     private fun at(y: Int, m: Int, d: Int, h: Int = 12) = ZonedDateTime.of(y, m, d, h, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val now = at(2030, 12, 22)
 
@@ -51,6 +51,14 @@ class ListGroupsTest {
 
     @Test fun theHandledRequestCarriesHisWordsSafely() {
         assertEquals("/api/today/handled?offset=50&n=50&search=fern+%26+kettle", TodayApi.handled(50, 50, "fern & kettle"))
+    }
+
+    @Test fun aHeadingCountsWhatTheLaptopSaysAndNewSinceYouLookedNeverShowsTwice() {
+        assertEquals("an older laptop sends none", 7, ListGroups.count(-1, 7))
+        assertEquals("the group is longer than the page", 63, ListGroups.count(63, 50))
+        assertEquals("0 draws no count", 0, ListGroups.count(0, 50))
+        assertTrue(ListGroups.ownNew(listOf("", " ")))
+        assertFalse(ListGroups.ownNew(listOf("", "New since you looked")))
     }
 
     /** CoS, Thu Dec 24 2026: both pages can be regrouped from the laptop, and look as before when it names no group. */

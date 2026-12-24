@@ -28,28 +28,28 @@ object NudgesPreview {
 
     private val MAIL = listOf(
         Mail("p01", "flag", "action", "Take-the-action", "trailclub.example", "Trail Club: Please confirm your Saturday spot",
-            "Reply by Friday so we can plan the carpool.", "Sun Dec 20, 6:40 PM MYT (2:40 AM PT)", "rule: a request", ""),
+            "Reply by Friday so we can plan the carpool.", "Sun Dec 20, 6:40 PM UTC", "rule: a request", ""),
         Mail("p02", "flag", "watch", "Watch list", "tickets.example", "Tickets Example: Presale code for Harbor Lights",
-            "Your presale opens Tuesday at 10 AM.", "Sun Dec 20, 9:05 AM MYT (5:05 PM PT Sat)", "watch list", ""),
+            "Your presale opens Tuesday at 10 AM.", "Sun Dec 20, 9:05 AM UTC", "watch list", ""),
         Mail("p03", "archive", "newsletter", "Newsletters", "brief.example", "The Weekly Brief: rates, rents and AI",
-            "This week: three charts on rents and a reading list.", "Mon Dec 21, 7:02 AM MYT (3:02 PM PT Sun)", "rule: label and archive", "PM OS/Newsletters"),
+            "This week: three charts on rents and a reading list.", "Mon Dec 21, 7:02 AM UTC", "rule: label and archive", "PM OS/Newsletters"),
         Mail("p04", "archive", "newsletter", "Newsletters", "notes.example", "Design Notes #212",
-            "Typography in small screens, and a teardown.", "Sun Dec 20, 10:15 AM MYT (6:15 PM PT Sat)", "rule: label and archive", "PM OS/Newsletters"),
+            "Typography in small screens, and a teardown.", "Sun Dec 20, 10:15 AM UTC", "rule: label and archive", "PM OS/Newsletters"),
         Mail("p05", "archive", "digest", "Digests", "city.example", "City events this weekend",
-            "Markets, a night run and the lantern walk.", "Sat Dec 19, 4:44 PM MYT (12:44 AM PT)", "rule: label and archive", "PM OS/Digests"),
+            "Markets, a night run and the lantern walk.", "Sat Dec 19, 4:44 PM UTC", "rule: label and archive", "PM OS/Digests"),
         Mail("p06", "label", "order", "Orders", "shop.example", "Shop Example: Your order has shipped",
-            "Order 0000 is on its way.", "Sun Dec 20, 1:05 PM MYT (9:05 PM PT Sat)", "rule: label only", "PM OS/Orders"),
+            "Order 0000 is on its way.", "Sun Dec 20, 1:05 PM UTC", "rule: label only", "PM OS/Orders"),
         Mail("p07", "label", "home-alert", "Home alerts", "cam.example", "Cam Example: Motion at the front door",
-            "", "Sun Dec 20, 3:30 AM MYT (11:30 AM PT Sat)", "rule: label only", "PM OS/Home alerts"),
+            "", "Sun Dec 20, 3:30 AM UTC", "rule: label only", "PM OS/Home alerts"),
         Mail("p08", "label", "home-alert", "Home alerts", "cam.example", "Cam Example: Motion at the side gate",
-            "", "Sat Dec 19, 11:10 PM MYT (7:10 AM PT)", "rule: label only", "PM OS/Home alerts"),
+            "", "Sat Dec 19, 11:10 PM UTC", "rule: label only", "PM OS/Home alerts"),
         Mail("p09", "file", "receipt", "Receipts", "cafe.example", "Cafe Example: Your receipt",
-            "Thanks for your visit.", "Sat Dec 19, 8:20 AM MYT (4:20 PM PT Fri)", "rule: file the receipt", "PM OS/Receipts"),
+            "Thanks for your visit.", "Sat Dec 19, 8:20 AM UTC", "rule: file the receipt", "PM OS/Receipts"),
         Mail("p10", "later", "travel", "Travel", "air.example", "Air Example: Your trip to Lisbon",
-            "Check-in opens 24 hours before departure.", "Fri Dec 18, 6:00 PM MYT (2:00 AM PT)", "later stage: travel files", ""),
+            "Check-in opens 24 hours before departure.", "Fri Dec 18, 6:00 PM UTC", "later stage: travel files", ""),
         Mail("p11", "leave", "other", "Other", "friend.example", "Sam: dinner next week?",
-            "Are you around Thursday or Friday?", "Sun Dec 20, 8:00 PM MYT (4:00 AM PT)", "no rule", ""),
-        Mail("p12", "leave", "security", "Security", "", "A security notice", "", "Sat Dec 19, 9:00 AM MYT (5:00 PM PT Fri)",
+            "Are you around Thursday or Friday?", "Sun Dec 20, 8:00 PM UTC", "no rule", ""),
+        Mail("p12", "leave", "security", "Security", "", "A security notice", "", "Sat Dec 19, 9:00 AM UTC",
             "security mail stays where it is", ""),
     )
 
@@ -136,7 +136,7 @@ object NudgesPreview {
         val arr = JSONArray()
         CHATS.forEachIndexed { n, (id, lead, body) ->
             val brief = JSONObject().put("title", lead).put("summary", body)
-                .put("happened", JSONArray().put("**Noticed:** Mon Dec 21, ${if (n == 0) "8:40" else "7:55"} AM MYT (${if (n == 0) "4:40" else "3:55"} PM PT Sun).")
+                .put("happened", JSONArray().put("**Noticed:** Mon Dec 21, ${if (n == 0) "8:40" else "7:55"} AM UTC.")
                     .put("**Review mode:** logged only while nudges are in review mode, so nothing pushed."))
                 .put("next", if (n == 0) "**Then:** open the chat to answer." else "**Then:** call back or reply.").put("verbatim", "")
                 .put("options", JSONArray().put(JSONObject().put("key", "ok").put("label", "Useful").put("outcome", "Keeps this kind of nudge as it is."))
@@ -144,7 +144,7 @@ object NudgesPreview {
                         .put("outcome", "Say in your own words what should happen. A nudges worker acts on it or learns from it.")))
                 .put("details", "- The message itself is never stored or shown here: a nudge carries fixed wording, and a name only from your own close-contact list.")
             arr.put(JSONObject().put("id", id).put("kind", if (n == 0) "feed-ask" else "feed-call").put("kind_name", if (n == 0) "Questions" else "Missed calls")
-                .put("title", lead).put("summary", body).put("received", "Mon Dec 21, ${if (n == 0) "8:40" else "7:55"} AM MYT").put("link", "")
+                .put("title", lead).put("summary", body).put("received", "Mon Dec 21, ${if (n == 0) "8:40" else "7:55"} AM UTC").put("link", "")
                 .put("brief", brief).put("answered", answers[id]?.let { JSONObject().put("text", it).put("at", "x") } ?: JSONObject.NULL))
         }
         return JSONObject().put("hours", 48).put("total", arr.length()).put("items", arr)
@@ -181,10 +181,10 @@ object NudgesPreview {
                 "backlog. Nothing else turns on: no pushes, no filing, no replies. Emails you marked Wrong here are " +
                 "skipped, and every email can be put back.")
             .put("run_at", RUN_AT).put("archive", archive).put("label", label).put("skipped", skipped.size).put("total", MAIL.size)
-        if (approved) ask.put("state", "sent").put("line", "You said yes Mon Dec 21, 9:20 AM MYT (5:20 PM PT Sun). CoS is turning it on.")
+        if (approved) ask.put("state", "sent").put("line", "You said yes Mon Dec 21, 9:20 AM UTC. CoS is turning it on.")
         else ask.put("state", "open").put("line", "$archive to label and archive, $label to label only" +
             (if (skipped.isNotEmpty()) ", ${skipped.size} you marked Wrong are skipped" else "") + ".")
-        val backlog = JSONObject().put("run_at", RUN_AT).put("run_line", "Checked Mon Dec 21, 9:10 AM MYT (5:10 PM PT Sun), ${MAIL.size} emails")
+        val backlog = JSONObject().put("run_at", RUN_AT).put("run_line", "Checked Mon Dec 21, 9:10 AM UTC, ${MAIL.size} emails")
             .put("status", "done").put("query", "in:inbox").put("found", MAIL.size).put("more", false).put("total", MAIL.size)
             .put("note", "Nothing has changed in Gmail. This shows what your rules would do.").put("buckets", buckets)
         if (old()) backlog.put("note", "Nothing has changed in Gmail. This shows what your rules would do.")
@@ -220,13 +220,13 @@ object NudgesPreview {
             "\u201cleave it alone\u201d or \u201carchive it\u201d here and it leaves Today."
             else "**Then:** Bring back puts it back as it was."
         val brief = JSONObject().put("title", title).put("summary", "An invented email for the preview.")
-            .put("happened", JSONArray().put("**Came:** Mon Dec 21, 7:40 AM MYT.").put("**Group:** $group.")).put("next", next)
+            .put("happened", JSONArray().put("**Came:** Mon Dec 21, 7:40 AM UTC.").put("**Group:** $group.")).put("next", next)
             .put("verbatim", "").put("details", "- **Group:** $group").put("shaped", true)
             .put("options", if (stays) JSONArray().put(own) else JSONArray()
                 .put(option("needs", "Bring back", "Back in your Inbox with its labels from before. Saved copies stay.")).put(own))
         return JSONObject().put("id", id).put("kind", group).put("kind_name", group).put("bucket", "done").put("label", "")
-            .put("why", "").put("received", "Mon Dec 21, 7:40 AM MYT").put("title", title).put("summary", "").put("meta", "")
-            .put("link", "").put("pending", false).put("from", "example.com").put("sensitive", false).put("readable", false)
+            .put("why", "").put("received", "Mon Dec 21, 7:40 AM UTC").put("title", title).put("summary", "").put("meta", "")
+            .put("link", if (stays) "https://mail.google.com/mail/u/0/#all/${id.removePrefix("done-")}" else "").put("pending", false).put("from", "example.com").put("sensitive", false).put("readable", false)
             .put("brief", brief).put("line", line)
     }
 
@@ -234,20 +234,20 @@ object NudgesPreview {
         val alerts = JSONArray()
         val notMe = alertSaid[SIGNIN] == "not-me"
         if (alertSaid[SIGNIN] != "me") alerts.put(JSONObject().put("key", SIGNIN).put("tag", "Not you?").put("source", "Google account")
-            .put("when", "2:14 AM MYT (10:14 AM PT Sun)").put("title", "New sign-in on Windows, Lisbon")
+            .put("when", "2:14 AM UTC").put("title", "New sign-in on Windows, Lisbon")
             .put("line", if (notMe) "You said Not me. It stays in your Inbox, and CoS has it." else "Kept in your Inbox until you say.")
             .put("suspicious", true).put("said", if (notMe) "not-me" else "")
             .put("buttons", if (notMe) JSONArray() else JSONArray()
                 .put(option("me", "That was me", "Counts as read. It moves on as its rule says: security alerts go to Gmail Trash."))
                 .put(option("not-me", "Not me", "Stays in your Inbox. CoS gets a note to help you secure the account."))))
         val needs = JSONArray()
-            .put(doneItem("done-p20", "Sam at Northwind wants an onsite time", "Needs you", "Mon Dec 21, 7:40 AM MYT · reply in Gmail", stays = true))
-            .put(doneItem("done-p21", "Landscaping invoice, \$120", "Needs your call", "Your call · Mon Dec 21, 6:55 AM MYT", stays = true))
+            .put(doneItem("done-1a2b3c4d5e6f7020", "Sam at Northwind wants an onsite time", "Needs you", "Mon Dec 21, 7:40 AM UTC · reply in Gmail", stays = true))
+            .put(doneItem("done-1a2b3c4d5e6f7021", "Landscaping invoice, \$120", "Needs your call", "Your call · Mon Dec 21, 6:55 AM UTC", stays = true))
         val today = JSONObject().put("count", needs.length() + if (alertSaid.containsKey(SIGNIN)) 0 else 1).put("alerts", alerts)
             .put("needs", JSONObject().put("title", "Needs you · ${needs.length()}").put("items", needs).put("line", ""))
             .put("calendar", JSONObject().put("title", "Today").put("line", "").put("lines", JSONArray()
-                .put(JSONObject().put("time", "10:00 AM MYT").put("what", "Interview loop, 25 min"))
-                .put(JSONObject().put("time", "4:30 PM MYT").put("what", "An appointment"))))
+                .put(JSONObject().put("time", "10:00 AM UTC").put("what", "Interview loop, 25 min"))
+                .put(JSONObject().put("time", "4:30 PM UTC").put("what", "An appointment"))))
             .put("overnight", JSONObject().put("title", "Done for you").put("count", 58).put("link", "See what was done")
                 .put("line", "41 to your digest, 6 receipts saved, 9 to Trash, 2 alerts read and moved on."))
         val home = JSONArray().apply { listOf(1, 0, 0, 0, 0, 0, 1, 1, 0, 1, 2, 2, 3, 3, 2, 2, 3, 6, 9, 7, 2, 1, 1, 0).forEach { put(it) } }
@@ -257,14 +257,14 @@ object NudgesPreview {
         val groups = JSONArray()
             .put(group("g-alerts", "Security and money alerts", "Alerted you, then to Trash after you read it.", 2,
                 doneItem("done-p30", "Card used at a grocery, \$23.40", "Security and money alerts", "In Trash until Jan 20")))
-            .put(group("g-home", "Home alerts", "Labelled Home.", 31, null, JSONObject().put("line", "31 alerts, busiest 6 PM to 7 PM MYT.")
+            .put(group("g-home", "Home alerts", "Labelled Home.", 31, null, JSONObject().put("line", "31 alerts, busiest 6 PM to 7 PM UTC.")
                 .put("bars", home).put("labels", JSONArray().put(JSONArray().put(6).put("6 AM")).put(JSONArray().put(12).put("12 PM"))
                     .put(JSONArray().put(18).put("6 PM")).put(JSONArray().put(22).put("10 PM")))))
             .put(group("g-travel", "Travel", "Copy saved, then to Trash.", 1, null))
             .put(group("g-receipts", "Receipts and bills", "Saved to Money/Receipts, then archived.", 6,
                 doneItem("done-p31", "Cafe Example: Your receipt", "Receipts and bills", "Archived, label PM OS/Money")))
             .put(group("g-digest", "Digest", "Labelled and archived. In tonight's digest.", 41, null))
-        val done = JSONObject().put("since", "Since Sun Dec 20, 9:40 PM MYT (5:40 AM PT Sun) · 81 things").put("total", 81)
+        val done = JSONObject().put("since", "Since Sun Dec 20, 9:40 PM UTC · 81 things").put("total", 81)
             .put("groups", groups).put("week", JSONObject().put("title", "This week")
                 .put("line", "412 handled · 6 pushed to you · 2 you corrected · 7 of 7 urgent caught · 0 brought back from Trash · 93% matched what you'd do")
                 .put("note", "Urgent caught and matched come from the test set's last score, Mon Dec 21."))

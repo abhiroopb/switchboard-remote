@@ -69,6 +69,8 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private var last: JSONObject? = null
     private var items: List<TodayItem> = emptyList()
+    /** The laptop's own rows, before any he just dated is moved (SetDate). */
+    private var sent: List<TodayItem> = emptyList()
     private var briefing: TodayItem? = null
     private var problem = ""
     private var savedOnly = false
@@ -317,7 +319,9 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private fun take(json: JSONObject) {
         last = json
-        items = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
+        sent = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
+        items = setDate.placed(sent)
+        MailBars.keep(items)
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
         json.optJSONArray("answers")?.let { jobs ->
             answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet() }
@@ -352,6 +356,10 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Something here changed by a tap: every part of the page again. */
     fun redraw() { if (last != null) draw() }
+
+    val setDate = SetDate(host, this)
+    /** A row he dated goes to its new heading now, before the laptop's next list. */
+    fun moved() { items = setDate.placed(sent); redraw() }
 
     private var counting = false
     private var countedFor = -1
@@ -533,7 +541,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (p.named) (v.getChildAt(0) as LinearLayout).apply {
             addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
             addView(TodayLook.chevron(host, quiet).apply { rotation = if (open) -90f else 90f })
-            contentDescription = "${p.name}, ${p.rows.size}. " + if (open) "Open. Tap to close" else "Closed. Tap to open"
+            contentDescription = p.name + (if (count > 0) ", $count. " else ". ") + if (open) "Open. Tap to close" else "Closed. Tap to open"
             isClickable = true
             TodayLook.ripple(this)
             setOnClickListener { groupsOpen[key] = !open; redraw() }
@@ -886,8 +894,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** Done on a step the Inbox's routes don't know (a message, an alert, a trip step). */
-    fun done(item: TodayItem) {
-        answers.send(item.json, item.clearBody(), "Done: ${item.title.take(80)}", TodayApi.CLEAR)
+    fun done(item: TodayItem, word: String = "Done") {
+        answers.send(item.json, item.clearBody(), "$word: ${item.title.take(80)}", TodayApi.CLEAR)
     }
 
     /** Opens any item in the sheet, one from the Handled screen included. */

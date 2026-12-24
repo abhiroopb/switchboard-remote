@@ -25,6 +25,8 @@ object PreviewData {
         val app = context.applicationContext
         appContext = app
         Api.preview = object : Api.Preview {
+            // files/today-variant "guards": codes are kept out of pictures as in the real app, to prove which pages do
+            override val guards get() = try { java.io.File(app.filesDir, "today-variant").readText().trim() == "guards" } catch (e: Exception) { false }
             override fun get(path: String): JSONObject = when {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
                 path.startsWith("/api/today/message") || path.startsWith(DraftLogic.LIST) ||
@@ -377,7 +379,7 @@ object PreviewData {
             .put(turn("user", "Thanks. Start a worker to compare luggage options under 40 L.", 3))
             .put(turn("user", "This is the view from the trail head. Which bag fits the day pack rules?", 2)
                 .put("images", JSONArray().put("20261210-091000-00000001")))
-            .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.", 2))
+            .put(turn("assistant", "Started **Trip Planning** with the luggage comparison. It reports back here.\n\nPat sent the shed measurements. · [Open the email](/view?ref=pm-os%3Acard%3Amail%3A1a2b3c4d5e6f7081)", 2))
             .put(turn("report", "🧳 Trip Planning: luggage compared, Daypack 35 recommended.\nNote: workstreams/trip-planning/2026-12-10-luggage-options.md\nPhotos: `2026-12-10-bag-photos.html`", 1))
             .put(turn("assistant", briefPreview.optString("cos_turn").ifBlank { "No preview turn." }, 0))
             // Tables (2.0.0): two columns, three, and one too wide for the page.

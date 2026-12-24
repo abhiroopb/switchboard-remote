@@ -12,8 +12,8 @@ class DeviceZoneTest {
     @After fun restore() = TimeZone.setDefault(saved)
 
     @Test fun sendsTheIanaName() {
-        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kuala_Lumpur"))
-        assertEquals("Asia/Kuala_Lumpur", DeviceZone.current())
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        assertEquals("Asia/Tokyo", DeviceZone.current())
         TimeZone.setDefault(TimeZone.getTimeZone("America/Argentina/Buenos_Aires"))
         assertEquals("America/Argentina/Buenos_Aires", DeviceZone.current())
     }

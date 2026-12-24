@@ -11,8 +11,7 @@ import org.json.JSONObject
 /** How a whole email looks, on its own screen (MailActivity) and inside a card (MailPane), so the two never differ. */
 object MailParts {
     const val LOADING = "Loading the email…"
-    private const val WAYS = "Pictures and attachments are on the website. The Gmail app can't open one email from a link, so its " +
-        "button opens your inbox. The website does too, if your phone hands it to the app."
+    private const val WAYS = "Pictures and attachments are on Gmail's website. The Gmail app can't open one email from a link, so it opens at your inbox."
 
     /** The email. `heading` is the title over it, or "" where the card has already said it. */
     fun show(a: Activity, pal: Palette, scale: Float, box: LinearLayout, m: MailLogic.Whole, heading: String) {
@@ -33,32 +32,18 @@ object MailParts {
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }, TodayLook.wide(dp(16)).apply { bottomMargin = dp(8) })
         if (m.cut) box.addView(muted(a, pal, scale, "The rest is long. Read all of it on Gmail's website."))
-        ways(a, pal, scale, box, m.link, main = m.hidden.isNotBlank())   // nothing to read here: opening it is the one thing to do
+        if (MailLogic.safeLink(m.link).isNotEmpty()) box.addView(muted(a, pal, scale, WAYS))   // the way there is in the bar under it (MailBar)
     }
 
     /** Why it isn't here, with another try. */
-    fun failed(a: Activity, pal: Palette, scale: Float, box: LinearLayout, why: String, link: String, again: () -> Unit) {
+    fun failed(a: Activity, pal: Palette, scale: Float, box: LinearLayout, why: String, again: () -> Unit) {
         box.addView(muted(a, pal, scale, why).apply { ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE) })
         box.addView(TodayLook.button(a, "Try again", TodayLook.main(TodayLook.side(pal.night), pal.night), filled = true, sp = 16f * scale) { again() },
             TodayLook.wide(Ui.dp(a, 12)).apply { bottomMargin = Ui.dp(a, 8) })
-        ways(a, pal, scale, box, link, main = false)   // the laptop is away: the website still has it
     }
 
     fun muted(a: Activity, pal: Palette, scale: Float, text: String): View =
         Ui.text(a, text, 14.5f * scale, pal.muted).apply { setPadding(Ui.dp(a, 4), Ui.dp(a, 6), Ui.dp(a, 4), 0) }
-
-    /** Gmail's website and the Gmail app, each named for what it does, and what to expect said before he taps. */
-    private fun ways(a: Activity, pal: Palette, scale: Float, box: LinearLayout, link: String, main: Boolean) {
-        if (MailLogic.safeLink(link).isEmpty()) return
-        val side = TodayLook.side(pal.night)
-        fun say(line: String) = android.widget.Toast.makeText(a, line, android.widget.Toast.LENGTH_SHORT).show()
-        box.addView(TodayLook.button(a, "Open on Gmail's website", if (main) TodayLook.main(side, pal.night) else side, filled = main,
-            sp = 16f * scale, minDp = if (main) 56 else 48) { if (!GmailSite.open(a, link)) say(GmailSite.NO_BROWSER) },
-            TodayLook.wide(Ui.dp(a, 12)).apply { bottomMargin = Ui.dp(a, 8) })
-        if (GmailSite.hasApp(a)) box.addView(TodayLook.button(a, "Open the Gmail app's inbox", side, filled = false, sp = 16f * scale, minDp = 48) {
-            if (!GmailSite.openApp(a)) say("The Gmail app didn't open.") }, TodayLook.wide().apply { bottomMargin = Ui.dp(a, 8) })
-        box.addView(muted(a, pal, scale, WAYS))
-    }
 }
 
 /**
@@ -69,7 +54,7 @@ object MailParts {
 class MailPane(private val host: MainActivity) {
     /** `holds`: it may hold a code, a password or a key (SecretLook), read once, off the main thread. */
     private class Got(val whole: MailLogic.Whole?, val why: String, val at: Long, val holds: Boolean)
-    private class Spot(val box: LinearLayout, val key: String, val title: String, val site: String, val pal: Palette, val scale: Float,
+    private class Spot(val box: LinearLayout, val key: String, val title: String, val pal: Palette, val scale: Float,
                        val arrived: () -> Unit)
 
     private val got = LinkedHashMap<String, Got>()
@@ -77,10 +62,9 @@ class MailPane(private val host: MainActivity) {
     /** The one place it shows now. An older card's box is let go. */
     private var spot: Spot? = null
 
-    /** `key` as MailActivity's. `title` is the card's own, `site` the email's web address when the card has one.
-     *  `arrived` runs just before the text is drawn, since it can move what is under his finger. */
-    fun view(key: String, title: String, site: String, pal: Palette, scale: Float, arrived: () -> Unit = {}): View {
-        val s = Spot(Ui.vbox(host), key, title, site, pal, scale, arrived)
+    /** `key` as MailActivity's. `title` is the card's own. `arrived` runs just before the text is drawn, since it can move what is under his finger. */
+    fun view(key: String, title: String, pal: Palette, scale: Float, arrived: () -> Unit = {}): View {
+        val s = Spot(Ui.vbox(host), key, title, pal, scale, arrived)
         spot = s
         s.box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { if (spot === s) guard(s) }
@@ -121,7 +105,7 @@ class MailPane(private val host: MainActivity) {
     }
 
     /** An email that may hold a code, a password or a key stays out of screenshots while it is on screen. */
-    private fun guard(s: Spot) = host.secureMail(this, Api.preview == null && s.box.isAttachedToWindow &&
+    private fun guard(s: Spot) = host.secureMail(this, Api.guards && s.box.isAttachedToWindow &&
         got[s.key]?.holds == true)
 
     private fun fill(s: Spot) {
@@ -130,7 +114,7 @@ class MailPane(private val host: MainActivity) {
         val g = got[s.key]
         when {
             g == null -> s.box.addView(MailParts.muted(host, s.pal, s.scale, MailParts.LOADING), TodayLook.wide(Ui.dp(host, 16)))
-            g.whole == null -> MailParts.failed(host, s.pal, s.scale, s.box, g.why, s.site) { again(s) }
+            g.whole == null -> MailParts.failed(host, s.pal, s.scale, s.box, g.why) { again(s) }
             else -> {
                 // The card's title is often the subject already. A subject it doesn't have goes over the text.
                 val said = g.whole.title.takeIf { it.isNotBlank() && it != MailLogic.NO_SUBJECT && !s.title.contains(it, ignoreCase = true) }

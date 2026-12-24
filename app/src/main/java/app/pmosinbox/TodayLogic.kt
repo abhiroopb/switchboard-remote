@@ -175,14 +175,28 @@ object TodayLogic {
     data class Button(val id: String, val label: String, val asks: String = "")
 
     const val ELSE = "else"
+    /** Done with an open email: Clear, by the name the laptop gives it. */
+    const val HANDLED = "handled"
+    /** The most an email's bar holds before the ways to Gmail. */
+    const val MOST_BAR = 4
+
+    /** The laptop's choices for an open email, or the ones it put behind More. The same check on each as `buttons`. */
+    fun bar(sent: List<Button>): List<Button> = shown(sent).filter { it.id != ELSE }.take(MOST_BAR)
+
+    /** The one drawn as the main button: the laptop's first. None on an email that asks whether it was him, since no answer is
+     *  drawn as the likely one, and none on one that is finished or in a worker's hands. */
+    fun leads(bar: List<Button>, tier: Tier): Button? = if (asksWho(bar) || tier == Tier.HANDLED || tier == Tier.WORKING) null else bar.firstOrNull()
+
+    private fun shown(sent: List<Button>) = sent.filter { ACTION.matches(it.id) && it.label.isNotBlank() }
+        .map { it.copy(label = it.label.trim().take(48)) }.distinctBy { it.id }
+
     const val MOST_BUTTONS = 3
 
     /** The laptop's buttons that may show: a known shape of id, a short label, at most three, and Something else last.
      *  It is always there, even when the laptop sent nothing. The labels are the laptop's own fixed words, and they are
      *  only ever shown as plain text. */
     fun buttons(sent: List<Button>): List<Button> {
-        val ok = sent.filter { ACTION.matches(it.id) && it.label.isNotBlank() }.map { it.copy(label = it.label.trim().take(48)) }
-            .distinctBy { it.id }
+        val ok = shown(sent)
         val other = ok.firstOrNull { it.id == ELSE } ?: Button(ELSE, "Something else", "What should happen with this?")
         return ok.filter { it.id != ELSE }.take(MOST_BUTTONS) + other.copy(asks = other.asks.ifBlank { "What should happen with this?" })
     }
@@ -202,7 +216,7 @@ object TodayLogic {
     fun handledMain(buttons: List<Button>): Button? = if (asksWho(buttons)) null else buttons.firstOrNull()?.takeIf { it.id != ELSE && it.asks.isEmpty() }
 
     /** The laptop's buttons that finish an item by themselves, and those that take one off Handled. */
-    private val ENDS = setOf("was-me", "mine", "expected", "always-fine")
+    private val ENDS = setOf("was-me", "mine", "expected", "always-fine", HANDLED)
     private val RETURNS = setOf("reopen", "unread")
 
     /** Whether the item leaves its page at the tap, before the laptop has saved it (Abhi, Thu Dec 24 2026: "When I clicked

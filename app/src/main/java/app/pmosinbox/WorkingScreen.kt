@@ -40,7 +40,7 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
     fun shown() = ask()
     fun hidden() { asked++; view.removeCallbacks(again) }
     /** Out of screenshots while a line here may hold a code, as on the cards themselves. Going to the background keeps it. */
-    private fun guard() = host.secureMail(this, view.isAttachedToWindow && holds && Api.preview == null)
+    private fun guard() = host.secureMail(this, view.isAttachedToWindow && holds && Api.guards)
 
     fun ask() {
         val mine = ++asked

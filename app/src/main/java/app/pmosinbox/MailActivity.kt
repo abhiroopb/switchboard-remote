@@ -15,18 +15,19 @@ import android.widget.TextView
  * rt-31cfdc5bba6f). The text is plain: no picture is fetched and no link in it can be tapped. Gmail's website and the
  * Gmail app are the only ways out (GmailSite). Screenshots work here since 2.0.0's fix build, on his word (Thu Dec 24 2026),
  * except for an email that may hold a code, a password or a key (SecretLook).
- * Every email button in the app lands here (rt-cf19fb9d5169): the Gmail app can't open one email from a link.
+ * Every email button in the app lands here (rt-cf19fb9d5169): the Gmail app can't open one email from a link. So does every
+ * "Open the email" link. What he can do about it stays under it, whatever the email is doing (MailBar).
  */
 class MailActivity : LockedActivity() {
 
     private lateinit var api: Api
     private lateinit var pal: Palette
     private lateinit var box: LinearLayout
+    private lateinit var choices: MailBar
     private var loaded = false
     private var seq = 0
     private val key get() = intent.getStringExtra(KEY).orEmpty()
     private val title get() = intent.getStringExtra(TITLE).orEmpty()
-    private val site get() = MailLogic.safeLink(intent.getStringExtra(LINK).orEmpty())
     private val source get() = intent.getStringExtra(SOURCE).orEmpty().ifBlank { "Message" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +43,19 @@ class MailActivity : LockedActivity() {
         box = Ui.vbox(this, 16, 8)
         root.addView(Ui.column(ScrollView(this).apply { addView(box); isFillViewport = true }, 720),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        choices = MailBar(this, api, key, ActionSheet(this, api, object : ActionSheet.Where {
+            override val page get() = "mail"
+            override val anchor get() = root
+            override val stale get() = false
+            override fun changed() { if (loaded) choices.draw() }
+            override fun ask() {}
+            // A tap closes the email. What came of it, and Undo, show on the page he comes back to.
+            override fun left(i: TodayItem) = finish()
+            override fun closed(i: TodayItem) = finish()
+            override fun back(i: TodayItem, line: String) {}
+        }), prefs.textPercent / 100f) { LockedActivity.tell(it) }
+        choices.site = intent.getStringExtra(LINK).orEmpty()
+        root.addView(Ui.column(choices.view, 720), TodayLook.wide())
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = Ui.barInsets(insets, withIme = false)
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -53,13 +67,15 @@ class MailActivity : LockedActivity() {
     override fun onUnlockedContent() {
         if (loaded) return
         loaded = true
+        choices.open()
         load()
     }
 
     private fun load() {
         val mine = ++seq
+        val scale = prefs.textPercent / 100f
         box.removeAllViews()
-        box.addView(MailParts.muted(this, pal, 1f, MailParts.LOADING))
+        box.addView(MailParts.muted(this, pal, scale, MailParts.LOADING))
         Thread {
             val (whole, why) = MailLogic.read(api, key, title)
             val holds = whole != null && SecretLook.holds(whole.title + "\n" + whole.body)
@@ -67,8 +83,10 @@ class MailActivity : LockedActivity() {
                 if (isDestroyed || mine != seq) return@runOnUiThread
                 box.removeAllViews()
                 secureMail(this, holds)   // before its words are drawn
-                if (whole != null) MailParts.show(this, pal, 1f, box, whole, heading = whole.title)
-                else MailParts.failed(this, pal, 1f, box, why, site) { load() }
+                if (whole != null) { MailParts.show(this, pal, scale, box, whole, heading = whole.title); choices.site = whole.link }
+                else if (MailLogic.olderLaptop(key, why)) box.addView(TodayLook.button(this, "Open the email's page",
+                    TodayLook.main(TodayLook.side(pal.night), pal.night), filled = true, sp = 16f * scale) { Opener.oldPage(this, api, key) }, TodayLook.wide(dp(12)))
+                else MailParts.failed(this, pal, scale, box, why) { load() }
             }
         }.start()
     }
@@ -80,8 +98,21 @@ class MailActivity : LockedActivity() {
         const val LINK = "link"
 
         /** A nudge's whole email. */
-        fun openNudge(c: Context, i: NudgesLogic.Item) = c.startActivity(Intent(c, MailActivity::class.java)
-            .putExtra(KEY, MailLogic.NUDGE + i.id).putExtra(SOURCE, "Email").putExtra(TITLE, i.title).putExtra(LINK, i.link))
+        fun openNudge(c: Context, i: NudgesLogic.Item) {
+            if (!again(MailLogic.NUDGE + i.id)) c.startActivity(Intent(c, MailActivity::class.java)
+                .putExtra(KEY, MailLogic.NUDGE + i.id).putExtra(SOURCE, "Email").putExtra(TITLE, i.title).putExtra(LINK, i.link))
+        }
+
+        /** An email from an "Open the email" link in the CoS chat, a briefing or a report. `key` is MailLogic.linked's. */
+        fun openLinked(c: Context, key: String) { if (again(key)) return; c.startActivity(Intent(c, MailActivity::class.java).putExtra(KEY, key).putExtra(SOURCE, "Email")) }
+
+        /** A second tap on the same link while its page is still opening: one page is enough (code review). */
+        private fun again(key: String): Boolean {
+            val now = android.os.SystemClock.uptimeMillis()
+            return (key == lastKey && now - lastAt < 1000L).also { lastKey = key; lastAt = now }
+        }
+        private var lastKey = ""
+        private var lastAt = 0L
 
         /** For a page that shows a sign-in code, a password or a key, and nothing else. */
         fun blockScreenshots(a: android.app.Activity) = a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

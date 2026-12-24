@@ -1296,7 +1296,7 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var codeOpen = false
     private var secure = false
     private fun guard(on: Boolean) {
-        if (Api.preview != null) return
+        if (!Api.guards) return
         if (on || secure) host.secureContent(on)
         secure = on
     }

@@ -19,6 +19,7 @@ class Api(private val prefs: Prefs) {
         /** An attached image's bytes (/api/upload/thumb, /api/upload/image), or null. */
         fun bytes(path: String): Pair<String, ByteArray>? = null
         fun header(path: String, name: String): String? = null
+        val guards: Boolean get() = false
     }
 
     class Unpaired : Exception("not paired")
@@ -167,6 +168,8 @@ class Api(private val prefs: Prefs) {
             ?: "The laptop is still on the older Switchboard server. It updates on its own shortly."
 
         @Volatile var preview: Preview? = null
+        /** Whether screens keep codes, passwords and keys out of pictures. The preview's are invented, so it only does when asked. */
+        val guards: Boolean get() = preview?.guards ?: true
 
         /**
          * Called on any 2xx answer from the laptop, from the request's own thread (1.5.2). The header's "can't reach

@@ -49,7 +49,13 @@ object Opener {
 
     private val inFlight = HashSet<String>()
 
-    private fun resolve(activity: Activity, api: Api, ref: String) {
+    /** The laptop's own page for an email link, for a laptop too old to open it in MailActivity. */
+    fun oldPage(activity: Activity, api: Api, key: String) = resolve(activity, api, "pm-os:card:$key", old = true)
+
+    private fun resolve(activity: Activity, api: Api, ref: String, old: Boolean = false) {
+        // An email has a screen of its own, with what he can do about it under it (rt-548377e78567).
+        val mail = MailLogic.linked(ref)
+        if (mail.isNotEmpty() && !old) { MailActivity.openLinked(activity, mail); return }
         // A second tap on the same row while the laptop is still answering does nothing (rt-001308af7ada).
         if (!OpenerLogic.claim(inFlight, ref)) return
         Toast.makeText(activity, OpenerLogic.OPENING, Toast.LENGTH_SHORT).show()
@@ -322,7 +328,7 @@ class ViewerActivity : LockedActivity() {
                 val u = request.url
                 if (LinkRouter.sameOrigin(u.toString(), prefs.host, prefs.port) && (u.path == "/view" || u.path == "/file")) {
                     val ref = u.getQueryParameter("ref") ?: ""
-                    if (!ref.lowercase().endsWith(".pdf")) return false
+                    if (!ref.lowercase().endsWith(".pdf") && MailLogic.linked(ref).isEmpty()) return false
                 }
                 Opener.open(this@ViewerActivity, api, prefs, u.toString())
                 return true

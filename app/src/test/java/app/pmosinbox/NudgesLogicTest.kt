@@ -15,7 +15,7 @@ class NudgesLogicTest {
 
     private fun item(id: String, pending: Boolean = false, wrong: NudgesLogic.Wrong? = null) =
         NudgesLogic.Item(id, "newsletter", "Newsletters", "archive", "PM OS/Newsletters", "rule: label and archive",
-            "Mon Dec 21, 7 AM MYT", "Brief Example: weekly", "A snippet", "From a@brief.example", "https://mail.google.com/mail/u/0/#all/$id",
+            "Mon Dec 21, 7 AM UTC", "Brief Example: weekly", "A snippet", "From a@brief.example", "https://mail.google.com/mail/u/0/#all/$id",
             pending, "brief.example", false, wrong)
 
     @Test fun bucketsKeepTheLaptopsOrderAndHideEmptyOnes() {

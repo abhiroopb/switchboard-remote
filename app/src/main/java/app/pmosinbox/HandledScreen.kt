@@ -62,7 +62,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     private var asked = 0
     private val searchSoon = Runnable { find(box.text.toString().trim()) }
 
-    private val acts = ActionSheet(host, object : ActionSheet.Where {
+    private val acts = ActionSheet(host, host.api, object : ActionSheet.Where {
         override val page get() = "handled"
         override val anchor: View get() = tab.anchor
         override val stale get() = old && problem.isEmpty() && !host.outbox.unreachable()   // out of reach: held, as on Today
@@ -153,12 +153,12 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         // What he asked for and is done since he last looked comes first (Abhi, Thu Dec 24 2026).
         val shown = items.filter { !ActionSheet.hides(it) }
         val looked = host.prefs.handledLooked
-        val fresh = if (search.isNotEmpty()) emptyList() else shown.filter { TodayLogic.isNew(it.json.optJSONObject("closed")?.optString("why").orEmpty(),
+        val fresh = if (search.isNotEmpty() || !ListGroups.ownNew(shown.map { it.heading })) emptyList() else shown.filter { TodayLogic.isNew(it.json.optJSONObject("closed")?.optString("why").orEmpty(),
             closedAt(it), looked, System.currentTimeMillis()) }
         if (fresh.isNotEmpty()) list.addView(tab.group("New since you looked", fresh.size, tone, fresh) { it, on -> row(it, tone, on) }, tab.gap())
         for (p in ListGroups.parts(shown - fresh.toSet(), { it.heading }, { it.headingClosed }) {
                 ListGroups.days(it, System.currentTimeMillis(), tab.zone) { i -> closedAt(i) } })
-            list.addView(tab.part("handled", p, if (p.named) p.rows.size else 0, tone) { it, on -> row(it, tone, on) }, tab.gap())
+            list.addView(tab.part("handled", p, if (p.named) ListGroups.count(p.rows.first().headingCount, p.rows.size) else 0, tone) { it, on -> row(it, tone, on) }, tab.gap())
         if (items.isNotEmpty() && items.size < total)
             list.addView(more(if (loading) "Loading…" else "Show more") { if (!loading) load(items.size, PAGE) }, morePlace())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))

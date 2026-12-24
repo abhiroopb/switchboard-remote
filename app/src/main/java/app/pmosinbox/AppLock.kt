@@ -79,6 +79,40 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
      */
     fun canShowDialog(): Boolean = !isFinishing && !isDestroyed && started && !isLocked
 
+    /** A line at the bottom of this screen, with one action when `go` is given. MainActivity keeps it clear of its own bars. */
+    protected open fun line(text: String, action: String, ms: Int, go: (() -> Unit)?) {
+        val on = findViewById<View>(android.R.id.content) ?: return
+        val bar = com.google.android.material.snackbar.Snackbar.make(on, text, ms)
+        bar.view.findViewById<android.widget.TextView>(com.google.android.material.R.id.snackbar_text)?.maxLines = 4
+        if (go != null) bar.setAction(action) { go() }
+        bar.show()
+        saying = bar
+    }
+    private var saying: com.google.android.material.snackbar.Snackbar? = null
+
+    /** A line for whichever of the app's screens is in front. One said as a screen closes waits for the screen under it
+     *  (a tap on an open email closes it, and its Undo shows on the page he comes back to). */
+    private class Said(val text: String, val action: String, val until: Long, val go: (() -> Unit)?)
+
+    private fun sayNext() {
+        val s = next ?: return
+        if (isLocked || isFinishing) return
+        next = null
+        val left = s.until - SystemClock.uptimeMillis()
+        if (left > 700) line(s.text, s.action, left.toInt().coerceAtMost(8000), s.go)
+    }
+
+    companion object {
+        private var front: java.lang.ref.WeakReference<LockedActivity>? = null
+        private var next: Said? = null
+        /** Main thread. `ms` is how long it stays, and how long its action still works. */
+        fun tell(text: String, action: String = "", ms: Int = 4000, go: (() -> Unit)? = null) {
+            val a = front?.get()?.takeIf { it.canShowDialog() }
+            if (a != null) a.line(text, action, ms, go)
+            else next = Said(text, action, SystemClock.uptimeMillis() + if (go == null) 60_000L else ms.toLong(), go)
+        }
+    }
+
     private val clock: LockClock get() = (application as RemoteApp).clock
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +141,8 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         lockIfAway()
+        front = java.lang.ref.WeakReference(this)
+        window.decorView.post { if (front?.get() === this) sayNext() }
         paused = false
         clock.boxUp = false
         keepDialogs = false   // its photo or permission is answered: the next time he leaves counts
@@ -147,6 +183,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
 
     override fun onPause() {
         paused = true
+        if (front?.get() === this) front = null
         val asking = keepDialogs || boxNext
         clock.boxUp = asking
         if (LockClock.leaves(own = ownPause || isChangingConfigurations, asking, closing = isFinishing && !isTaskRoot, prompting, leaveHint)) {
@@ -218,7 +255,15 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     }
 
     /** What is open on this screen must stay out of screenshots (TodaySheet, InboxTab). */
-    val contentSecure: Boolean get() = cardSecure || alertSecure || mailSecure.isNotEmpty()
+    val contentSecure: Boolean get() = !alwaysPictured && (cardSecure || alertSecure || mailSecure.isNotEmpty())
+    /** True while the CoS chat is what this screen shows. Abhi, Thu Dec 24 2026: "Allow screenshots in CoS." So nothing left
+     *  open on another tab can ever block one there. */
+    protected open val alwaysPictured: Boolean get() = false
+    /** What is on this screen changed as a whole (another tab): the block follows it. */
+    protected fun secureAgain() {
+        if (contentSecure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE); applyRecents() }
+    }
     private var cardSecure = false
     private var alertSecure = false
     /** The email blocks on screen that may hold a code (MailPane). Each has its own say, whatever card or tab it is in. */
@@ -253,6 +298,8 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
     private fun showCover() {
         if (cover != null) return
         onLocked()
+        saying?.dismiss()       // its Undo would work without the unlock (security review)
+        saying = null
         appContent()?.apply {
             visibility = View.INVISIBLE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -269,6 +316,8 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
             setBackgroundColor(pal.bg)
             isClickable = true
             isFocusable = true
+            elevation = dp(24).toFloat()      // over any other line at the bottom of the screen, which has a height of its own
+            outlineProvider = null
         }
         box.addView(android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_brand)
@@ -307,6 +356,7 @@ abstract class LockedActivity : androidx.appcompat.app.AppCompatActivity() {
             (this as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
         onUnlockedContent()
+        window.decorView.post { if (front?.get() === this) sayNext() }
     }
 
     private fun isNight(): Boolean =

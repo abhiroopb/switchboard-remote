@@ -105,8 +105,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
     private val looks = android.view.ViewTreeObserver.OnGlobalLayoutListener {
         val now = StringBuilder().also { words(frame, it) }.toString()
         if (now != drawn) { drawn = now; rowsHold = now.chunked(50_000).any { SecretLook.says(it) }; guard() }
+        detail?.makeRoom()
     }
-    private fun guard() = host.secureMail(this, frame.isAttachedToWindow && (cardHolds || rowsHold) && Api.preview == null)
+    private fun guard() = host.secureMail(this, frame.isAttachedToWindow && (cardHolds || rowsHold) && Api.guards)
     private fun words(v: View, to: StringBuilder) {
         if (v is TextView) to.append(v.text).append('\n')
         else if (v is ViewGroup) for (i in 0 until v.childCount) words(v.getChildAt(i), to)
@@ -984,6 +985,18 @@ class NudgesTab(private val host: MainActivity) : Tab {
     /** The whole email in its card. */
     private val mail = MailPane(host)
 
+    /** A tap on what he can do about an open email: its card closes, and he is back at the list. */
+    private val acts = ActionSheet(host, host.api, object : ActionSheet.Where {
+        override val page get() = "nudges"
+        override val anchor: View get() = frame
+        override val stale get() = false
+        override fun changed() { detail?.choices?.draw() }
+        override fun ask() { this@NudgesTab.page?.load(reset = true); poller.now() }
+        override fun left(i: TodayItem) { detail?.let { closeDetail(it) } }
+        override fun closed(i: TodayItem) { detail?.let { closeDetail(it) } }
+        override fun back(i: TodayItem, line: String) {}
+    })
+
     /** One nudge as a card: the shared shape, its options, the whole email, and his own words. */
     private inner class Detail(var item: NudgesLogic.Item, val where: String) {
         val root = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
@@ -994,6 +1007,9 @@ class NudgesTab(private val host: MainActivity) : Tab {
         private var bodyNote = ""
         private var gen = 0
         private val comp: Composer
+        /** What he can do about the email itself, fixed over the box. Its sorting choices are on the card. */
+        val choices: MailBar? = if (!NudgesLogic.hasEmail(item)) null else
+            MailBar(host, host.api, MailLogic.NUDGE + item.id, acts, scale) { host.snack(frame, it) }.apply { ownWords = false; site = item.link }
 
         init {
             val bar = Ui.hbox(host).apply { setPadding(Ui.dp(host, 4), Ui.dp(host, 4), Ui.dp(host, 12), 0); minimumHeight = Ui.dp(host, 52) }
@@ -1007,7 +1023,14 @@ class NudgesTab(private val host: MainActivity) : Tab {
                 Composer(host, "Answer in your own words", "nudge:${item.id}", withImages = false) { text, _ -> detail?.let { sendAnswer(it, text) } }
             }
             (comp.view.parent as? ViewGroup)?.removeView(comp.view)
+            choices?.let { c -> root.addView(if (tablet) c.view else Ui.column(c.view, 680), TodayLook.wide()); c.open() }
             root.addView(comp.view)
+        }
+
+        /** While he types, Send is the one thing to press. */
+        fun makeRoom() {
+            val want = if (host.typing && comp.box.hasFocus()) View.GONE else View.VISIBLE
+            (choices?.view?.parent as? View)?.takeIf { it !== root }?.let { if (it.visibility != want) it.visibility = want }
         }
 
         fun stop() {
@@ -1040,7 +1063,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
             if (mail) {
                 box.addView(Ui.text(host, "The whole email", 17f * scale, pal.ink, bold = true).apply {
                     setPadding(0, Ui.dp(host, 20), 0, 0); isAccessibilityHeading = true })
-                box.addView(this@NudgesTab.mail.view(MailLogic.NUDGE + i.id, i.title, i.link, pal, scale))
+                box.addView(this@NudgesTab.mail.view(MailLogic.NUDGE + i.id, i.title, pal, scale))
             }
             val marks = listOfNotNull(held?.let {
                 if (text) "Held on the phone: ${optionLabel(it.body.optString("want"))}. It goes when the laptop is back."

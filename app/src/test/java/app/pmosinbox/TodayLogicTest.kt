@@ -15,7 +15,7 @@ import java.time.ZonedDateTime
 
 /** The Today page's rules (Switchboard 2.0.0), on invented items. */
 class TodayLogicTest {
-    private val zone = ZoneId.of("Asia/Kuala_Lumpur")
+    private val zone = ZoneId.of("Etc/GMT-8")
     private fun at(day: Int, hour: Int, min: Int = 0, month: Int = 6) =
         ZonedDateTime.of(2030, month, day, hour, min, 0, 0, zone).toInstant().toEpochMilli()
     private val now = at(11, 14, 26)   // a Tuesday

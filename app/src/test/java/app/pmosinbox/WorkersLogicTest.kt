@@ -12,7 +12,7 @@ import java.time.ZoneId
 class WorkersLogicTest {
     private val now = Instant.parse("2026-12-11T17:00:00Z")
     private val pt = ZoneId.of("America/Los_Angeles")
-    private val sg = ZoneId.of("Asia/Singapore")
+    private val east = ZoneId.of("Etc/GMT-8")
 
     @Test fun durations() {
         assertEquals("under a minute", WorkersLogic.duration(0))
@@ -36,7 +36,7 @@ class WorkersLogicTest {
     @Test fun startAndFinishInPhoneZone() {
         assertEquals("May start any minute", WorkersLogic.startLine("2026-12-11T17:01:00Z", now, pt))
         assertEquals("May start about 9:40 AM", WorkersLogic.startLine("2026-12-11T17:40:00Z", now, pt))
-        assertEquals("May start about 1:40 AM", WorkersLogic.startLine("2026-12-11T17:40:00Z", now, sg))
+        assertEquals("May start about 1:40 AM", WorkersLogic.startLine("2026-12-11T17:40:00Z", now, east))
         assertEquals("Start time unknown", WorkersLogic.startLine("", now, pt))
         assertEquals("Yesterday 11:00 PM", WorkersLogic.finishedAt("2026-12-11T07:00:00Z", now, pt))
         assertEquals("Wed Dec 9, 4:00 AM", WorkersLogic.finishedAt("2026-12-09T12:00:00Z", now, pt))
