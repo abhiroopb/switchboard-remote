@@ -7,8 +7,8 @@
     "kind": "report",
     "emoji": "💈",
     "workstream_name": "Barber Search",
-    "ask": "Barbers near the hotel for Saturday",
-    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "ask": "Barbers near home for Saturday",
+    "summary": "Barber Search: Barbers near home for Saturday",
     "note": "",
     "age": "25 min ago",
     "state": "task done",
@@ -18,9 +18,9 @@
     "dismissable": false,
     "section": "done_for_you",
     "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
-    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "body": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.\n- **Late option:** Hill Street Barber, open until 9 PM, about $45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
     "details": "",
-    "title": "Barbers near the hotel for Saturday",
+    "title": "Barbers near home for Saturday",
     "links": [
      {
       "label": "Map of the three",
@@ -53,12 +53,12 @@
     "code": null,
     "at": "2026-12-20T04:10:34Z",
     "brief": {
-     "title": "Barbers near the hotel for Saturday",
-     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "title": "Barbers near home for Saturday",
+     "summary": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
      "happened": [
-      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
-      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
-      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about $45."
      ],
      "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
      "verbatim": "",
@@ -353,8 +353,8 @@
     "kind": "report",
     "emoji": "💈",
     "workstream_name": "Barber Search",
-    "ask": "Barbers near the hotel for Saturday",
-    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "ask": "Barbers near home for Saturday",
+    "summary": "Barber Search: Barbers near home for Saturday",
     "note": "",
     "age": "25 min ago",
     "state": "task done",
@@ -364,9 +364,9 @@
     "dismissable": false,
     "section": "done_for_you",
     "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
-    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "body": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.\n- **Late option:** Hill Street Barber, open until 9 PM, about $45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
     "details": "",
-    "title": "Barbers near the hotel for Saturday",
+    "title": "Barbers near home for Saturday",
     "links": [
      {
       "label": "Map of the three",
@@ -399,12 +399,12 @@
     "code": null,
     "at": "2026-12-20T04:10:34Z",
     "brief": {
-     "title": "Barbers near the hotel for Saturday",
-     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "title": "Barbers near home for Saturday",
+     "summary": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
      "happened": [
-      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
-      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
-      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about $45."
      ],
      "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
      "verbatim": "",
@@ -536,8 +536,8 @@
     "kind": "report",
     "emoji": "💈",
     "workstream_name": "Barber Search",
-    "ask": "Barbers near the hotel for Saturday",
-    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "ask": "Barbers near home for Saturday",
+    "summary": "Barber Search: Barbers near home for Saturday",
     "note": "",
     "age": "25 min ago",
     "state": "task done",
@@ -547,9 +547,9 @@
     "dismissable": false,
     "section": "done_for_you",
     "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
-    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "body": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.\n- **Late option:** Hill Street Barber, open until 9 PM, about $45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
     "details": "",
-    "title": "Barbers near the hotel for Saturday",
+    "title": "Barbers near home for Saturday",
     "links": [
      {
       "label": "Map of the three",
@@ -582,12 +582,12 @@
     "code": null,
     "at": "2026-12-20T04:10:34Z",
     "brief": {
-     "title": "Barbers near the hotel for Saturday",
-     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "title": "Barbers near home for Saturday",
+     "summary": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
      "happened": [
-      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
-      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
-      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about $45."
      ],
      "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
      "verbatim": "",
@@ -1014,8 +1014,8 @@
     "kind": "report",
     "emoji": "💈",
     "workstream_name": "Barber Search",
-    "ask": "Barbers near the hotel for Saturday",
-    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "ask": "Barbers near home for Saturday",
+    "summary": "Barber Search: Barbers near home for Saturday",
     "note": "",
     "age": "25 min ago",
     "state": "task done",
@@ -1025,9 +1025,9 @@
     "dismissable": false,
     "section": "done_for_you",
     "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
-    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "body": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.\n- **Late option:** Hill Street Barber, open until 9 PM, about $45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
     "details": "",
-    "title": "Barbers near the hotel for Saturday",
+    "title": "Barbers near home for Saturday",
     "links": [
      {
       "label": "Map of the three",
@@ -1060,12 +1060,12 @@
     "code": null,
     "at": "2026-12-20T04:10:34Z",
     "brief": {
-     "title": "Barbers near the hotel for Saturday",
-     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "title": "Barbers near home for Saturday",
+     "summary": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
      "happened": [
-      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
-      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
-      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about $45."
      ],
      "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
      "verbatim": "",
@@ -1581,8 +1581,8 @@
     "todo_id": "h3",
     "emoji": "🧳",
     "workstream_name": "Trip Planning",
-    "ask": "Submit the arrival card for the next stay",
-    "summary": "Submit the arrival card for the next stay",
+    "ask": "Send the cabin the arrival time",
+    "summary": "Send the cabin the arrival time",
     "context": "",
     "note": "",
     "age": "P1 · Thu Dec 24",
@@ -1592,9 +1592,9 @@
     "options": [],
     "dismissable": false,
     "section": "todo",
-    "situation": "Submit the arrival card for the next stay",
+    "situation": "Send the cabin the arrival time",
     "body": "**Thu Dec 24** · P1\n\nWorkstream: Trip Planning",
-    "title": "Submit the arrival card for the next stay",
+    "title": "Send the cabin the arrival time",
     "links": [],
     "actions": [
      {
@@ -1878,7 +1878,7 @@
       {
        "id": "closed",
        "lead": "Closed for you",
-       "text": "Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)"
+       "text": "Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the ferry back from the island (Gmail, Dec 18: a confirmation from ferry.example)"
       }
      ],
      "closed": [
@@ -1891,9 +1891,9 @@
       },
       {
        "todo_id": "c2",
-       "title": "Book the bus back from the city",
+       "title": "Book the ferry back from the island",
        "lead": "Confirmed",
-       "evidence": "Gmail, Dec 18: a confirmation from bus.example",
+       "evidence": "Gmail, Dec 18: a confirmation from ferry.example",
        "at": "2026-12-20T05:21:45.013897+00:00"
       }
      ]
@@ -1910,8 +1910,8 @@
     "kind": "report",
     "emoji": "💈",
     "workstream_name": "Barber Search",
-    "ask": "Barbers near the hotel for Saturday",
-    "summary": "Barber Search: Barbers near the hotel for Saturday",
+    "ask": "Barbers near home for Saturday",
+    "summary": "Barber Search: Barbers near home for Saturday",
     "note": "",
     "age": "25 min ago",
     "state": "task done",
@@ -1921,9 +1921,9 @@
     "dismissable": false,
     "section": "done_for_you",
     "situation": "Three barbers within a 10 minute walk take walk-ins on Saturday. The closest opens at 10 AM.",
-    "body": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.\n- **Late option:** Hill Street Barber, open until 9 PM, about RM 45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
+    "body": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.\n\nWhat happened:\n- **Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.\n- **Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.\n- **Late option:** Hill Street Barber, open until 9 PM, about $45.\n\nNext step: walk in at Corner Cuts before 11 AM, when the queue starts.\n\nDetails: prices are from each shop's own page today.",
     "details": "",
-    "title": "Barbers near the hotel for Saturday",
+    "title": "Barbers near home for Saturday",
     "links": [
      {
       "label": "Map of the three",
@@ -1956,12 +1956,12 @@
     "code": null,
     "at": "2026-12-20T04:10:34Z",
     "brief": {
-     "title": "Barbers near the hotel for Saturday",
-     "summary": "Three barbers within a 10 minute walk of the hotel take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
+     "title": "Barbers near home for Saturday",
+     "summary": "Three barbers within a 10 minute walk of home take walk-ins on Saturday. The closest opens at 10 AM and is the cheapest.",
      "happened": [
-      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about RM 35.",
-      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about RM 60.",
-      "**Late option:** Hill Street Barber, open until 9 PM, about RM 45."
+      "**Closest:** Corner Cuts, 4 min walk, opens 10 AM, walk-ins only, about $35.",
+      "**Best rated:** Lane Barbers, 9 min walk, 4.8 from 600 reviews, book online, about $60.",
+      "**Late option:** Hill Street Barber, open until 9 PM, about $45."
      ],
      "next": "Walk in at Corner Cuts before 11 AM, when the queue starts.",
      "verbatim": "",
@@ -2182,8 +2182,8 @@
     "todo_id": "h3",
     "emoji": "🧳",
     "workstream_name": "Trip Planning",
-    "ask": "Submit the arrival card for the next stay",
-    "summary": "Submit the arrival card for the next stay",
+    "ask": "Send the cabin the arrival time",
+    "summary": "Send the cabin the arrival time",
     "context": "",
     "note": "",
     "age": "P1 · Thu Dec 24",
@@ -2193,9 +2193,9 @@
     "options": [],
     "dismissable": false,
     "section": "todo",
-    "situation": "Submit the arrival card for the next stay",
+    "situation": "Send the cabin the arrival time",
     "body": "**Thu Dec 24** · P1\n\nWorkstream: Trip Planning",
-    "title": "Submit the arrival card for the next stay",
+    "title": "Send the cabin the arrival time",
     "links": [],
     "actions": [
      {
@@ -2412,7 +2412,7 @@
     "summary": "2 need you · 2 to read · 2 coming up · 13 other",
     "title": "Your Inbox at a glance",
     "situation": "2 need you · 2 to read · 2 coming up · 13 other",
-    "body": "**Needs your action · 2**\n- **Today:** Unlock the laptop in RustDesk so the build can run\n- **Tomorrow:** Drop the bike at the shop before noon\n\n**For you to read · 2**\n- **Barber Search:** Barbers near the hotel for Saturday\n- **Reading List:** Summaries of the three saved articles\n\n**Coming up · 2**\n- **Thu Dec 24:** Submit the arrival card for the next stay\n- **Sat Dec 26:** Pick the next book club title\n\n**Everything else · 13**\n- **Upkeep:** 4 finished with nothing to read, fixes and answers you already gave\n- **Workers:** 3 running, 1 queued\n- **Waiting on others:** Moving House 2 books the van once the quote lands\n- **Later to-dos:** 2 with a later date, no date, or held for now\n- **Closed for you:** Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the bus back from the city (Gmail, Dec 18: a confirmation from bus.example)\n",
+    "body": "**Needs your action · 2**\n- **Today:** Unlock the laptop in RustDesk so the build can run\n- **Tomorrow:** Drop the bike at the shop before noon\n\n**For you to read · 2**\n- **Barber Search:** Barbers near home for Saturday\n- **Reading List:** Summaries of the three saved articles\n\n**Coming up · 2**\n- **Thu Dec 24:** Send the cabin the arrival time\n- **Sat Dec 26:** Pick the next book club title\n\n**Everything else · 13**\n- **Upkeep:** 4 finished with nothing to read, fixes and answers you already gave\n- **Workers:** 3 running, 1 queued\n- **Waiting on others:** Moving House 2 books the van once the quote lands\n- **Later to-dos:** 2 with a later date, no date, or held for now\n- **Closed for you:** Approve the buy of the pruning shears (bought them from shop.example on Dec 19), Book the ferry back from the island (Gmail, Dec 18: a confirmation from ferry.example)\n",
     "details": "",
     "note": "",
     "age": "",
