@@ -101,7 +101,7 @@ object SecretLook {
         "\\bkeys?[ \\t]{0,3}(?::|=|is\\b)[ \\t\\n]{0,6}(?=\\S{0,63}\\d)\\S{6,64}",
         "\\b(?:$PASS|codes?|pin|otp|keys?|token|phrase)\\b[^\\n]{0,40}\\n{0,3}[^\\n]{0,10}\\[hidden]").map { Regex(it, RegexOption.IGNORE_CASE) }
 
-    private val CODE = Regex("\\b(?:pin|otp|(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your) codes?)\\b",
+    private val CODE = Regex("\\b(?:pin|otp|(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your|the|this|enter|following) codes?)\\b",
         RegexOption.IGNORE_CASE)
     private val WORD = Regex("\\b(?:$PASS|token|(?:api|access|secret|private|licen[cs]e|product|activation|recovery|security|wi-?fi) keys?)\\b", RegexOption.IGNORE_CASE)
     private val PIECE = Regex("\\S{4,80}")
@@ -113,10 +113,10 @@ object SecretLook {
     private const val MOST = 60_000
 
     /** One is said outright. For cards, drafts and what he writes, where a name and a number often share a line. */
-    fun says(words: String): Boolean = words.take(MOST).let { w -> "[code hidden]" in w || SAID.any { it.containsMatchIn(w) } }
+    fun says(words: String): Boolean = "[code hidden]" in words || SAID.any { it.containsMatchIn(words) }
 
     /** `says`, or something shaped like one stands near its name. For an email or an alert, which a stranger wrote. */
-    fun holds(words: String): Boolean = says(words) || near(words.take(MOST))
+    fun holds(words: String): Boolean = words.length > MOST || says(words) || near(words)   // five times what the laptop sends: not read, so not pictured
 
     private fun near(w: String): Boolean {
         val codes = CODE.findAll(w).map { it.range }.toList()

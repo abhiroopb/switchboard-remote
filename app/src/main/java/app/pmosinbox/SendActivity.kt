@@ -158,7 +158,7 @@ class SendActivity : LockedActivity() {
     private fun show(e: SendLogic.Email, asked: Long) {
         email = e
         endsAt = asked + e.minutes * 60_000L
-        secureMail(this, Api.preview == null && SecretLook.says(e.lines.joinToString("\n") { it.second } + "\n" + e.body))
+        secureMail(this, Api.preview == null && SecretLook.says(e.lines.joinToString("\n") { it.second } + "\n" + listOf(e.body, e.note, e.answersFrom, e.answersSubject).joinToString("\n")))
         box.addView(Ui.text(this, "Read it to the end", 24f, pal.ink, bold = true).apply { isAccessibilityHeading = true; setPadding(dp(4), 0, dp(4), 0) })
         val warn = listOf(e.note, SendLogic.odd(e)).filter { it.isNotBlank() }.joinToString("\n")
         if (warn.isNotBlank()) box.addView(warning(warn))

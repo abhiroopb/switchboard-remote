@@ -54,6 +54,8 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     /** He left the page since this list was read, so its buttons wait for the new one (release review). */
     private var old = false
     private var search = ""
+    /** When this list was read, kept as his last look once he leaves the page. */
+    private var readAt = 0L
     /** Only the newest request may fill the list: an older answer (another search, a page asked twice) is dropped. */
     private var asked = 0
     private val searchSoon = Runnable { find(box.text.toString().trim()) }
@@ -77,7 +79,10 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         box.setOnEditorActionListener { _, _, _ -> box.removeCallbacks(searchSoon); searchSoon.run(); false }
     }
 
-    fun hidden() { old = loaded; problem = ""; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false }
+    fun hidden() {
+        if (loaded && !old && readAt > 0) host.prefs.handledLooked = readAt
+        old = loaded; problem = ""; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false
+    }
 
     /** The first page again, or as much as he had open. */
     fun reload() = load(0, items.size.coerceIn(PAGE, MOST))
@@ -95,6 +100,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val mine = ++asked
         loading = true
         val path = TodayApi.handled(offset, n, search)
+        val started = System.currentTimeMillis()
         Thread {
             var why = ""
             val json: JSONObject? = try { host.api.getJson(path) }
@@ -112,7 +118,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     items = if (offset == 0) got else (items + got).distinctBy { it.json.optString("id").ifEmpty { it.key } }
                     total = json.optInt("total", items.size)
                     loaded = true
-                    if (offset == 0) old = false else if (old) reload()   // a later page says nothing about the rows above it
+                    if (offset == 0) { old = false; readAt = started } else if (old) reload()   // a later page says nothing about the rows above it
                 }
                 draw()
             }
@@ -140,7 +146,13 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
             search.isNotEmpty() -> tab.middle("🔎", "No match", "Nothing handled in the last 30 days matches \"$search\".")
             else -> tab.middle("🗂️", "Nothing handled yet", "What closes shows here for 30 days, with the reason.")
         }, TodayLook.wide())
-        for (p in ListGroups.parts(items.filter { !ActionSheet.hides(it) }, { it.heading }, { it.headingClosed }) {
+        // What he asked for and is done since he last looked comes first (Abhi, Thu Dec 24 2026).
+        val shown = items.filter { !ActionSheet.hides(it) }
+        val looked = host.prefs.handledLooked
+        val fresh = if (search.isNotEmpty()) emptyList() else shown.filter { TodayLogic.isNew(it.json.optJSONObject("closed")?.optString("why").orEmpty(),
+            TodayApi.time(it.json.optJSONObject("closed")?.optString("at").orEmpty()), looked, System.currentTimeMillis()) }
+        if (fresh.isNotEmpty()) list.addView(tab.group("New since you looked", fresh.size, tone, fresh) { it, on -> row(it, tone, on) }, tab.gap())
+        for (p in ListGroups.parts(shown - fresh.toSet(), { it.heading }, { it.headingClosed }) {
                 ListGroups.days(it, System.currentTimeMillis(), tab.zone) { i -> TodayApi.time(i.json.optJSONObject("closed")?.optString("at").orEmpty()) } })
             list.addView(tab.part("handled", p, if (p.named) p.rows.size else 0, tone) { it, on -> row(it, tone, on) }, tab.gap())
         if (items.isNotEmpty() && items.size < total)

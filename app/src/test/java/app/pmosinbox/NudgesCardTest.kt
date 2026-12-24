@@ -126,7 +126,8 @@ class NudgesCardTest {
         for (t in listOf("Your verification code is 482913.", "Use 482913 to sign in\nThis code works once", "Your code: KX7Q-2MX", "482 913 is your sign-in code",
                 "Username pat Password sunflower", "Password\nblueTiger#19", "Password\nsunflower\n", "Password: correct horse", "Your API key\nab12cd34ef56", "Your PIN is 9034",
                 "Your sign-in code\n\n[code hidden]", "Temporary password: [hidden]", "Your code: QWJK-PLMN", "Enter 482913 to continue", "Temp pwd: Hunter42x",
-                "Pass: maple4tree", "Wi-Fi key: maple4tree", "PIN 123", "Your PIN is 2019", "Recovery phrase: maple river stone", "Enter code 482913"))
+                "Pass: maple4tree", "Wi-Fi key: maple4tree", "PIN 123", "Your PIN is 2019", "Recovery phrase: maple river stone", "Enter code 482913",
+                "Enter the code below to finish.\n\n482913", "x".repeat(60_001)))
             assertTrue(t, SecretLook.holds(t))
         for (t in listOf("Your credit card statement is ready. Minimum payment due is $35.00 on January 14, 2027.", "Flight 1482 leaves at 10:45.",
                 "Two coats of paint, 2026 edition", "The code review is done\n3 findings", "Your order 4471 has shipped", "Your password was changed on December 3, 2026.",

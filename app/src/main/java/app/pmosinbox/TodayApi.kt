@@ -75,6 +75,10 @@ class TodayItem(val json: JSONObject) {
     /** What is left of it, one line per part. */
     val left: List<String> = if (work == null || work == "done") emptyList() else TodayApi.words(json.optJSONObject("work")?.optJSONArray("left"))
 
+    /** When he last asked for something on it, and the laptop's line on what is happening now, when it has one. */
+    val askedAt: Long = TodayApi.time(json.optJSONObject("work")?.optString("at").orEmpty())
+    val doing: String = json.optJSONObject("work")?.optString("now").orEmpty()
+
     val row: TodayLogic.Row = TodayLogic.place(TodayLogic.Tier.of(json.optString("tier")), work).let { tier ->
         TodayLogic.Row(key, tier, title, json.optString("why"),
             needsYou = json.optBoolean("needs_you", tier != TodayLogic.Tier.READ && tier != TodayLogic.Tier.HANDLED) ||
@@ -98,8 +102,8 @@ class TodayItem(val json: JSONObject) {
     val heading: String = json.optString("list_heading")
     val headingClosed: Boolean = json.optBoolean("list_collapsed")
 
-    /** Still on his list, on the page or in Later. */
-    val open: Boolean = row.tier in TodayLogic.PAGE || row.tier == TodayLogic.Tier.LATER
+    /** Still on his list: on the page, on Working on, or in Later. */
+    val open: Boolean = row.tier in TodayLogic.ON || row.tier == TodayLogic.Tier.LATER
 
     val buttons: List<TodayLogic.Button> = TodayLogic.buttons(TodayApi.list(json.optJSONArray("buttons"))
         .map { TodayLogic.Button(it.optString("id"), it.optString("label"), it.optString("asks")) })
@@ -112,8 +116,8 @@ class TodayItem(val json: JSONObject) {
 
     /** It shows him a sign-in code, or takes a code, a password or a key: kept out of screenshots while it is open. */
     val private: Boolean by lazy { json.optJSONObject("code") != null || SecretLook.says(listOf(title, brief?.toString().orEmpty(),
-        json.optString("situation"), json.optString("summary"), json.optString("body"), json.optString("context"), json.optString("note"),
-        options.joinToString("\n") { it.optString("label") + "\n" + it.optString("sentence") }).joinToString("\n")) }
+        json.optString("situation"), json.optString("summary"), json.optString("body"), json.optString("context"), json.optString("note"), json.optString("details"),
+        earlier.joinToString("\n"), options.joinToString("\n") { o -> listOf("label", "sentence", "body", "outcome", "reason").joinToString("\n") { o.optString(it) } }).joinToString("\n")) }
 
     companion object {
         private val EMOJI = mapOf("shipping" to "📦", "order" to "🛍️", "receipt" to "🧾", "bill" to "🧾", "newsletter" to "🗞️",

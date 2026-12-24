@@ -34,7 +34,7 @@ object TodayLogic {
         URGENT("urgent", "Urgent", "🔥"),
         TODO("todo", "To do", "📝"),
         /** He asked for something on it, and PM OS isn't done with all of it. */
-        WORKING("working", "Working on it", "⏳"),
+        WORKING("working", "Working on", "⏳"),
         READ("read", "To read", "📖"),
         LATER("later", "Later", "🗓️"),
         HANDLED("handled", "Handled", "🗂️");
@@ -45,8 +45,36 @@ object TodayLogic {
         }
     }
 
-    /** The sections on the page, in order. */
-    val PAGE = listOf(Tier.URGENT, Tier.TODO, Tier.WORKING, Tier.READ)
+    /** The sections on the page, in order: only what needs him. What PM OS has in hand is on Working on (Abhi, Thu Dec 24
+     *  2026: "Why is working on it in the middle here?"). */
+    val PAGE = listOf(Tier.URGENT, Tier.TODO, Tier.READ)
+    /** Everything still on, whichever of the two pages has it. */
+    val ON = PAGE + Tier.WORKING
+
+    /** The laptop's words for an item whose every part is done (item_work.DONE_WHY). */
+    const val ALL_DONE = "Everything you asked for on it is done"
+
+    /** Whether something he asked for finished after he last looked at Handled. Before the first look, the last day counts. */
+    fun isNew(why: String, closedAt: Long, looked: Long, now: Long): Boolean =
+        why.startsWith(ALL_DONE) && closedAt > (if (looked > 0) looked else now - 24 * 3600_000L)
+
+    /** What he answered, and what is happening now: two lines under a row on Working on. */
+    fun working(asked: List<String>, doing: String, since: String): String = listOf(
+        asked.map { it.trim().trimEnd('.') }.filter { it.isNotEmpty() }.joinToString("; ").let { if (it.isEmpty()) "" else "You asked: $it" },
+        doing.trim().trimEnd('.').ifEmpty { "PM OS is on it" } + if (since.isEmpty()) "" else ", $since").filter { it.isNotEmpty() }.joinToString("\n")
+
+    /** "since 11:20 AM", "since yesterday, 4 PM", "since Dec 20". "" when the laptop sent no time. */
+    fun since(at: Long, now: Long, zone: ZoneId, h24: Boolean = false): String {
+        if (at <= 0L || at > now + 60_000L) return ""
+        return when (ChronoUnit.DAYS.between(day(at, zone), day(now, zone))) {
+            0L -> "since ${clock(at, zone, h24)}"
+            1L -> "since yesterday, ${clock(at, zone, h24)}"
+            else -> "since " + DateTimeFormatter.ofPattern("MMM d", Locale.US).format(Instant.ofEpochMilli(at).atZone(zone))
+        }
+    }
+
+    /** PM OS looking after itself: under Workers, never among the jobs running for him. */
+    const val UPKEEP = "pm-os-maintenance"
 
     /** Where an item with something he asked for on it goes (item_work.py). `work` is its state, null when he asked for
      *  nothing. Only "done" lets it leave: work under way has its own section, and a state that is missing, unknown or

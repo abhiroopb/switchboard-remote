@@ -125,6 +125,7 @@ class DraftsActivity : LockedActivity() {
         val words = typed
         stopTyping()
         if (words.isBlank()) return
+        if (SecretLook.says(words)) secureMail(this, Api.preview == null)
         list.addView(muted("That draft is gone. This is what you typed:"), 0)
         list.addView(MailActivity.plainText(this, pal, words).apply { setPadding(0, dp(8), 0, dp(16)) }, 1)
     }
@@ -216,7 +217,10 @@ class DraftsActivity : LockedActivity() {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) { typed = s?.toString().orEmpty() }
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    typed = s?.toString().orEmpty()
+                    if (SecretLook.says(typed)) secureMail(this@DraftsActivity, Api.preview == null)
+                }
             })
         }
         col.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

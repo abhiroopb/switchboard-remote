@@ -526,8 +526,9 @@ class MainActivity : LockedActivity() {
                 else -> false
             }
             if (handled) alerts.closed()
-            // A screen opened from More goes back to Today, and Today leaves the app.
-            if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
+            // A screen opened from More goes back to Today, and Today leaves the app. Later goes back to More, over Today.
+            if (!handled && current >= 0 && BarPlan.backToMore(current, showsToday)) { select(TAB_INBOX); openMore() }
+            else if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
             else if (!handled) {
                 isEnabled = false
                 leavingByBack()
@@ -725,7 +726,7 @@ class MainActivity : LockedActivity() {
             ids.forEachIndexed { n, id ->
                 val (label, icon) = when (id) {
                     TAB_INBOX -> if (showsToday) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
-                    TAB_LATER -> "Later" to R.drawable.ic_schedule
+                    TAB_WORKING -> "Working on" to R.drawable.ic_working
                     TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
                     TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
                     TAB_COS -> "CoS" to R.drawable.ic_chat
@@ -758,6 +759,8 @@ class MainActivity : LockedActivity() {
     private fun openMore() {
         val places = BarPlan.MORE_TABS.map { id ->
             when (id) {
+                TAB_LATER -> today.live(TodayLogic.Tier.LATER).size.let { n ->
+                    MoreSheet.Row(R.drawable.ic_schedule, if (n > 0) "Later ($n)" else "Later", "What isn't due today") { select(id) } }
                 TAB_WORKERS -> MoreSheet.Row(R.drawable.ic_workers, "Workers", "What each worker is doing, and new ones") { select(id) }
                 TAB_WMUX -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
                 else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
@@ -853,7 +856,8 @@ class MainActivity : LockedActivity() {
             fillNav()
             if (tabs.isEmpty() && showsToday && reopen == TAB_INBOX) today.askEarly()   // before the other tabs are built
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
-                TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED)))
+                TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED),
+                TodayTab.FaceTab({ today }, TodayTab.Face.WORKING)))
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
                 tabs[TAB_INBOX].hidden()
                 tabs[TAB_INBOX] = first
@@ -898,6 +902,9 @@ class MainActivity : LockedActivity() {
     fun sheetUp(on: Boolean) { if (sheet != on) { sheet = on; applyNav() } }
     private var sheet = false
     private val edges = TodayLook.Edges()
+
+    /** One running job's sheet, from Working on. */
+    fun openJob(job: org.json.JSONObject, over: View) = workers.jobSheet(job, over)
 
     fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
 
@@ -1295,5 +1302,6 @@ class MainActivity : LockedActivity() {
         const val TAB_WMUX = 4
         const val TAB_LATER = 5
         const val TAB_HANDLED = 6
+        const val TAB_WORKING = 7   // new, so a kept last tab still means what it did
     }
 }

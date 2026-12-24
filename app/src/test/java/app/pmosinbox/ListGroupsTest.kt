@@ -28,7 +28,15 @@ class ListGroupsTest {
 
     @Test fun theBarHoldsFiveAndMoreHoldsTheRest() {
         for (today in listOf(true, false)) assertEquals(5, BarPlan.ids(today).distinct().size)
-        val every = with(MainActivity) { listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX, TAB_LATER, TAB_HANDLED) }
+        val every = with(MainActivity) { listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX, TAB_LATER, TAB_HANDLED, TAB_WORKING) }
+        // Abhi, Thu Dec 24 2026: "Put working on in place of later and then put later in the more tab".
+        assertEquals(with(MainActivity) { listOf(TAB_INBOX, TAB_WORKING, TAB_HANDLED, TAB_COS, BarPlan.MORE) }, BarPlan.ids(true))
+        assertEquals(MainActivity.TAB_LATER, BarPlan.MORE_TABS.first())
+        assertTrue(BarPlan.backToMore(MainActivity.TAB_LATER, today = true))
+        for (t in every - MainActivity.TAB_LATER) assertFalse(BarPlan.backToMore(t, today = true))
+        assertEquals("a last tab kept by the version before still opens Later", 5, MainActivity.TAB_LATER)
+        assertEquals("no other tab changed its number", listOf(0, 1, 2, 3, 4, 5, 6, 7), every.sorted())
+        assertFalse(BarPlan.reachable(MainActivity.TAB_WORKING, today = false))
         for (t in every) assertTrue("$t has a way in", t in BarPlan.ids(true) || t in BarPlan.MORE_TABS)
         assertEquals(BarPlan.MORE, BarPlan.lit(MainActivity.TAB_WMUX, today = true))
         assertEquals(MainActivity.TAB_WMUX, BarPlan.lit(MainActivity.TAB_WMUX, today = false))

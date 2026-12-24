@@ -213,6 +213,8 @@ object TodayPreview {
     private fun handled(): List<JSONObject> = (listOf(
         filed("m:order", "🧾", "Your order from Fern and Kettle", "Archived in Receipts", "Two bags of coffee, delivered Tuesday.",
             btn("inbox", "Move it to my inbox"), btn("track", "Find out where it is")),
+        filed("m:lamp", "💡", "Your lamp from Alder and Pine", "Return label saved in Home", "The label is good for 30 days.")
+            .put("closed", JSONObject().put("why", "Everything you asked for on it is done.")),
         card("q:paint", "handled", "question", "🎨", "Which green for the garden shed?", "", "You picked the darker one.")
             .put("closed", JSONObject().put("why", "You answered: the darker one.")).put("buttons", list(btn("else", "Something else", "What should happen with this?"))),
         card("d:tyres", "handled", "report", "🚲", "Winter tyres for the bike, compared", "", "The mid-price pair wins.")

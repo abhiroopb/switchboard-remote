@@ -63,6 +63,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("no_today", false)
         set(v) = sp.edit().putBoolean("no_today", v).apply()
 
+    /** When the Handled list he last looked at was read (epoch ms), so what finished after it is marked new. */
+    var handledLooked: Long
+        get() = sp.getLong("handled_looked", 0L)
+        set(v) = sp.edit().putLong("handled_looked", v).apply()
+
     /** Text size for chat, worker reports and the viewer, in percent. */
     var textPercent: Int
         get() = sp.getInt("text_percent", 100)

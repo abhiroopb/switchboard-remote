@@ -648,13 +648,15 @@ class WorkersTab(private val host: MainActivity) : Tab {
     }
 
     /** A finished (or tab-less) worker: its full report, the review note and, while its tab lives, its chat. */
-    private fun reportSheet(o: JSONObject) {
+    fun jobSheet(o: JSONObject, over: View) = reportSheet(o, over)
+
+    private fun reportSheet(o: JSONObject, over: View = view) {
         val id = o.optString("id")
         Thread {
             val got = try { host.api.getJson("/api/workers/report?id=" + java.net.URLEncoder.encode(id, "UTF-8")) } catch (e: Exception) { null }
             host.runOnUiThread {
                 if (!host.canShowDialog()) return@runOnUiThread
-                if (got == null) { host.snack(view, "The report could not be read."); return@runOnUiThread }
+                if (got == null) { host.snack(over, "The report could not be read."); return@runOnUiThread }
                 val body = Ui.vbox(host, 20, 16)
                 body.addView(Ui.text(host, who(o), 18f, pal.ink, bold = true, maxLines = 2))
                 val zone = java.time.ZoneId.systemDefault()
@@ -673,7 +675,9 @@ class WorkersTab(private val host: MainActivity) : Tab {
                 }
                 val ref = o.optString("ref")
                 if (ref.isNotBlank()) actions.addView(Ui.button(host, "Open chat", "text", R.drawable.ic_chat, compact = true) {
-                    sheet.dismiss(); openDetail(ref, who(o))
+                    sheet.dismiss()
+                    if (over !== view) host.select(MainActivity.TAB_WORKERS)
+                    openDetail(ref, who(o))
                 })
                 body.addView(actions)
                 sheet.setContentView(ScrollView(host).apply { addView(body) })

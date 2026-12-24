@@ -299,7 +299,7 @@ class ViewerActivity : LockedActivity() {
                     }
                     val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
                     // An email's page: out of screenshots while it may hold a code, set before the page can draw.
-                    if (request.isForMainFrame) ViewerPage.mayHold(path, got).let { on -> runOnUiThread { secureMail(ViewerPage, on) } }
+                    if (request.isForMainFrame) ViewerPage.mayHold(path, got).let { on -> runOnUiThread { secureMail(ViewerPage, on || intent.getBooleanExtra(EXTRA_SECURE, false)) } }
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
                     WebResourceResponse(mime, charset, 200, "OK", ViewerPage.HEADERS, bytes.inputStream())

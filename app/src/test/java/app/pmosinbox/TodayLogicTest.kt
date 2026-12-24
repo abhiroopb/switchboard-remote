@@ -31,6 +31,9 @@ class TodayLogicTest {
     @Test fun nothingWithWorkLeftIsEverHandled() {
         for (t in listOf(Tier.HANDLED, Tier.READ, Tier.LATER)) {
             assertEquals(Tier.WORKING, TodayLogic.place(t, "working"))
+        // Today holds only what needs him, and what is in hand is still on somewhere, so it never vanishes.
+        assertEquals(listOf(Tier.URGENT, Tier.TODO, Tier.READ), TodayLogic.PAGE)
+        assertTrue(Tier.WORKING in TodayLogic.ON)
             for (w in listOf("failed", "stalled", "unknown", "", "finished", "Done")) assertEquals("$t $w", Tier.TODO, TodayLogic.place(t, w))
             assertEquals(t, TodayLogic.place(t, "done"))
             assertEquals("he asked for nothing on it", t, TodayLogic.place(t, null))
@@ -395,5 +398,30 @@ class TodayLogicTest {
         assertEquals("", TodayLogic.does("Not now", null, "Not now", "", approval = true))
         assertEquals("A sentence", TodayLogic.does("Yes", null, "", "A sentence", approval = false))
         assertEquals("the laptop said nothing on purpose", "", TodayLogic.does("Yes", "", "Yes to all of it", "", approval = false))
+    }
+
+    @Test fun workingOnSaysWhatHeAskedWhatIsHappeningAndSinceWhen() {
+        val utc = java.time.ZoneId.of("UTC")
+        val now = java.time.ZonedDateTime.of(2030, 12, 22, 15, 0, 0, 0, utc)
+        fun ago(h: Long) = now.minusHours(h).toInstant().toEpochMilli()
+        val at = now.toInstant().toEpochMilli()
+        assertEquals("since 1 PM", TodayLogic.since(ago(2), at, utc))
+        assertEquals("since yesterday, 3 PM", TodayLogic.since(ago(24), at, utc))
+        assertEquals("since Dec 19", TodayLogic.since(ago(72), at, utc))
+        assertEquals("no time, no claim", "", TodayLogic.since(0L, at, utc))
+        assertEquals("You asked: File the statement; tell me the total\nPM OS is on it, since 1 PM",
+            TodayLogic.working(listOf("File the statement.", "tell me the total"), "", "since 1 PM"))
+        assertEquals("Downloading it, since 1 PM", TodayLogic.working(emptyList(), "Downloading it.", "since 1 PM"))
+    }
+
+    @Test fun handledMarksOnlyWhatHeAskedForAndHasNotSeen() {
+        val day = 24 * 3600_000L
+        val now = 100 * day
+        val done = TodayLogic.ALL_DONE + "."
+        assertTrue(TodayLogic.isNew(done, now - 10, looked = now - 20, now = now))
+        assertFalse("he has seen it", TodayLogic.isNew(done, now - 30, looked = now - 20, now = now))
+        assertFalse("he closed it himself", TodayLogic.isNew("You cleared it.", now - 10, looked = now - 20, now = now))
+        assertTrue("before the first look, the last day counts", TodayLogic.isNew(done, now - day / 2, looked = 0L, now = now))
+        assertFalse(TodayLogic.isNew(done, now - 2 * day, looked = 0L, now = now))
     }
 }

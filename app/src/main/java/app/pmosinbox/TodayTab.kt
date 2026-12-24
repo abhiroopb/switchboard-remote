@@ -30,11 +30,12 @@ import java.time.ZoneId
  */
 class TodayTab(private val host: MainActivity) : Tab {
 
-    /** Today, Later and Handled are three faces of one page: one live list, one sheet, one set of answers. */
-    enum class Face(val title: String) { TODAY("Today"), LATER("Later"), HANDLED("Handled") }
+    /** Today, Working on, Handled and Later are four faces of one page: one live list, one sheet, one set of answers. */
+    enum class Face(val title: String) { TODAY("Today"), LATER("Later"), HANDLED("Handled"), WORKING("Working on") }
     private var face = Face.TODAY
     private val laterLazy = lazy { LaterScreen(host, this) }
     private val handledLazy = lazy { HandledScreen(host, this) }
+    private val workingLazy = lazy { WorkingScreen(host, this) }
     /** The list version the Handled page was last asked for. */
     private var handledFor = ""
     private val stage = FrameLayout(host)
@@ -164,12 +165,14 @@ class TodayTab(private val host: MainActivity) : Tab {
             title.text = f.title
             swipe.visibility = if (f == Face.TODAY) View.VISIBLE else View.GONE
             other?.let { stage.removeView(it) }
-            other = when (f) { Face.TODAY -> null; Face.LATER -> laterLazy.value.view; Face.HANDLED -> handledLazy.value.view }
+            other = when (f) { Face.TODAY -> null; Face.LATER -> laterLazy.value.view; Face.HANDLED -> handledLazy.value.view
+                Face.WORKING -> workingLazy.value.view }
             other?.let { stage.addView(it, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
-            if (last != null || f == Face.LATER) draw()
+            if (last != null || f == Face.LATER || f == Face.WORKING) draw()
             follow()
         }
         if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.reload() }
+        if (f == Face.WORKING) workingLazy.value.shown()
         showing = true
         if (!askedEarly) { poller.stop(); poller.start() }
         askedEarly = false
@@ -193,6 +196,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         answers.hidden()
         poller.stop()
         if (handledLazy.isInitialized()) handledLazy.value.hidden()
+        if (workingLazy.isInitialized()) workingLazy.value.hidden()
     }
     override fun textSizeChanged() { if (last != null) draw() else { noList = ""; drawNoList() }; sheet.redraw() }
 
@@ -202,12 +206,14 @@ class TodayTab(private val host: MainActivity) : Tab {
         frame.postDelayed(spinCap, Tab.SPIN_CAP_MS)
         poller.now()
         if (face == Face.HANDLED) handledLazy.value.reload()
+        if (face == Face.WORKING) workingLazy.value.ask()
     }
     private val spinCap = Runnable { spin(false) }
     /** The Handled page ends its own spinner, when its own answer comes. */
     private fun spin(on: Boolean) {
         swipe.isRefreshing = on && face == Face.TODAY
         if (laterLazy.isInitialized()) laterLazy.value.view.isRefreshing = on && face == Face.LATER
+        if (workingLazy.isInitialized()) workingLazy.value.view.isRefreshing = on && face == Face.WORKING
     }
     fun reload() = poller.now()
     fun destroy() { answers.destroy(); poller.stop(); sheet.close() }
@@ -315,7 +321,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
         json.optJSONArray("answers")?.let { jobs ->
             answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet() }
-        putOff.retainAll(items.filter { it.row.tier in TodayLogic.PAGE }.map { it.key }.toSet())
+        putOff.retainAll(items.filter { it.row.tier in TodayLogic.ON }.map { it.key }.toSet())
         if (!savedOnly) { settle(); sweepDrafts() }
         briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened with no laptop, or it missed the word
     }
@@ -338,7 +344,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         items.filter { ActionSheet.hides(it) }.map { it.key }
 
     /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
-    fun justDone(): List<TodayItem> = items.filter { i -> i.row.tier in TodayLogic.PAGE &&
+    fun justDone(): List<TodayItem> = items.filter { i -> i.row.tier in TodayLogic.ON &&
         (ActionSheet.hides(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
 
     /** One of those is still on its way to the laptop. */
@@ -394,7 +400,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     val zone: ZoneId get() = ZoneId.systemDefault()
     /** The list has come at least once, saved or live. */
     val loaded: Boolean get() = last != null
-    private val h24 get() = DateFormat.is24HourFormat(host)
+    val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
     /** What the page was last drawn with, beyond the list itself: an answer's line that ran out, or a held card that went,
@@ -423,6 +429,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private fun draw() {
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
+        if (face == Face.WORKING) workingLazy.value.draw()
         val json = last ?: return
         if (face != Face.TODAY) {   // the page itself is drawn, and its finish played, when he is back on it
             drawState()
@@ -624,7 +631,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** One item. `act` is a button of its own (Handled), which goes under the words; without it the button opens the item,
      *  as the row does. */
     fun rowView(item: TodayItem, tone: TodayLook.Tone, ground: android.graphics.drawable.GradientDrawable, under: String = line(item),
-                act: View? = null): View {
+                act: View? = null, lines: Int = 1): View {
         val r = item.row
         val pics = if (r.step) thumbs(item) else null
         val padH = Ui.dp(host, 14)
@@ -642,7 +649,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0)
             if (act == null) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(Ui.text(host, item.short, 16.5f * scale, ink, bold = true, maxLines = if (large) 4 else if (item.short == item.title) 3 else 2).apply { if (item.short == item.title) TodayLook.balance(this) })
-            if (under.isNotBlank()) addView(Ui.text(host, under, 14.5f * scale, quiet, maxLines = if (large) 3 else 1).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+            if (under.isNotBlank()) addView(Ui.text(host, under, 14.5f * scale, quiet, maxLines = if (large) lines + 2 else lines).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
         }
         row.addView(TodayLook.icon(host, item.emoji, tone))
         // The row and its button open the same item, so a screen reader meets it once. What is only to read has no verb.
@@ -711,6 +718,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.removeAllViews()
         list.addView(trouble(problem) { refresh() }, TodayLook.wide())
         if (face == Face.LATER) laterLazy.value.draw()
+        if (face == Face.WORKING) workingLazy.value.draw()
     }
 
     /** What went wrong, for a page that has no list to show. */
@@ -727,7 +735,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val hill = done.getChildAt(0)
         // The three sections, ticked, in one quiet line.
         val ticks = (if (large) Ui.vbox(host) else Ui.hbox(host)).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(host, 28), 0, 0) }
-        for (tier in TodayLogic.PAGE - TodayLogic.Tier.WORKING) {
+        for (tier in TodayLogic.PAGE) {
             val tone = TodayLook.tone(tier, dark)
             ticks.addView(Ui.text(host, "✓ ${tier.title}", 14.5f * scale, tone.word, bold = true).apply {
                 contentDescription = "${tier.title}, clear"
@@ -925,7 +933,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** Later and Handled in the bottom bar. They stand on the one Today page, which is made only when one is opened. */
+    /** Working on and Handled in the bottom bar, and Later in More. They stand on the one Today page, which is made only when one is opened. */
     class FaceTab(private val today: () -> TodayTab, private val face: Face) : Tab {
         override val view: View get() = today().view
         override val fullBleed get() = true

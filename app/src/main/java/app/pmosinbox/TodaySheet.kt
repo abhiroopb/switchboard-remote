@@ -357,7 +357,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun about(i: TodayItem): String = when {
         i.row.tier == TodayLogic.Tier.HANDLED -> i.handledLine
         i.row.step -> listOf(tab.line(i).takeIf { i.row.dueAt > 0 }.orEmpty(), i.row.why.trim().trimEnd('.')).filter { it.isNotEmpty() }.joinToString(" · ")
-        i.row.tier == TodayLogic.Tier.WORKING -> "It stays here until all of it is done"
+        i.row.tier == TodayLogic.Tier.WORKING -> "It stays on Working on until all of it is done"
         else -> "Nothing for you to do"
     }
 
