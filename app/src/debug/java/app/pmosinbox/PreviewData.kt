@@ -312,10 +312,10 @@ object PreviewData {
         val todos = JSONArray()
             .put(todo("o1", "🌱", "Garden Watering", "Turn the back tap off before the frost", "P1 · Overdue · Wed Dec 9", "now", true))
             .put(todo("o2", "📦", "Moving House", "Sign for the storage unit key", "P0 · Due Mon Dec 14", "now"))
-            .put(todo("o3", "🧳", "Trip Planning", "Book the bus from Singapore to Kuala Lumpur for Dec 19, back Dec 22", "P1 · Due today", "today",
-                body = "**Due today** · P1\n\nWorkstream: Trip Planning\n\nNo booking found yet. The hotel check-in is Dec 19, 3 PM."))
+            .put(todo("o3", "🧳", "Trip Planning", "Book the ferry to the island for Saturday, back Monday", "P1 · Due today", "today",
+                body = "**Due today** · P1\n\nWorkstream: Trip Planning\n\nNo booking found yet. The cabin check-in is Saturday, 3 PM."))
             .put(todo("o4", "🛠️", "Bike Repair", "Drop the bike at the shop before noon", "P2 · Due today", "today"))
-            .put(todo("o5", "🧳", "Trip Planning", "Submit the arrival card for the Dec 19 stay", "P1 · Due Thu Dec 17", "week"))
+            .put(todo("o5", "🧳", "Trip Planning", "Send the cabin the arrival time", "P1 · Due Thu Dec 17", "week"))
             .put(todo("o6", "📚", "Reading List", "Return the two library books", "P2 · Due Thu Dec 31", "later"))
             .put(todo("o7", "☑️", "To-do", "Photograph the house for insurance", "P3 · No date", "undated"))
         val variant = doneVariant()
