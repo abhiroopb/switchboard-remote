@@ -47,6 +47,10 @@ object LiveRule {
     /** Any button of this card says it waits. `labels` are the laptop's other buttons on it. */
     fun marks(card: Card, labels: List<String>) = card.whole || card.options.any { option(it) } || card.actions.any { action(it) } || labels.any { button(it) }
 
+    /** The words a choice is judged by: all he is shown for it. Its `body` is shown where the laptop gave no outcome (TodayLogic.does). */
+    fun words(label: String, price: String, outcome: String, sentence: String, body: String) =
+        listOf(label, price, outcome, sentence) + if (outcome.isBlank()) listOf(body) else emptyList()
+
     // --- the same, for the laptop's cards ---------------------------------------------------------------------------------------
 
     /** This whole card waits: every choice on it is one of those. */
@@ -54,7 +58,7 @@ object LiveRule {
 
     /** By a choice's name and by what the laptop says it does ("Yes": "Sends the email to Sam"). The laptop may keep an
      *  option's first name under `price` (card_brief.button_names). */
-    private fun says(o: JSONObject) = listOf("label", "price", "outcome", "sentence").map { o.optString(it) }
+    private fun says(o: JSONObject) = words(o.optString("label"), o.optString("price"), o.optString("outcome"), o.optString("sentence"), o.optString("body"))
     private fun choice(a: JSONObject) = Choice(a.optString("id"), a.optString("label"), says(a) + a.optString("body"))
 
     fun read(item: JSONObject) = Card(card(item),

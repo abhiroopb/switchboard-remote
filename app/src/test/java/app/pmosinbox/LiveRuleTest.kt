@@ -37,6 +37,14 @@ class LiveRuleTest {
         assertFalse(LiveRule.waits(card(choice("a", "Yes", "", "Keeps the blue pot")), letter = "a"))
     }
 
+    /** Security review. Wrong impl: an option with no outcome line shows its body, and the rule never reads it. */
+    @Test fun itIsJudgedByTheWordsHeIsShown() {
+        fun waits(outcome: String, body: String) = LiveRule.waits(card(Choice("a", "Yes", LiveRule.words("Yes", "", outcome, "", body))), letter = "a")
+        assertTrue(waits("", "Sends the invented note to Sam"))
+        assertTrue(waits("Sends it", ""))
+        assertFalse(waits("Keeps the blue pot", "The long text about an order, folded away"))
+    }
+
     @Test fun aPriceInFrontOfTheVerbStillWaits() {
         assertTrue(LiveRule.waits(card(choice("a", "The yearly plan", "$20 a month: Buy the yearly plan")), letter = "a"))
     }
