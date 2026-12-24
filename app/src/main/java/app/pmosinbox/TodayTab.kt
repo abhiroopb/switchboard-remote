@@ -385,6 +385,7 @@ class TodayTab(private val host: MainActivity) : Tab {
                 if (showing) return@runOnUiThread
                 val open = TodayApi.list(rows).map { TodayItem(it) }.filter { it.key.isNotEmpty() }.map { it.row }
                 host.setBadge(MainActivity.TAB_INBOX, listOf(TodayLogic.Tier.URGENT, TodayLogic.Tier.TODO).sumOf { TodayLogic.section(open, it, gone()).size })
+                host.setBadge(MainActivity.TAB_LATER, TodayLogic.section(open, TodayLogic.Tier.LATER, gone()).size)
             }
         }.start()
     }
@@ -439,6 +440,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (face == Face.HANDLED) handledLazy.value.draw()
         if (face == Face.WORKING) workingLazy.value.draw()
         val json = last ?: return
+        host.setBadge(MainActivity.TAB_LATER, live(TodayLogic.Tier.LATER).size)   // from a saved list too, as that is what Later shows
         if (face != Face.TODAY) {   // the page itself is drawn, and its finish played, when he is back on it
             drawState()
             if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, live(TodayLogic.Tier.URGENT).size + live(TodayLogic.Tier.TODO).size)
@@ -941,7 +943,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** Working on and Handled in the bottom bar, and Later in More. They stand on the one Today page, which is made only when one is opened. */
+    /** Working on, Later and Handled in the bottom bar. They stand on the one Today page, which is made only when one is opened. */
     class FaceTab(private val today: () -> TodayTab, private val face: Face) : Tab {
         override val view: View get() = today().view
         override val fullBleed get() = true

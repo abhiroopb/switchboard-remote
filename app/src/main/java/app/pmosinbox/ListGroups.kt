@@ -66,22 +66,24 @@ object ListGroups {
 /**
  * The bottom bar. Abhi, Tue Dec 22 2026 3:05 PM MYT: "there was no longer a workers or Wmux tab. I use these least so that
  * is fine. I do not need them to be tabs, but perhaps they can live in a more menu". With New Today page off, the five
- * tabs of 1.9.x stand as they were. The bar takes at most five.
+ * tabs of 1.9.x stand as they were. Later has a place of its own again, beside Working on (Abhi, Thu Dec 24 2026: "[Put]
+ * later next to working on in the tabs list"), so the bar holds six (BottomBar).
  */
 object BarPlan {
     const val MORE = 100   // a place in the bar that opens a sheet, never a tab
 
     fun ids(today: Boolean): List<Int> = with(MainActivity) {
-        if (today) listOf(TAB_INBOX, TAB_WORKING, TAB_HANDLED, TAB_COS, MORE)
+        if (today) listOf(TAB_INBOX, TAB_WORKING, TAB_LATER, TAB_HANDLED, TAB_COS, MORE)
         else listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX)
     }
 
-    /** What More opens, in order. Files and Settings are its last two rows. Abhi, Thu Dec 24 2026: "Put working on in place
-     *  of later and then put later in the more tab". */
-    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_LATER, TAB_WORKERS, TAB_WMUX, TAB_NUDGES) }
+    /** What More opens, in order. Files and Settings are its last two rows. */
+    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_WORKERS, TAB_WMUX, TAB_NUDGES) }
 
-    /** Back on a screen that opened from More goes to Today, and Later goes back to More itself. */
-    fun backToMore(tab: Int, today: Boolean): Boolean = tab == MainActivity.TAB_LATER && lit(tab, today) == MORE
+    /** The size the labels take so the longest fits its place, in the unit `usual` and `longest` were measured in. One size
+     *  for all of them, and never under `least`. */
+    fun labelSize(usual: Float, longest: Float, place: Float, least: Float): Float =
+        if (longest <= place || longest <= 0f) usual else (usual * place / longest).coerceIn(least, usual)
 
     /** The place in the bar lit for a tab: its own, or More for one that opened from there. */
     fun lit(tab: Int, today: Boolean): Int = if (tab in ids(today)) tab else MORE

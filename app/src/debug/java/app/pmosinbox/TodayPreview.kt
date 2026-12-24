@@ -15,6 +15,7 @@ import java.time.ZonedDateTime
  * left), "offline" (no laptop), "refused" (an answer the laptop refused), "expired" (a yes that came too late), "bare"
  * (a message step with no buttons), "code" and "codeshut" (a sign-in code card while the laptop takes one, and after),
  * "newer" (another message came in on the first item, so it has a new key),
+ * "many" (a dozen more in Later, for a count of two digits),
  * "look" (the page the 2.0.0 look is judged on: short titles, one long one, four buttons),
  * "mail" (three filed emails, still to read) and "moved" (the same three once they are Handled).
  */
@@ -51,7 +52,8 @@ object TodayPreview {
             val from = q("offset").toIntOrNull() ?: 0
             return JSONObject().put("total", rows.size).put("items", JSONArray(rows.map { barred(it) }.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
         }
-        val left = (if (v == "look") look() else all()).filter { i ->
+        val many = if (v == "many") (1..12).map { card("t:shelf$it", "later", "todo", "📚", "Pick shelf $it for the hallway", "You set this aside.", "It fits the wall.") } else emptyList()
+        val left = ((if (v == "look") look() else all()) + many).filter { i ->
             val tier = i.optString("tier")
             i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
                 "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved", "guards" -> i.optString("key").startsWith("m:")

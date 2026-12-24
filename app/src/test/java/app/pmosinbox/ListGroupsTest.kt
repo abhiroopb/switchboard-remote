@@ -26,14 +26,20 @@ class ListGroupsTest {
         assertEquals(2, got[0].second.size)
     }
 
-    @Test fun theBarHoldsFiveAndMoreHoldsTheRest() {
-        for (today in listOf(true, false)) assertEquals(5, BarPlan.ids(today).distinct().size)
+    @Test fun labelsShrinkTogetherUntilTheLongestFits() {
+        assertEquals("five places had room to spare", 12f, BarPlan.labelSize(12f, 60f, 78f, 9f), 0f)
+        assertEquals(11f, BarPlan.labelSize(12f, 60f, 55f, 9f), 0.01f)
+        assertEquals("never too small to read", 9f, BarPlan.labelSize(12f, 60f, 20f, 9f), 0f)
+        assertEquals("no labels yet", 12f, BarPlan.labelSize(12f, 0f, 0f, 9f), 0f)
+    }
+
+    @Test fun theBarHoldsSixAndMoreHoldsTheRest() {
+        for (today in listOf(true, false)) assertTrue(BarPlan.ids(today).distinct().size.let { it == BarPlan.ids(today).size && it <= BottomBar.PLACES })
         val every = with(MainActivity) { listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX, TAB_LATER, TAB_HANDLED, TAB_WORKING) }
-        // Abhi, Thu Dec 24 2026: "Put working on in place of later and then put later in the more tab".
-        assertEquals(with(MainActivity) { listOf(TAB_INBOX, TAB_WORKING, TAB_HANDLED, TAB_COS, BarPlan.MORE) }, BarPlan.ids(true))
-        assertEquals(MainActivity.TAB_LATER, BarPlan.MORE_TABS.first())
-        assertTrue(BarPlan.backToMore(MainActivity.TAB_LATER, today = true))
-        for (t in every - MainActivity.TAB_LATER) assertFalse(BarPlan.backToMore(t, today = true))
+        // Abhi, Thu Dec 24 2026: "[Put] later next to working on in the tabs list".
+        assertEquals(with(MainActivity) { listOf(TAB_INBOX, TAB_WORKING, TAB_LATER, TAB_HANDLED, TAB_COS, BarPlan.MORE) }, BarPlan.ids(true))
+        assertTrue("nothing is in both places", BarPlan.MORE_TABS.none { it in BarPlan.ids(true) })
+        assertEquals("a link or a kept last tab lights Later's own place", MainActivity.TAB_LATER, BarPlan.lit(MainActivity.TAB_LATER, today = true))
         assertEquals("a last tab kept by the version before still opens Later", 5, MainActivity.TAB_LATER)
         assertEquals("no other tab changed its number", listOf(0, 1, 2, 3, 4, 5, 6, 7), every.sorted())
         assertFalse(BarPlan.reachable(MainActivity.TAB_WORKING, today = false))

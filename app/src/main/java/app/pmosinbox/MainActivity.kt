@@ -526,9 +526,8 @@ class MainActivity : LockedActivity() {
                 else -> false
             }
             if (handled) alerts.closed()
-            // A screen opened from More goes back to Today, and Today leaves the app. Later goes back to More, over Today.
-            if (!handled && current >= 0 && BarPlan.backToMore(current, showsToday)) { select(TAB_INBOX); openMore() }
-            else if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
+            // A screen opened from More goes back to Today. Back on a place in the bar leaves the app.
+            if (!handled && current >= 0 && BarPlan.lit(current, showsToday) == BarPlan.MORE) select(TAB_INBOX)
             else if (!handled) {
                 isEnabled = false
                 leavingByBack()
@@ -674,7 +673,7 @@ class MainActivity : LockedActivity() {
             addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(snackLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
-        nav = if (tablet) NavigationRailView(this) else BottomNavigationView(this)
+        nav = if (tablet) NavigationRailView(this) else BottomBar(this)
         fillNav()
         nav.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         nav.setOnItemSelectedListener {
@@ -713,8 +712,8 @@ class MainActivity : LockedActivity() {
     private var navIds: List<Int> = emptyList()
     private val badges = HashMap<Int, Int>()
 
-    /** The bar's places (BarPlan): Today, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today page
-     *  off. BottomNavigationView takes at most 5 items and throws on a sixth. */
+    /** The bar's places (BarPlan): Today, Working on, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today
+     *  page off. */
     private fun fillNav() {
         val ids = BarPlan.ids(showsToday)
         if (ids == navIds) return
@@ -727,6 +726,7 @@ class MainActivity : LockedActivity() {
                 val (label, icon) = when (id) {
                     TAB_INBOX -> if (showsToday) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
                     TAB_WORKING -> "Working on" to R.drawable.ic_working
+                    TAB_LATER -> "Later" to R.drawable.ic_schedule
                     TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
                     TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
                     TAB_COS -> "CoS" to R.drawable.ic_chat
@@ -759,8 +759,6 @@ class MainActivity : LockedActivity() {
     private fun openMore() {
         val places = BarPlan.MORE_TABS.map { id ->
             when (id) {
-                TAB_LATER -> today.live(TodayLogic.Tier.LATER).size.let { n ->
-                    MoreSheet.Row(R.drawable.ic_schedule, if (n > 0) "Later ($n)" else "Later", "What isn't due today") { select(id) } }
                 TAB_WORKERS -> MoreSheet.Row(R.drawable.ic_workers, "Workers", "What each worker is doing, and new ones") { select(id) }
                 TAB_WMUX -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
                 else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
@@ -771,13 +769,14 @@ class MainActivity : LockedActivity() {
             MoreSheet.Row(R.drawable.ic_settings, MenuPlan.SETTINGS, "Alerts, the app lock and pairing") { settings() })
     }
 
-    /** The count on the Inbox item: the live asks and steps, the same number the laptop shows. */
+    /** A count on a place in the bar. Today's is the live asks and steps, the same number the laptop shows. Later's is its rows. */
     fun setBadge(tab: Int, count: Int) {
         badges[tab] = count
         if (tab !in navIds) return
         if (count > 0) nav.getOrCreateBadge(tab).apply {
             number = count; isVisible = true; horizontalOffset = -dp(3)
-            val tone = TodayLook.tone(TodayLogic.Tier.URGENT, TodayLook.dark(this@MainActivity))
+            // What waits in Later asks for nothing today, so its count is quiet.
+            val tone = TodayLook.tone(if (tab == TAB_LATER) TodayLogic.Tier.LATER else TodayLogic.Tier.URGENT, TodayLook.dark(this@MainActivity))
             backgroundColor = tone.head; badgeTextColor = tone.onHead
         }
         else nav.removeBadge(tab)
