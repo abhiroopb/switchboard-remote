@@ -414,6 +414,13 @@ class TodayLogicTest {
         assertEquals("Downloading it, since 1 PM", TodayLogic.working(emptyList(), "Downloading it.", "since 1 PM"))
     }
 
+    @Test fun upkeepIsKnownByNameSinceTheLaptopLeavesTheIdOut() {
+        assertTrue(TodayLogic.upkeep("", "PM OS Maintenance"))
+        assertTrue(TodayLogic.upkeep("pm-os-maintenance", ""))
+        assertFalse(TodayLogic.upkeep("", "Claude Remote Access"))
+        assertFalse(TodayLogic.upkeep("garden", "PM OS Maintenance"))
+    }
+
     @Test fun handledMarksOnlyWhatHeAskedForAndHasNotSeen() {
         val day = 24 * 3600_000L
         val now = 100 * day

@@ -127,7 +127,9 @@ class NudgesCardTest {
                 "Username pat Password sunflower", "Password\nblueTiger#19", "Password\nsunflower\n", "Password: correct horse", "Your API key\nab12cd34ef56", "Your PIN is 9034",
                 "Your sign-in code\n\n[code hidden]", "Temporary password: [hidden]", "Your code: QWJK-PLMN", "Enter 482913 to continue", "Temp pwd: Hunter42x",
                 "Pass: maple4tree", "Wi-Fi key: maple4tree", "PIN 123", "Your PIN is 2019", "Recovery phrase: maple river stone", "Enter code 482913",
-                "Enter the code below to finish.\n\n482913", "x".repeat(60_001)))
+                "Enter the code below to finish.\n\n482913", "x".repeat(60_001),
+                "Password:\u00a0sunflower", "Your password is\u00a0sunflower", "The door code is\u00a04471", "Password - sunflower",
+                "Password (temporary): sunflower", "PW: sunflower42", "Your password\r\nis: [hidden]"))
             assertTrue(t, SecretLook.holds(t))
         for (t in listOf("Your credit card statement is ready. Minimum payment due is $35.00 on January 14, 2027.", "Flight 1482 leaves at 10:45.",
                 "Two coats of paint, 2026 edition", "The code review is done\n3 findings", "Your order 4471 has shipped", "Your password was changed on December 3, 2026.",
@@ -165,7 +167,7 @@ class NudgesCardTest {
         for (ago in listOf(null, 0L, 5_000L)) assertFalse(TodayLogic.hides("v1", "v1", there = false, takenAgo = ago))
         assertTrue(TodayLogic.closes(TodayApi.CLEAR, "", ""))
         assertTrue(TodayLogic.closes("/api/inbox/act", "done", ""))
-        for (l in listOf("Snooze", "Not yet")) assertFalse(l, TodayLogic.closes("/api/inbox/answer", "", "b", l))
+        for (l in listOf("Snooze 1 hour", "Snooze until tomorrow", "Not yet", "Later")) assertFalse(l, TodayLogic.closes("/api/inbox/answer", "", "b", l))
         assertTrue(TodayLogic.closes("/api/inbox/answer", "", "a", "Done"))
         assertTrue(TodayLogic.closes("/api/inbox/answer", "", "a"))
         for (a in listOf("do_later", "do_it", "snooze")) assertFalse(a, TodayLogic.closes("/api/inbox/act", a, ""))

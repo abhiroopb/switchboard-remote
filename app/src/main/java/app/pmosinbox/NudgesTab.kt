@@ -130,7 +130,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
         detail?.draw()   // a whole-email read cut off by hidden() starts again if Details is open
     }
 
-    override fun hidden() { poller.stop(); page?.stop(); detail?.stop() }
+    override fun hidden() { poller.stop(); page?.stop(); detail?.stop(); host.secureMail(this, false) }
     override fun reconnect() { poller.stop(); poller.start(); page?.load(reset = true) }
     override fun textSizeChanged() { last?.let { draw(it) }; page?.draw(); detail?.draw() }
 
@@ -917,6 +917,7 @@ class NudgesTab(private val host: MainActivity) : Tab {
 
     private fun closeDetail(d: Detail) {
         d.stop()
+        host.secureMail(this, false)
         (d.root.parent as? ViewGroup)?.removeView(d.root)
         if (detail === d) detail = null
         page?.root?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -1001,6 +1002,8 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val i = item
             val brief = i.brief ?: BriefCard.of(i.title.ifBlank { "An email" }, i.summary.ifBlank { if (i.pending) "Reading it from Gmail…" else "" },
                 listOf(NudgesLogic.itemLine(i)), "", "", i.meta) ?: BriefCard.Brief(title = i.title)
+            // A stranger's words, so out of screenshots while they may hold a code, set before they are drawn (security recheck).
+            host.secureMail(this@NudgesTab, Api.preview == null && SecretLook.holds(listOf(i.title, i.summary, brief.toString(), body).joinToString("\n")))
             val held = if (i.chat) null else heldFor(i.id)
             val text = NudgesLogic.isText(i.id)
             // A text with no answer yet has no "Looks right" option, so nothing shows as chosen.

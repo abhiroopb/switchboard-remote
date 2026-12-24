@@ -26,6 +26,7 @@ object ViewerPage {
     fun mayHold(path: String, page: ByteArray): Boolean {
         val ref = try { java.net.URLDecoder.decode(path.substringAfter("ref=", "").substringBefore('&'), "UTF-8") } catch (e: Exception) { "" }
         if (!ref.startsWith("pm-os:card:mail:")) return false
+        if (page.size > 1_000_000) return true   // no email page is this big, so it isn't read
         val words = String(page).substringAfter("</style>").replace(TAG, "\n").replace("&#x27;", "'").replace("&quot;", "\"").replace("&amp;", "&")
         return SecretLook.holds(words.replace(GAPS, "\n"))
     }

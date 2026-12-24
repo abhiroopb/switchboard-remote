@@ -89,7 +89,8 @@ object SecretLook {
     private const val NOT_A_CODE = "(?<!zip |post |postal |area |error |promo |discount |coupon |voucher |status |country |dress |source )"
     /** One said outright: its name, then the thing itself. */
     private val SAID = listOf(
-        "\\b(?:$PASS|pass)[ \\t]{0,3}[:=][ \\t\\n]{0,6}\\S",
+        "\\b(?:$PASS|pass|pw)[ \\t]{0,3}(?:\\([^()\\n]{0,30}\\)[ \\t]{0,3})?[:=][ \\t\\n]{0,6}\\S",
+        "\\b(?:$PASS|pw)[ \\t]{1,3}[-\u2013\u2014][ \\t]{1,3}\\S",
         "\\b$PASS[ \\t]{1,3}is[ \\t]{1,3}(?!(?:now|not|being|about|required|incorrect|wrong|changed|case|at|no|the|a|an|too|set|reset|updated|expired|expiring|due|safe|still)\\b)\\S",
         "(?m)^[ \\t]{0,6}(?:(?:new|temporary|your|current) ){0,2}$PASS[ \\t]{0,3}\\n[ \\t\\n]{0,6}\\S{3,64}[ \\t]{0,3}$",
         "\\buser(?:name|[ -]?id)?[ \\t:]{1,3}(?!(?:or|and)\\b)\\S{2,40}[ \\t,;]{1,4}$PASS[ \\t:]{1,3}\\S{3}",
@@ -98,8 +99,11 @@ object SecretLook {
         "\\b$NOT_A_CODE(?:codes?|pin|otp)[ \\t]{0,3}(?:is|are|:|=)[ \\t\\n]{0,6}(?-i:(?=[A-Z0-9-]{4,40}\\b)[A-Z0-9]{2,12}(?:-[A-Z0-9]{2,12}){0,5})\\b",
         "\\b(?:enter|use|type)[ \\t\\n]{1,3}\\d[\\d -]{2,8}\\d[ \\t\\n]{1,3}(?:to|as|when|on|at|in)\\b",
         "\\b(?:recovery|seed|secret|backup)[ \\t]{1,3}(?:phrase|words)[ \\t]{0,3}(?::|is\\b|\\n)",
-        "\\bkeys?[ \\t]{0,3}(?::|=|is\\b)[ \\t\\n]{0,6}(?=\\S{0,63}\\d)\\S{6,64}",
-        "\\b(?:$PASS|codes?|pin|otp|keys?|token|phrase)\\b[^\\n]{0,40}\\n{0,3}[^\\n]{0,10}\\[hidden]").map { Regex(it, RegexOption.IGNORE_CASE) }
+        "\\bkeys?[ \\t]{0,3}(?::|=|is\\b)[ \\t\\n]{0,6}(?=\\S{0,63}\\d)\\S{6,64}").map { Regex(it, RegexOption.IGNORE_CASE) }
+    /** The laptop's own mask next to such a name. Only looked for when the mask is there: it is the slowest one. */
+    private val MASKED = Regex("\\b(?:$PASS|codes?|pin|otp|keys?|token|phrase)\\b[^\\n]{0,40}\\n{0,3}[^\\n]{0,10}\\[hidden]", RegexOption.IGNORE_CASE)
+    /** Every kind of space as a plain one: Android and the tests' Java disagree on whether a hard space is a space. */
+    private val SPACES = Regex("[\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\r]")
 
     private val CODE = Regex("\\b(?:pin|otp|(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|access|reset|confirmation|authentication|2fa|your|the|this|enter|following) codes?)\\b",
         RegexOption.IGNORE_CASE)
@@ -113,10 +117,11 @@ object SecretLook {
     private const val MOST = 60_000
 
     /** One is said outright. For cards, drafts and what he writes, where a name and a number often share a line. */
-    fun says(words: String): Boolean = "[code hidden]" in words || SAID.any { it.containsMatchIn(words) }
+    fun says(words: String): Boolean = words.length > MOST || said(words.replace(SPACES, " "))   // five times what the laptop sends: not read, so not pictured
+    private fun said(w: String): Boolean = "[code hidden]" in w || SAID.any { it.containsMatchIn(w) } || "[hidden]" in w && MASKED.containsMatchIn(w)
 
     /** `says`, or something shaped like one stands near its name. For an email or an alert, which a stranger wrote. */
-    fun holds(words: String): Boolean = words.length > MOST || says(words) || near(words)   // five times what the laptop sends: not read, so not pictured
+    fun holds(words: String): Boolean = says(words) || near(words.replace(SPACES, " "))
 
     private fun near(w: String): Boolean {
         val codes = CODE.findAll(w).map { it.range }.toList()

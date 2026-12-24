@@ -28,20 +28,26 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
     private var asked = 0
     private val again = Runnable { ask() }
 
-    fun shown() = ask()
-    fun hidden() { asked++; view.removeCallbacks(again) }
+    private var onScreen = false
+    private var holds = false
+
+    fun shown() { onScreen = true; guard(); ask() }
+    fun hidden() { onScreen = false; guard(); asked++; view.removeCallbacks(again) }
+    /** Out of screenshots while a line here may hold a code, as on the cards themselves. */
+    private fun guard() = host.secureMail(this, onScreen && holds && Api.preview == null)
 
     fun ask() {
         val mine = ++asked
         view.removeCallbacks(again)
         val base = host.prefs.base
-        if (from != base) { jobs = null; from = base }
+        if (from != base) { val other = from != null; jobs = null; from = base; if (other) draw() }
         Thread {
             val got = try { host.api.getJson("/api/workers", timeoutS = 30) } catch (e: Exception) { null }
             host.runOnUiThread {
                 if (mine != asked || host.isFinishing || host.isDestroyed) return@runOnUiThread
-                problem = got == null
-                if (got != null) jobs = TodayApi.list(got.optJSONArray("running")).filter { !it.optBoolean("dismissed") }
+                val running = got?.optJSONArray("running")   // missing while the laptop hasn't made its list, so it isn't "none" (code review)
+                problem = running == null
+                if (running != null) jobs = TodayApi.list(running).filter { !it.optBoolean("dismissed") }
                 draw()
                 view.postDelayed(again, EVERY)
             }
@@ -53,7 +59,9 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.WORKING, TodayLook.dark(host))
         val now = System.currentTimeMillis()
         val items = tab.live(TodayLogic.Tier.WORKING)
-        val (upkeep, mine) = jobs.orEmpty().partition { it.optString("workstream") == TodayLogic.UPKEEP }
+        val (upkeep, mine) = jobs.orEmpty().partition { TodayLogic.upkeep(it.optString("workstream"), it.optString("name")) }
+        holds = SecretLook.says((items.flatMap { it.left + it.doing + it.title } + mine.flatMap { listOf(it.optString("name"), it.optString("description")) }).joinToString("\n"))
+        guard()
         list.removeAllViews()
         list.alpha = if (tab.onlySaved) 0.6f else 1f
         for (v in tab.notes()) list.addView(v, TodayLook.wide())

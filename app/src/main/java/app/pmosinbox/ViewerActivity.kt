@@ -279,6 +279,9 @@ class ViewerActivity : LockedActivity() {
             textZoom = prefs.textPercent
         }
         w.webViewClient = object : WebViewClient() {
+            @Volatile private var codePage = false
+            override fun onPageCommitVisible(view: WebView, url: String) { secureMail(ViewerPage, codePage) }
+
             /**
              * Every request the page makes is fetched natively with the inbox cookie from the app's own storage (no
              * WebView holds it since 1.2), and only from the paired origin. Anything else gets a 403.
@@ -298,8 +301,12 @@ class ViewerActivity : LockedActivity() {
                         if (ViewerPage.isNote(key, request.isForMainFrame, header)) markdown[key] = true
                     }
                     val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
-                    // An email's page: out of screenshots while it may hold a code, set before the page can draw.
-                    if (request.isForMainFrame) ViewerPage.mayHold(path, got).let { on -> runOnUiThread { secureMail(ViewerPage, on || intent.getBooleanExtra(EXTRA_SECURE, false)) } }
+                    // An email's page: out of screenshots while it may hold a code, set before the page can draw and
+                    // taken off only once another page has taken its place.
+                    if (request.isForMainFrame) {
+                        codePage = ViewerPage.mayHold(path, got) || intent.getBooleanExtra(EXTRA_SECURE, false)
+                        if (codePage) runOnUiThread { secureMail(ViewerPage, true) }
+                    }
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
                     WebResourceResponse(mime, charset, 200, "OK", ViewerPage.HEADERS, bytes.inputStream())

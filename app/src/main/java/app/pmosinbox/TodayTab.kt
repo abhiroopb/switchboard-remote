@@ -171,7 +171,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             if (last != null || f == Face.LATER || f == Face.WORKING) draw()
             follow()
         }
-        if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.reload() }
+        if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.shown() }
         if (f == Face.WORKING) workingLazy.value.shown()
         showing = true
         if (!askedEarly) { poller.stop(); poller.start() }
@@ -344,7 +344,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         items.filter { ActionSheet.hides(it) }.map { it.key }
 
     /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
-    fun justDone(): List<TodayItem> = items.filter { i -> i.row.tier in TodayLogic.ON &&
+    fun justDone(): List<TodayItem> = items.filter { i -> i.open &&
         (ActionSheet.hides(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
 
     /** One of those is still on its way to the laptop. */

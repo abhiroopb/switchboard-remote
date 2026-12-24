@@ -54,8 +54,10 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     /** He left the page since this list was read, so its buttons wait for the new one (release review). */
     private var old = false
     private var search = ""
-    /** When this list was read, kept as his last look once he leaves the page. */
+    /** The newest thing on this list, by the laptop's clock, kept as his last look once he leaves the page. */
     private var readAt = 0L
+    /** Only what he had in front of him counts as looked at: a reload behind another page doesn't (code review). */
+    private var onScreen = false
     /** Only the newest request may fill the list: an older answer (another search, a page asked twice) is dropped. */
     private var asked = 0
     private val searchSoon = Runnable { find(box.text.toString().trim()) }
@@ -65,7 +67,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         override val anchor: View get() = tab.anchor
         override val stale get() = old && problem.isEmpty() && !host.outbox.unreachable()   // out of reach: held, as on Today
         override fun changed() = draw()
-        override fun ask() { reload(); tab.ask() }
+        override fun ask() { if (onScreen) reload(); tab.ask() }
         override fun left(i: TodayItem) = draw()
         override fun back(i: TodayItem, line: String) = draw()
     })
@@ -79,8 +81,11 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         box.setOnEditorActionListener { _, _, _ -> box.removeCallbacks(searchSoon); searchSoon.run(); false }
     }
 
+    fun shown() { onScreen = true; reload() }
+
     fun hidden() {
-        if (loaded && !old && readAt > 0) host.prefs.handledLooked = readAt
+        if (onScreen && loaded && !old && readAt > 0) host.prefs.handledLooked = readAt
+        onScreen = false
         old = loaded; problem = ""; box.removeCallbacks(searchSoon); asked++; loading = false; swipe.isRefreshing = false
     }
 
@@ -100,7 +105,6 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val mine = ++asked
         loading = true
         val path = TodayApi.handled(offset, n, search)
-        val started = System.currentTimeMillis()
         Thread {
             var why = ""
             val json: JSONObject? = try { host.api.getJson(path) }
@@ -118,7 +122,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     items = if (offset == 0) got else (items + got).distinctBy { it.json.optString("id").ifEmpty { it.key } }
                     total = json.optInt("total", items.size)
                     loaded = true
-                    if (offset == 0) { old = false; readAt = started } else if (old) reload()   // a later page says nothing about the rows above it
+                    if (offset == 0) { old = false; if (search.isEmpty()) readAt = got.maxOfOrNull { closedAt(it) } ?: 0L } else if (old) reload()   // a later page says nothing about the rows above it
                 }
                 draw()
             }
@@ -150,16 +154,18 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val shown = items.filter { !ActionSheet.hides(it) }
         val looked = host.prefs.handledLooked
         val fresh = if (search.isNotEmpty()) emptyList() else shown.filter { TodayLogic.isNew(it.json.optJSONObject("closed")?.optString("why").orEmpty(),
-            TodayApi.time(it.json.optJSONObject("closed")?.optString("at").orEmpty()), looked, System.currentTimeMillis()) }
+            closedAt(it), looked, System.currentTimeMillis()) }
         if (fresh.isNotEmpty()) list.addView(tab.group("New since you looked", fresh.size, tone, fresh) { it, on -> row(it, tone, on) }, tab.gap())
         for (p in ListGroups.parts(shown - fresh.toSet(), { it.heading }, { it.headingClosed }) {
-                ListGroups.days(it, System.currentTimeMillis(), tab.zone) { i -> TodayApi.time(i.json.optJSONObject("closed")?.optString("at").orEmpty()) } })
+                ListGroups.days(it, System.currentTimeMillis(), tab.zone) { i -> closedAt(i) } })
             list.addView(tab.part("handled", p, if (p.named) p.rows.size else 0, tone) { it, on -> row(it, tone, on) }, tab.gap())
         if (items.isNotEmpty() && items.size < total)
             list.addView(more(if (loading) "Loading…" else "Show more") { if (!loading) load(items.size, PAGE) }, morePlace())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
     }
+
+    private fun closedAt(i: TodayItem): Long = TodayApi.time(i.json.optJSONObject("closed")?.optString("at").orEmpty())
 
     /** It opens nothing yet: the laptop hasn't filed it, and its card still has the buttons he just used. */
     private fun justNow(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {

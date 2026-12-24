@@ -73,8 +73,10 @@ object TodayLogic {
         }
     }
 
-    /** PM OS looking after itself: under Workers, never among the jobs running for him. */
-    const val UPKEEP = "pm-os-maintenance"
+    /** PM OS looking after itself: under Workers, never among the jobs running for him. The laptop leaves the workstream's
+     *  own id out of what it sends the phone (phone_workers.lean), so its name says it (code review). */
+    fun upkeep(workstream: String, name: String): Boolean =
+        workstream == "pm-os-maintenance" || workstream.isEmpty() && name.trim().equals("PM OS Maintenance", ignoreCase = true)
 
     /** Where an item with something he asked for on it goes (item_work.py). `work` is its state, null when he asked for
      *  nothing. Only "done" lets it leave: work under way has its own section, and a state that is missing, unknown or
@@ -216,8 +218,10 @@ object TodayLogic {
     /** An answer after which the item is done with, so Handled can show it at once. `label` is the option's: a reminder's
      *  Snooze and Not yet keep it on. */
     fun closes(path: String, action: String, letter: String, label: String = ""): Boolean =
-        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() && label.trim().lowercase() !in setOf("snooze", "not yet", "later") || action in setOf("done", "not_needed", "dismiss")
+        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() && !STAYS.containsMatchIn(label) || action in setOf("done", "not_needed", "dismiss")
 
+    /** "Snooze 1 hour" and "Snooze until tomorrow" are what a reminder really says (owner_reminders.py). */
+    private val STAYS = Regex("^\\s*(snooze|not yet|later)\\b", RegexOption.IGNORE_CASE)
     private val ACTION = Regex("^[a-z][a-z0-9-]{1,23}$")
 
     /** The card's own actions that fit on its page. Done and the ways to put a step off are only for his steps: a card

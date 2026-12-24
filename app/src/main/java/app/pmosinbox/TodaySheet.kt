@@ -63,7 +63,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override val page get() = "today"
         override val anchor: View get() = tab.anchor
         override val stale get() = tab.onlySaved && !tab.away && !host.outbox.unreachable()
-        override fun changed() = redraw()
+        override fun changed() { redraw(); tab.redraw() }   // the page too: an item the laptop kept open comes back (code review)
         override fun ask() = tab.ask()
         override fun left(i: TodayItem) { answered(i.key); tab.redraw() }
         override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
