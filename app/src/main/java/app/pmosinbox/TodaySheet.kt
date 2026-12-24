@@ -52,8 +52,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Draws the open item again when only the marks on its buttons changed. */
     fun remark() {
         val i = item ?: run { owed = false; return }
-        owed = touching && marked != marks(i)
-        if (!owed && marked != marks(i)) build()
+        val moved = marked != marks(full(i))
+        owed = touching && moved
+        if (moved && !touching) build()
     }
     private var settled = 0L
     private fun settle() { settled = android.os.SystemClock.uptimeMillis() + SETTLE_MS }
