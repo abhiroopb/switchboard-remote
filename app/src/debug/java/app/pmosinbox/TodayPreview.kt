@@ -235,7 +235,7 @@ object TodayPreview {
     private val again = HashMap<String, String>()
     private fun headed(i: JSONObject): JSONObject {
         val back = again[i.optString("key")]
-        if (back != null) return i.put("tier", "later").put("put_off", true).put("can_later", true).put("version", "v1-$back")
+        if (back != null) return i.put("tier", "later").put("put_off", true).put("again", back).put("can_later", true).put("version", "v1-$back")
             .put("why", if (back.isEmpty()) "You put this off with no date." else "You'll see this again ${DateLogic.said(back)}.")
             .put("list_heading", if (back.isEmpty()) "No date" else heading(java.time.LocalDate.parse(back), java.time.LocalDate.now()))
         if (i.optString("tier") != "urgent") i.put("can_later", true)
