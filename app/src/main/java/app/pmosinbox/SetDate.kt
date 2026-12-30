@@ -99,6 +99,7 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
 interface DayPage<I> {
     fun undone(i: I)
     fun day(i: I, to: DateLogic.Move?)
+    fun left(i: I)
 
     /** What the laptop said to a day he picked. */
     sealed class Reply {
@@ -110,6 +111,10 @@ interface DayPage<I> {
 
     companion object {
         fun <I> go(pages: List<DayPage<I>>, i: I, to: DateLogic.Move) { for (p in pages) p.day(i, to) }
+
+        /** He put it off on `from`. The row moves first, then his page goes on: the other way round, One by one still sees the step
+         *  on the list, takes it for one that came back, and counts wrong. */
+        fun <I> leave(pages: List<DayPage<I>>, from: DayPage<I>, i: I, to: DateLogic.Move) { go(pages, i, to); from.left(i) }
 
         /** Back where it was. `undone` first: `day` draws at once, and One by one asks then whether he took it back. */
         fun <I> back(pages: List<DayPage<I>>, i: I) { for (p in pages) { p.undone(i); p.day(i, null) } }
@@ -134,12 +139,13 @@ object DateLogic {
     private const val HOLD_MS = 60_000L
 
     /** The laptop's rows with the moved ones in their new places. A move is over once the laptop shows it, its row is gone, or a
-     *  minute has passed. One he put off must show its new day too: two days can share a heading ("This week"). */
+     *  minute has passed. One he put off must show its new day too: two days can share a heading ("This week"). With no day, the
+     *  laptop may still name one, since it comes back when it is due. */
     fun <T> placed(sent: List<T>, moved: MutableMap<String, Move>, now: Long, heading: (T) -> String, apply: (T, Move) -> T,
                    version: (T) -> String = { "" }, again: (T) -> String = { "" }, row: (T) -> TodayLogic.Row): List<T> {
         moved.entries.removeAll { (key, m) ->
             val there = sent.firstOrNull { row(it).key == key }
-            there == null || now - m.at > HOLD_MS || m.version.isNotEmpty() && version(there) != m.version || heading(there) == m.heading && row(there).tier == TodayLogic.Tier.of(m.tier) && (m.why.isEmpty() || again(there) == m.date)
+            there == null || now - m.at > HOLD_MS || m.version.isNotEmpty() && version(there) != m.version || heading(there) == m.heading && row(there).tier == TodayLogic.Tier.of(m.tier) && (m.why.isEmpty() || m.date.isEmpty() || again(there) == m.date)
         }
         if (moved.isEmpty()) return sent
         val (going, rest) = sent.partition { row(it).key in moved }

@@ -29,7 +29,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         /** Which page it is, so a message finds the same one after the screen is built again. */
         val page: String
         /** This tap finished the item, so it leaves its page now. */
-        fun left(i: TodayItem)
+        override fun left(i: TodayItem)
         /** This tap was on an open email that stays on its page: the email closes, and he is back at the list. */
         fun closed(i: TodayItem) {}
         /** He took it back before it went. */
@@ -69,8 +69,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         busy.add(tag)
         CardAnswers.buzz(where.anchor)
         val to = DateLogic.putOff(day, i.version, SystemClock.elapsedRealtime())
-        where.left(i)
-        DayPage.go(pages(), i, to)
+        DayPage.leave(pages(), where, i, to)
         val body = i.clearBody().put("version", i.version).put("date", day.date).put("key", i.key)
         if (sure) body.put("sure", true)
         sendDay(tag, body) { code, json ->
@@ -82,7 +81,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
                 DayPage.Reply.Ask -> { DayPage.back(pages(), i); sure(i, day, TodayApi.said(json)) }
                 is DayPage.Reply.No -> {
                     DayPage.back(pages(), i)
-                    here()?.where?.back(i, r.line)
+                    for (p in pages()) p.back(i, r.line)
                     LockedActivity.tell(r.line)
                 }
             }
@@ -94,7 +93,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         val yes = { (here() ?: this).putOff(i, day, sure = true) }
         val a = here()?.host
         if (a == null || !a.canShowDialog()) {
-            here()?.where?.back(i, "Not saved. $says")        // the line below can be gone before he is back, and this stays on the item
+            for (p in pages()) p.back(i, "Not saved. $says")        // the line below can be gone before he is back, and this stays on the item
             LockedActivity.tell(says, "Do it anyway", 10_000, yes)
             return
         }
@@ -104,7 +103,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
 
     private fun undoDay(i: TodayItem) {
         val tag = "${i.key} ${TodayLogic.LATER}"
-        if (!busy.add(tag)) return
+        if (saving(i)) return
+        busy.add(tag)
         sendDay(tag, JSONObject().put("id", i.key).put("key", i.key).put("undo", true)) { code, json ->
             if (code in 200..299) DayPage.back(pages(), i)
             LockedActivity.tell(if (code == 0) "The laptop didn't answer, so it may or may not be undone. Look at it again." else

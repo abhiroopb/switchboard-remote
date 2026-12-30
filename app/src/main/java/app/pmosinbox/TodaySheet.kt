@@ -176,7 +176,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override fun closed(i: TodayItem) = putAway(i.key)
         override fun undone(i: TodayItem) = undone(i.key)
         override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
-        override fun day(i: TodayItem, to: DateLogic.Move?) = tab.day(i, to)
+        override fun day(i: TodayItem, to: DateLogic.Move?) {
+            if (to != null) notes.remove(i.key)      // "Not saved" was about the try before this one
+            tab.day(i, to)
+        }
     })
     private val mail = MailPane(host)
     private var secure = false

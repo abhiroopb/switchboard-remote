@@ -55,17 +55,42 @@ class LaterDayTest {
         assertTrue(moved.isEmpty())
     }
 
+    @Test fun withNoDayTheLaptopsLineShowsEvenWhenItNamesTheDueDay() {
+        data class Q(val again: String, val why: String)
+        val moved = mutableMapOf("p" to DateLogic.putOff(day("No date", "", "No date"), "v1", 0L))
+        val shown = DateLogic.placed(listOf(Q("2031-03-20", "It comes back when it's due.")), moved, 100L, { "No date" }, { i, m -> i.copy(why = m.why) },
+            { "v1" }, { it.again }) { TodayLogic.Row("p", TodayLogic.Tier.LATER, "p", "") }.single().why
+        assertEquals("It comes back when it's due.", shown)
+        assertTrue(moved.isEmpty())
+    }
+
+    /** One by one, as TodaySheet drives it: the row leaves the steps (`follow`), and then his tap is told (`answered`). */
+    @Test fun oneByOneCountsOnAsHePutsStepsOff() {
+        val steps = mutableListOf("a", "b", "c", "d")
+        val walk = TodayLogic.Walk(steps.toList())
+        val seen = ArrayList<String>()
+        for (k in listOf("a", "b", "c")) {
+            steps.remove(k)
+            walk.sync(steps.toList(), emptySet())
+            walk.finish(k)
+            walk.sync(steps.toList(), emptySet())
+            seen.add("${walk.at} ${walk.place}")
+        }
+        assertEquals(listOf("b 2 of 4", "c 3 of 4", "d 4 of 4"), seen)
+    }
+
     /** A page that writes down what it is told, in order. */
     private class Page(val name: String, val log: MutableList<String>) : DayPage<String> {
         override fun undone(i: String) { log.add("$name undone $i") }
         override fun day(i: String, to: DateLogic.Move?) { log.add("$name ${to?.date ?: "back"} $i") }
+        override fun left(i: String) { log.add("$name left $i") }
     }
 
     @Test fun aDayPickedOnOnePageShowsOnAllAndUndoIsKnownBeforeTheDrawing() {
         val log = ArrayList<String>()
         val pages = listOf(Page("today", log), Page("mail", log))
-        DayPage.go(pages, "a", DateLogic.putOff(day("", "2031-03-07"), "v1", 0L))
-        assertEquals(listOf("today 2031-03-07 a", "mail 2031-03-07 a"), log)
+        DayPage.leave(pages, pages[1], "a", DateLogic.putOff(day("", "2031-03-07"), "v1", 0L))
+        assertEquals("the row moves before his page goes on", listOf("today 2031-03-07 a", "mail 2031-03-07 a", "mail left a"), log)
         log.clear()
         DayPage.back(pages, "a")
         assertEquals(listOf("today undone a", "today back a", "mail undone a", "mail back a"), log)
