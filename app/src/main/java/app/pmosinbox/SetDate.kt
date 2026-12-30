@@ -49,8 +49,8 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun save(i: TodayItem, date: String, day: DateLogic.Day?) {
         if (!busy.add(i.key)) return
-        if (day != null) moved[i.key] = move(date, day.tier, day.heading)
-        send(i, i.clearBody().put("version", i.version).put("date", date)) { got ->
+        val mine = day?.let { move(date, it.tier, it.heading) }?.also { moved[i.key] = it }
+        send(i, i.clearBody().put("version", i.version).put("date", date), mine) { got ->
             // A day from the calendar has its heading in the answer, and so does one the laptop places elsewhere.
             moved[i.key] = move(date, got.optString("tier", "later"), got.optString("heading"))
             val back = got.optJSONObject("undo")
@@ -63,14 +63,16 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
     private fun undo(i: TodayItem, back: JSONObject) {
         if (!busy.add(i.key)) return
         val before = moved[i.key]
-        moved[i.key] = move(back.optString("date"), "later", i.heading)
+        val mine = move(back.optString("date"), "later", i.heading).also { moved[i.key] = it }
         val body = JSONObject().put("id", i.key).put("date", back.optString("date")).put("aside", back.optBoolean("aside")).put("undo", true)
-        send(i, TodayApi.undoing(body, TodayApi.receipt(back)), before) { got ->
+        send(i, TodayApi.undoing(body, TodayApi.receipt(back)), mine, before) { got ->
             host.snack(tab.anchor, TodayApi.said(got)) }
         tab.moved()
     }
 
-    private fun send(i: TodayItem, body: JSONObject, before: DateLogic.Move? = null, done: (JSONObject) -> Unit) {
+    /** `mine`: where this tap moved the row. Not saved, the row goes back to `before`, unless a later tap has moved it since. */
+    private fun send(i: TodayItem, body: JSONObject, mine: DateLogic.Move?, before: DateLogic.Move? = null, done: (JSONObject) -> Unit) {
+        val undoing = body.optBoolean("undo")
         val tap = CardAnswers.now(host)
         body.put("key", i.key).put("client_id", TodayTab.newId())
         Thread {
@@ -80,9 +82,11 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
                 if (host.isDestroyed) return@runOnUiThread
                 if (code in 200..299) done(json)
                 else {
-                    if (before == null) moved.remove(i.key) else moved[i.key] = before
+                    if (mine != null && moved[i.key] === mine) { if (before == null) moved.remove(i.key) else moved[i.key] = before }
                     // With no answer it may have been saved: the list that comes next says which.
-                    host.snack(tab.anchor, if (code == 0) "The laptop didn't answer. Look at the row again before you set the date." else
+                    if (undoing) host.snack(tab.anchor, if (code == 0) "The laptop didn't answer, so it may or may not be undone. Look at it again." else
+                        TodayApi.said(json).ifBlank { "Not undone. Try again." })
+                    else host.snack(tab.anchor, if (code == 0) "The laptop didn't answer. Look at the row again before you set the date." else
                         "Not saved. " + TodayApi.said(json).ifBlank { "Try again." })
                 }
                 tab.moved()

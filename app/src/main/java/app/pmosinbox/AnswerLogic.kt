@@ -46,7 +46,7 @@ object AnswerLogic {
 
     /** Every route an approval can go by, and Got it or Done on a Today item, which may wait on the phone for days. The
      *  laptop reads the tap time on these. */
-    val TIMED = setOf("/api/inbox/answer", "/api/inbox/act", "/api/today/action", "/api/today/clear", "/api/today/date")
+    val TIMED = setOf("/api/inbox/answer", "/api/inbox/act", "/api/today/action", "/api/today/clear", "/api/today/date", "/api/today/later")
 
     /** A pick made on a notification older than this is dropped, and the card opens instead. */
     const val PICK_MAX_MS = 120_000L

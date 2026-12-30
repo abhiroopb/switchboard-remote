@@ -78,7 +78,12 @@ object TodayPreview {
     /** The last save on each item, as the laptop names it: an Undo that came with an older one is refused. */
     private val receipts = HashMap<String, String>()
     private var saves = 0
+    private val before = HashMap<String, String>()
     private fun saved(id: String): String = "save${++saves}".also { receipts[id] = it }
+    /** Keeps `day` for this item, and what it had, for Undo. */
+    private fun keep(days: HashMap<String, String>, id: String, day: String) { val had = days[id]; if (had == null) before.remove(id) else before[id] = had; days[id] = day }
+    /** As the laptop does: the day before is back, or none, and this save's Undo is used up. */
+    private fun undo(days: HashMap<String, String>, id: String) { val had = before.remove(id); if (had == null) days.remove(id) else days[id] = had; receipts.remove(id) }
     private val STALE get() = 409 to JSONObject().put("ok", false).put("message", "It has changed since, so the day stays as it is.")
 
     @Synchronized fun post(app: Context, path: String, body: JSONObject): Pair<Int, JSONObject> {
@@ -88,24 +93,24 @@ object TodayPreview {
             SetDate.PATH -> {
                 val d = body.optString("date")
                 if (body.optBoolean("undo") && body.optString("receipt") != receipts[id]) return STALE
-                if (d.isEmpty()) dated.remove(id) else dated[id] = d
+                if (body.optBoolean("undo")) undo(dated, id) else keep(dated, id, d)
                 version++
                 val under = if (d.isEmpty()) "" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now())
                 200 to JSONObject().put("ok", true).put("message", if (d.isEmpty()) "The date is off again." else "It's under $under.").put("tier", "later").put("heading", under)
                     .apply { if (!body.optBoolean("undo")) put("undo", JSONObject().put("date", "").put("aside", false).put("receipt", saved(id))) }
             }
             TodayApi.LATER -> {
-                Thread.sleep(400)
+                Thread.sleep(if (v == "slowsave") 3_000 else 400)       // time to tap the first Undo while a second day is on its way
                 val d = body.optString("date")
                 val card = all().firstOrNull { it.optString("key") == id }
                 val due = TodayApi.time(card?.optString("due_at").orEmpty())
                 if (body.optBoolean("undo") && body.optString("receipt") != receipts[id]) return STALE
-                if (body.optBoolean("undo")) { again.remove(id); version++; return 200 to JSONObject().put("ok", true).put("message", "It's back where it was.") }
+                if (body.optBoolean("undo")) { undo(again, id); version++; return 200 to JSONObject().put("ok", true).put("message", "It's back where it was.") }
                 if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one.")
                 if (card?.optString("tier") == "urgent") return 409 to JSONObject().put("ok", false).put("message", "It's urgent, so it stays on Today.")
                 if (d.isNotEmpty() && due > 0 && TodayApi.time(DateLogic.endOf(d, ZoneId.systemDefault())) > due && !body.optBoolean("sure"))
                     return 409 to JSONObject().put("ok", false).put("confirm", true).put("message", "It's due before ${DateLogic.said(d)}. See it again then anyway?")
-                again[id] = d
+                keep(again, id, d)
                 version++
                 200 to JSONObject().put("ok", true).put("tier", "later").put("heading", if (d.isEmpty()) "No date" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now()))
                     .put("message", if (d.isEmpty()) "It's in Later, with no date." else "You'll see this again ${DateLogic.said(d)}.").put("undo", "undo-day").put("undo_label", "Undo").put("receipt", saved(id))

@@ -79,6 +79,8 @@ class SetDateTest {
     @Test fun aDateHeSetCarriesTheTapsAge() {
         val tap = AnswerLogic.Tap(1000L, 500L, 3)
         assertEquals(mapOf("tapped_at" to 1000L, "tap_age_ms" to 200L), AnswerLogic.times(SetDate.PATH, tap, 700L, 3))
+        assertEquals("a day to see it again too, or a late one could replace a newer one",
+            mapOf("tapped_at" to 1000L, "tap_age_ms" to 200L), AnswerLogic.times(TodayApi.LATER, tap, 700L, 3))
     }
 
     private fun b(id: String, label: String = id) = TodayLogic.Button(id, label)
