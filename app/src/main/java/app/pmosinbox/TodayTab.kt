@@ -194,6 +194,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     override fun hidden() {
+        sheet.pauseDraftDetails()
         if (showing) hiddenAt = System.currentTimeMillis()
         showing = false
         scroller.rest()
@@ -293,8 +294,10 @@ class TodayTab(private val host: MainActivity) : Tab {
             // The laptop's own list is out of date (its rebuild is running): it draws, and its buttons wait for the next.
             savedOnly = FirstLogic.saved(unchanged = false, here = false, sent = json.optBoolean("stale"))
             if (savedOnly) TodayApi.time(json.optString("stale_at")).takeIf { it > 0 }?.let { listAt = it }
+            val changed = json.optString("version") != last?.optString("version") ||
+                json.optString("tag") != last?.optString("tag")
             take(json)
-            draw()
+            draw(changedList = !savedOnly && changed)
             save(json)
             val v = json.optString("version")
             if (face == Face.HANDLED && v != handledFor) {
@@ -451,8 +454,11 @@ class TodayTab(private val host: MainActivity) : Tab {
         return true
     }
 
-    private fun draw() {
-        if (face == Face.TODAY && scroller.hold()) return
+    private fun draw(changedList: Boolean = false) {
+        if (face == Face.TODAY && scroller.hold()) {
+            if (changedList) sheet.follow(changedList = true, draftOnly = true)
+            return
+        }
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
         if (face == Face.WORKING) workingLazy.value.draw()
@@ -461,7 +467,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (face != Face.TODAY) {   // the page itself is drawn, and its finish played, when he is back on it
             drawState()
             if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, live(TodayLogic.Tier.URGENT).size + live(TodayLogic.Tier.TODO).size)
-            sheet.follow()
+            sheet.follow(changedList)
             return
         }
         val y = scroller.scrollY
@@ -490,7 +496,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, urgent + sections[1].second.size)
         pinned = null
         scroller.post { scroller.scrollTo(0, y); follow() }
-        sheet.follow()
+        sheet.follow(changedList)
         FirstScreen.mark(list, "list saved=$savedOnly")
     }
 
@@ -920,6 +926,12 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Opens any item in the sheet, one from the Handled screen included. */
     fun openItem(item: TodayItem) = sheet.open(item)
+
+    val onHandled: Boolean get() = face == Face.HANDLED
+
+    fun handledRowsLoaded(rows: List<TodayItem>, firstPage: Boolean) {
+        if (onHandled) sheet.followHandled(rows, firstPage)
+    }
 
     fun ask() = poller.now()
     /** The last request got no answer: what he does now is held or tried, never told to wait for the list. */

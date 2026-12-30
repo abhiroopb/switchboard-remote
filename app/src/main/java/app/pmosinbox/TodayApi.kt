@@ -28,6 +28,8 @@ object TodayApi {
     fun list(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
     fun words(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }.filter { it.isNotEmpty() }
 
+    fun draftRefs(card: JSONObject): List<String> = words(card.optJSONObject("drafts")?.optJSONArray("refs"))
+
     fun time(iso: String): Long = WorkersLogic.instant(iso)?.toEpochMilli() ?: 0L
 }
 
@@ -45,6 +47,10 @@ class TodayItem(val json: JSONObject) {
     val message: String = json.optString("message")
     val source: String = json.optString("source").ifBlank { "Message" }
     val lite: Boolean = json.optBoolean("lite")
+    val handled: Boolean = json.optString("tier") == TodayLogic.Tier.HANDLED.id
+    val draftRefs: List<String> = TodayApi.draftRefs(json)
+    val draftPrivacy = TodayLogic.DraftPrivacy(TodayApi.words(json.optJSONArray("holds")).toSet(),
+        json.optString("type"), json.optBoolean("sensitive"))
     /** True when the Inbox's own routes take its answer. */
     val inbox: Boolean = json.optString("answer_with", "inbox") != "today"
     val media: List<CardMedia.Media> = CardMedia.parse(json)
@@ -118,7 +124,7 @@ class TodayItem(val json: JSONObject) {
     /** The choices under its open email, and what waits behind More: both the laptop's own pick (today_actions.with_bar). Empty
      *  from an older laptop. */
     val bar: List<TodayLogic.Button> = TodayLogic.bar(sent("bar"))
-    val more: List<TodayLogic.Button> = TodayLogic.bar(sent("more"))
+    val more: List<TodayLogic.Button> = TodayLogic.bar(sent("more")).filter { !(canLater && it.id == TodayLogic.LATER) }   // the card has its own
     /** The days "Set a date" offers, on a row under No date. The laptop's, like the headings. */
     val dates: List<DateLogic.Day> = TodayApi.list(json.optJSONArray("dates")).map { DateLogic.Day(it.optString("label"), it.optString("date"), it.optString("tier"), it.optString("heading")) }
         .filter { it.label.isNotBlank() && it.date.isNotBlank() }

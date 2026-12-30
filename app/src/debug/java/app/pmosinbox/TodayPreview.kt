@@ -33,7 +33,7 @@ object TodayPreview {
         if (path.startsWith("/api/today/item")) {
             val key = java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8")
             val card = (if (v == "look") look() else all()).firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
-            return JSONObject().put("ok", true).put("card", card.apply { remove("lite"); put("details", LONG) })
+            return JSONObject().put("ok", true).put("card", headed(card).apply { remove("lite"); put("details", LONG) })
         }
         if (path.startsWith("/api/today/bar")) {
             Thread.sleep(700)
@@ -55,7 +55,7 @@ object TodayPreview {
         val many = if (v == "many") (1..12).map { card("t:shelf$it", "later", "todo", "📚", "Pick shelf $it for the hallway", "You set this aside.", "It fits the wall.") } else emptyList()
         val left = ((if (v == "look") look() else all()) + many).filter { i ->
             val tier = i.optString("tier")
-            i.optString("key") !in gone && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
+            i.optString("key") !in gone && (i.optString("key") != "n:dates" || v == "draft") && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
                 "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved", "guards" -> i.optString("key").startsWith("m:")
                 else -> !i.optString("key").startsWith("m:") && i.optString("key") != "q:code" }
         }
@@ -66,7 +66,7 @@ object TodayPreview {
             day("Next week", now.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY))),
             JSONObject().put("label", "No date").put("date", "").put("tier", "later").put("heading", "No date")))
             .put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
-            .put("items", JSONArray(left.map { headed(barred(it)) }.sortedBy { i -> if (i.optString("tier") != "later") 0L else if (i.optString("due_at").isEmpty()) 1L else 2L + TodayApi.time(i.optString("due_at")) }))
+            .put("items", JSONArray(left.map { undrafted(headed(barred(it))) }.sortedBy { i -> if (i.optString("tier") != "later") 0L else if (i.optString("due_at").isEmpty()) 1L else 2L + TodayApi.time(i.optString("due_at")) }))
             .put("next", JSONObject().put("title", "Call with Ana Ribeiro").put("emoji", "📞").put("at", ZonedDateTime.now().plusMinutes(64).toInstant().toString()))
         if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
         if (v == "refused") out.put("answers", JSONArray().put(JSONObject().put("id", "j9").put("state", "failed")
@@ -203,6 +203,14 @@ object TodayPreview {
             .put("type", "order").put("message", "msg:gmail:preview6").put("source", "Email").put("answer_with", "today")
             .put("work", JSONObject().put("state", "failed").put("left", list0("Find the drop-off nearest the station")).put("at", at(0, 1)))
             .put("buttons", list(btn("again", "Try again"), btn("else", "Something else", "What should happen with this?"))),
+        card("n:dates", "read", "nudge", "✉️", "Leo Park asks which week suits the storage move", "A reply is written. Read it here.",
+            "2 replies are written. Nothing was sent.", next = "Pick the one you want, or say what should change. Nothing goes out until you approve the exact text.")
+            .put("type", "conversation").put("message", "msg:gmail:preview7").put("source", "Email").put("answer_with", "today").put("person", "Leo Park")
+            .put("drafts", JSONObject().put("refs", list0("1-0a1b2c3d", "2-4e5f6a7b")).put("picked", false))
+            .apply { getJSONObject("brief").put("verbatim", "Draft 1\n\nTo: leo@example.com\n\n" + (1..14).joinToString("\n\n") { "Line $it of the first reply. The second week works, and the van is free that Tuesday." } +
+                "\n\n\nDraft 2\n\nTo: leo@example.com\n\nHi Leo\n\nThe first week is better for me.") }
+            .put("buttons", list(btn("use-1-0a1b2c3d", "Use draft 1"), btn("use-2-4e5f6a7b", "Use draft 2"), btn("change-reply", "Change the reply", "What should change?"), btn("else", "Something else", "What should happen with this?")))
+            .put("more", list(btn("later", "Save for later"))),
         card("n:day", "read", "nudges-did", "📬", "Nudges filed 6 emails", "Since this morning", "Four receipts and two newsletters.")
             .put("buttons", list(btn("else", "Something else", "What should happen with these?"))),
         card("d:garden", "read", "report", "🌱", "The watering plan for the rainy week is ready", "Finished overnight", "The back beds skip two days, and the timer is already set.")
@@ -233,6 +241,12 @@ object TodayPreview {
     private val dated = HashMap<String, String>()
     /** What he put off here, and the day he sees it again ("" for no date). */
     private val again = HashMap<String, String>()
+    /** The list never has a draft's words. They come when he opens it, as today_api._lite_drafts has it. */
+    private fun undrafted(i: JSONObject): JSONObject {
+        if (i.has("drafts")) i.put("lite", true).optJSONObject("brief")?.put("verbatim", "")
+        return i
+    }
+
     private fun headed(i: JSONObject): JSONObject {
         val back = again[i.optString("key")]
         if (back != null) return i.put("tier", "later").put("put_off", true).put("again", back).put("can_later", true).put("version", "v1-$back")

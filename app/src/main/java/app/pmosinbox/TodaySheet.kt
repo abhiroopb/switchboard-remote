@@ -37,7 +37,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
             if (leaving) return true
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { deaf = android.os.SystemClock.uptimeMillis() < settled; touching = true }
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    deaf = android.os.SystemClock.uptimeMillis() < settled
+                    touching = true
+                    if (!deaf) readTo = null      // where he goes from here is his own
+                }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                     touching = false
                     if (owed) postDelayed({ if (owed && !touching) remark() }, 50)     // after the tap, which Android posts too
@@ -162,6 +166,14 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val wholeFace = HashMap<String, String>()
     private val fetching = HashSet<String>()
     private val wholeFailed = HashSet<String>()
+    // A newer list may omit a previously seen draft. Its card still needs an on-open check.
+    private val draftKeys = HashSet<String>()
+    private val draftDetails = TodayLogic.DraftDetails<JSONObject>()
+    private var draftWords: View? = null
+    /** The card as drawn has the draft's words in it. */
+    private var worded = false
+    /** How far down he had read, while those words are being checked again. The card is shorter without them. */
+    private var readTo: Int? = null
     private val folds = HashSet<String>()
     /** Answers he took back since the last list, for One by one. */
     private val undone = HashSet<String>()
@@ -221,6 +233,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun show(i: TodayItem, rise: Boolean = false) {
         if (item?.key != i.key) { host.alerts.other(); settle(); park(); asking = (parked.remove(i.key) ?: savedAsk(i))?.let { i.key to it }; wholeFailed.remove(i.key) }
         if (item?.key != i.key) { still(); heldBuild = false; scroll?.rest() }
+        resetDraftDetails()
         item = i
         view.visibility = View.VISIBLE
         host.sheetUp(true)
@@ -239,6 +252,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         heldBuild = false
         item?.let { notes.remove(it.key) }
         item = null
+        resetDraftDetails()
         walk = null
         park()
         asking = null
@@ -263,8 +277,33 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         secure = on
     }
 
+    private fun resetDraftDetails() {
+        draftDetails.reset()
+        // A gesture can put off rebuilding the sheet. Stop showing the old preview immediately.
+        draftWords?.visibility = View.INVISIBLE
+        draftWords = null
+    }
+
+    fun pauseDraftDetails() {
+        draftDetails.pause()
+        if (item?.let(::hasDraft) == true) {
+            scroll?.rest()      // taken off the screen while it moved, it would hold up the drawing when he is back
+            panel.removeAllViews()
+        }
+        draftWords = null
+    }
+
     /** The tab is back on screen, or has left it. */
-    fun screen(on: Boolean) { guard(on && item?.private == true); host.sheetUp(on && item != null) }
+    fun screen(on: Boolean) {
+        if (!on) pauseDraftDetails()
+        guard(on && item?.private == true)
+        host.sheetUp(on && item != null)
+        if (on && draftDetails.resume()) {
+            val i = item?.takeIf(::hasDraft) ?: return
+            build()
+            fetchWhole(i)
+        }
+    }
 
     /** Answered from here (or put off): the next one, or back to the page. */
     fun answered(key: String) {
@@ -294,16 +333,36 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     fun note(key: String, text: String) { notes[key] = text }
 
     /** A refused answer may have changed what the card says, so its whole copy is fetched again. */
-    fun forget(key: String) { whole.remove(key); wholeFailed.remove(key) }
+    fun forget(key: String) {
+        whole.remove(key)
+        wholeFailed.remove(key)
+        val i = item?.takeIf { it.key == key && hasDraft(it) } ?: return
+        resetDraftDetails()
+        build()
+        fetchWhole(i)
+    }
 
     fun redraw() { if (item != null) build() }
 
     /** The laptop answered: a full text that failed to load gets another try. */
-    fun reached() { val i = item ?: return; mail.reached(); if (wholeFailed.remove(i.key)) { fetchWhole(i); build() } }
+    fun reached() {
+        val i = item ?: return
+        mail.reached()
+        val retry = if (hasDraft(i)) draftDetails.retry() else wholeFailed.remove(i.key)
+        if (retry) { fetchWhole(i); build() }
+    }
 
     /** The page has a new list: keep the open item true to it, and never take away one he is typing on. */
-    fun follow() {
+    fun follow(changedList: Boolean = false, draftOnly: Boolean = false) {
         val cur = item ?: return
+        if (draftOnly && !hasDraft(cur)) return
+        // The server can change disclosure without changing the list row's visible fields.
+        val refreshDraft = changedList && hasDraft(cur)
+        if (tab.onHandled && cur.handled && hasDraft(cur)) {
+            // The Handled page may already have a newer row than the shorter Today list.
+            if (refreshDraft) followRow(cur, cur, refreshDraft = true) else remark()
+            return
+        }
         val now = tab.find(cur.key)?.takeIf { it.open || it.briefing || cur.row.tier == TodayLogic.Tier.HANDLED } ?: tab.successor(cur.key) ?: tab.find(cur.key)
         if (now != null && now.key != cur.key) { walk?.replace(cur.key, now.key); becomes(cur, now); return }
         val typing = composers[cur.key]?.box?.let { it.hasFocus() && it.text.isNotBlank() } == true
@@ -319,16 +378,37 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             }
         }
         if (now == null) {
-            if (cur.row.step && notes[cur.key] == null && cur.key !in tab.answers.pending) {
-                notes[cur.key] = if (cur.typed) InboxTab.SETTLED else "This one is closed now. Nothing more is needed from you."
-                build()
-            }
+            if (refreshDraft) { resetDraftDetails(); settle() }
+            val settled = cur.row.step && notes[cur.key] == null && cur.key !in tab.answers.pending
+            if (settled) notes[cur.key] = if (cur.typed) InboxTab.SETTLED else "This one is closed now. Nothing more is needed from you."
+            if (refreshDraft || settled) build()
+            if (refreshDraft) fetchWhole(cur)
             return
         }
-        val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed && CardAnswers.face(now.json) == CardAnswers.face(cur.json)
+        followRow(cur, now, refreshDraft)
+    }
+
+    /** A page reload can refresh an open draft from deeper in Handled than the Today list reaches. */
+    fun followHandled(rows: List<TodayItem>, firstPage: Boolean) {
+        val cur = item?.takeIf { it.handled } ?: return
+        val now = rows.firstOrNull { it.key == cur.key && it.handled }
+        if (!hasDraft(cur) && now?.let(::hasDraft) != true) return
+        if (now != null) followRow(cur, now, refreshDraft = true)
+        else if (firstPage) followRow(cur, cur, refreshDraft = true)
+    }
+
+    private fun followRow(cur: TodayItem, now: TodayItem, refreshDraft: Boolean) {
+        val sameDraft = now.draftRefs == cur.draftRefs &&
+            (!(hasDraft(cur) || hasDraft(now)) || now.draftPrivacy == cur.draftPrivacy)
+        val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed &&
+            CardAnswers.face(now.json) == CardAnswers.face(cur.json) && sameDraft
         item = now
-        if (!same) { settle(); build(); fetchWhole(now) }     // new words or buttons: a tap on its way was for the old ones
-        else remark()            // only the mark on a button changed, so his tap is still good
+        if (!same || refreshDraft) {
+            resetDraftDetails()
+            settle()   // a change in the text can move a button under his finger
+            build()
+            fetchWhole(now)
+        } else remark()   // only the mark on a button changed, so his tap is still good
     }
 
     /** A newer message took the open item's place. The sheet moves to it with what he typed, and says so. */
@@ -339,6 +419,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val ask = asking?.takeIf { it.first == cur.key }?.second?.let { a -> now.buttons.firstOrNull { it.id == a.id } }
         old?.box?.setText("")
         settle()
+        resetDraftDetails()
         item = now
         asking = ask?.let { now.key to it }
         saveAsk(cur.key, null)
@@ -354,33 +435,65 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun stands(i: TodayItem) = AnswerLogic.wholeStands(whole[i.key]?.optString("version"), i.version, wholeFace[i.key], CardAnswers.face(i.json))
 
+    private fun hasDraft(i: TodayItem) = i.draftRefs.isNotEmpty() || i.key in draftKeys
+
     /** The item with its cut text made whole. What the Today list says about it (its section, why, buttons) stays. */
     private fun full(i: TodayItem): TodayItem {
-        val w = whole[i.key]?.takeIf { stands(i) } ?: return i
+        val draft = hasDraft(i)
+        val w = if (draft) draftDetails.card else whole[i.key]?.takeIf { stands(i) }
+        if (!draft && w == null) return i
         val out = JSONObject(i.json.toString())
-        for (f in WHOLE_FIELDS) if (w.has(f)) out.put(f, w.get(f))
-        out.remove("lite")
+        if (draft) {
+            // An older list or a saved Handled row can still contain the draft.
+            out.optJSONObject("brief")?.remove("verbatim")
+        }
+        if (w == null) {
+            out.put("lite", true)
+        } else {
+            for (f in WHOLE_FIELDS) if (w.has(f)) out.put(f, w.get(f))
+            out.remove("lite")
+        }
         return TodayItem(out)
     }
 
     private fun fetchWhole(i: TodayItem) {
-        if (!i.lite || i.key in fetching || i.key in wholeFailed || stands(i)) return
-        fetching.add(i.key)
-        wholeFace[i.key] = CardAnswers.face(i.json)
+        val draft = hasDraft(i)
+        val request = if (draft) {
+            draftKeys.add(i.key)
+            draftDetails.begin(i.version, i.draftRefs) ?: return
+        } else {
+            if (!i.lite || i.key in fetching || i.key in wholeFailed || stands(i)) return
+            fetching.add(i.key)
+            wholeFace[i.key] = CardAnswers.face(i.json)
+            null
+        }
         Thread {
             fun card(path: String) = try { host.api.getJson(path, timeoutS = 20).optJSONObject("card")?.takeIf { it.optString("key") == i.key } } catch (e: Exception) { null }
-            // An Inbox card by the Inbox's own route first: that one carries a refused answer's reason at once.
-            val got = ((if (i.inbox) card(InboxCache.cardPath(i.key)) else null) ?: card(TodayApi.item(i.key))?.takeIf { !it.optBoolean("lite") })
+            // Only Today checks whether a draft can be shown. Other Inbox cards still get their refusal reason first.
+            val inboxCard = if (!draft && i.inbox) card(InboxCache.cardPath(i.key)) else null
+            val got = (inboxCard ?: card(TodayApi.item(i.key))?.takeIf { !it.optBoolean("lite") })
                 // Options from another version are never shown under this one, where a tap would pass as current.
-                ?.takeIf { i.options.isEmpty() || it.optString("version") == i.version }
+                ?.takeIf { draft || i.options.isEmpty() || it.optString("version") == i.version }
             host.runOnUiThread {
-                fetching.remove(i.key)
-                // One card may stand for several reports and carry a version of its own, so the copy takes the list's.
-                if (got != null) whole[i.key] = got.put("version", i.version) else wholeFailed.add(i.key)
+                val refs = got?.let(TodayApi::draftRefs).orEmpty()
+                val loaded = if (request != null) {
+                    // Draft words must describe the same choices as the still-visible list buttons.
+                    if (!draftDetails.finish(request, got, got?.optString("version"), refs)) return@runOnUiThread
+                    draftDetails.card != null
+                } else {
+                    fetching.remove(i.key)
+                    // A draft may have appeared since the ordinary list row was built.
+                    if (refs.isNotEmpty()) draftKeys.add(i.key)
+                    if (!hasDraft(i)) {
+                        // One card may stand for several reports and carry a version of its own.
+                        if (got != null) whole[i.key] = got.put("version", i.version) else wholeFailed.add(i.key)
+                    }
+                    got != null
+                }
                 val cur = item?.takeIf { it.key == i.key } ?: return@runOnUiThread
                 if (cur.version != i.version) wholeFailed.remove(i.key)
                 fetchWhole(cur)   // the card changed while its text was on the way: once more, for the new one
-                if (got != null) settle()    // the longer text can move a button under his finger
+                if (loaded) settle()    // the longer text can move a button under his finger
                 build()
             }
         }.start()
@@ -406,10 +519,15 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         marked = marks(i)
         guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
         val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
-        val y = scroll?.scrollY?.takeIf { panel.tag == i.key } ?: 0
+        val same = panel.tag == i.key
+        if (!same) readTo = null else if (worded) readTo = scroll?.scrollY
+        val y = if (same) readTo ?: scroll?.scrollY ?: 0 else 0
+        worded = hasDraft(i) && draftDetails.card != null
+        if (worded || !hasDraft(i)) readTo = null
         val before = composers[i.key]
         val focused = before?.box?.hasFocus() == true
         panel.removeAllViews()
+        draftWords = null
         panel.tag = i.key
         panel.background = TodayLook.part(host, skin.sheet, 28f, 0f)
         panel.addView(top(i, tone))
@@ -527,8 +645,12 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val brief = i.brief?.let { b -> if (i.message.isEmpty()) b else b.copy(summary = say(b.summary), happened = b.happened.map { say(it) },
             next = say(b.next), verbatim = say(b.verbatim), details = say(b.details)) }
         if (brief != null) {
-            if (brief.hasTop) box.addView(BriefCard.build<Unit>(host, pal, brief.copy(title = "", details = ""), scale, { host.openLink(it) },
-                showTitle = false, foldKey = i.key, openFolds = folds), TodayLook.wide(Ui.dp(host, 12)))
+            if (brief.hasTop) {
+                val top = BriefCard.build<Unit>(host, pal, brief.copy(title = "", details = ""), scale, { host.openLink(it) },
+                    showTitle = false, foldKey = i.key, openFolds = folds)
+                if (hasDraft(i) && brief.verbatim.isNotBlank()) draftWords = top
+                box.addView(top, TodayLook.wide(Ui.dp(host, 12)))
+            }
         } else {
             val sit = i.json.optString("situation").ifBlank { i.json.optString("summary") }
             if (sit.isNotBlank() && sit.replace("**", "").trim() != i.title) box.addView(MdView.of(host, pal, say(sit), { l -> host.openLink(l) }) { md(it, 17f) }, TodayLook.wide(Ui.dp(host, 8)))
@@ -568,13 +690,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Above any choice: the text here is short, or still on its way. */
     private fun cut(i: TodayItem, box: LinearLayout) {
         if (!i.lite) return
-        val failed = i.key in wholeFailed
+        val failed = if (hasDraft(i)) draftDetails.failed else i.key in wholeFailed
         box.addView(Ui.text(host, InboxCache.wholeLine(failed), 15f * scale, if (failed) skin.accent else quiet, bold = failed).apply {
             setPadding(0, Ui.dp(host, 8), 0, 0)
             if (failed) {
                 minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL
                 ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
-                setOnClickListener { wholeFailed.remove(i.key); fetchWhole(i); build() }
+                setOnClickListener { reached() }
             }
         })
     }

@@ -21,6 +21,56 @@ object TodayLogic {
      *  it last said no. */
     fun askAgain(saidAt: Long, now: Long): Boolean = saidAt == 0L || now - saidAt > 30 * 60_000L
 
+    data class DraftPrivacy(val holds: Set<String>, val type: String, val sensitive: Boolean)
+
+    /** Details of the current draft sheet opening. A reply from an earlier opening cannot fill this one. */
+    class DraftDetails<T : Any> {
+        class Request internal constructor(val version: String, val refs: List<String>)
+
+        private var paused = false
+        private var pending: Request? = null
+        var card: T? = null
+            private set
+        var failed: Boolean = false
+            private set
+
+        fun begin(version: String, refs: List<String>): Request? {
+            if (paused || pending != null || card != null || failed) return null
+            return Request(version, refs.toList()).also { pending = it }
+        }
+
+        fun finish(request: Request, result: T?, version: String?, refs: List<String>): Boolean {
+            if (pending !== request) return false
+            pending = null
+            card = result?.takeIf { !version.isNullOrBlank() && version == request.version && refs == request.refs }
+            failed = card == null
+            return true
+        }
+
+        fun pause() {
+            paused = true
+            reset()
+        }
+
+        fun resume(): Boolean {
+            if (!paused) return false
+            paused = false
+            return true
+        }
+
+        fun retry(): Boolean {
+            if (!failed) return false
+            failed = false
+            return true
+        }
+
+        fun reset() {
+            pending = null
+            card = null
+            failed = false
+        }
+    }
+
     /** What a tap on an option does. The laptop's `outcome` is one short sentence, so an approval shows the option's whole
      *  `body` instead: every term he agrees to is on the screen with its button. */
     fun does(name: String, outcome: String?, body: String, sentence: String, approval: Boolean): String {
