@@ -76,7 +76,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             when (val r = DayPage.reply(code, json.optBoolean("confirm"), TodayApi.said(json))) {
                 DayPage.Reply.Saved -> {
                     DayPage.go(pages(), i, to.copy(tier = json.optString("tier", to.tier), heading = json.optString("heading").ifBlank { to.heading }))
-                    LockedActivity.tell(TodayApi.said(json).ifBlank { to.why }, json.optString("undo_label").ifBlank { "Undo" }, 8000) { (here() ?: this).undoDay(i) }
+                    LockedActivity.tell(TodayApi.said(json).ifBlank { to.why }, json.optString("undo_label").ifBlank { "Undo" }, 8000) { (here() ?: this).undoDay(i, TodayApi.receipt(json)) }
                 }
                 DayPage.Reply.Ask -> { DayPage.back(pages(), i); sure(i, day, TodayApi.said(json)) }
                 is DayPage.Reply.No -> {
@@ -101,11 +101,12 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             .setPositiveButton("Do it anyway") { _, _ -> yes() }.setNegativeButton("Keep it here", null).create()).show()
     }
 
-    private fun undoDay(i: TodayItem) {
+    /** `receipt`: the save this Undo came with. He may have picked another day since, and that one stays. */
+    private fun undoDay(i: TodayItem, receipt: String) {
         val tag = "${i.key} ${TodayLogic.LATER}"
         if (saving(i)) return
         busy.add(tag)
-        sendDay(tag, JSONObject().put("id", i.key).put("key", i.key).put("undo", true)) { code, json ->
+        sendDay(tag, TodayApi.undoing(JSONObject().put("id", i.key).put("key", i.key).put("undo", true), receipt)) { code, json ->
             if (code in 200..299) DayPage.back(pages(), i)
             LockedActivity.tell(if (code == 0) "The laptop didn't answer, so it may or may not be undone. Look at it again." else
                 TodayApi.said(json).ifBlank { if (code in 200..299) "The day is off again." else "Not undone. Try again." })
@@ -151,7 +152,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
      * Any tap on an open email closes it (Abhi, Thu Dec 24 2026, of one he had checked off: "It didn't close
      * it"). On other cards only one that finishes the item does.
      */
-    fun run(i: TodayItem, b: TodayLogic.Button, text: String, undoing: Boolean = false, back: () -> Unit = {}) {
+    fun run(i: TodayItem, b: TodayLogic.Button, text: String, undoing: Boolean = false, receipt: String = "", back: () -> Unit = {}) {
         val tag = tag(i, b)
         val clears = b.id == TodayLogic.HANDLED
         val path = if (clears) TodayApi.CLEAR else TodayApi.ACTION
@@ -174,7 +175,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         body.put("key", i.key).put("client_id", TodayTab.newId())
         // The version he was looking at, so the laptop can refuse a tap on an item that changed. An undo is about what
         // was just done, and that changed the item.
-        if (!undoing) body.put("version", i.version)
+        if (undoing) TodayApi.undoing(body, receipt) else body.put("version", i.version)
         fun away(asked: Boolean) {
             when (TodayLogic.away(typed = text.isNotEmpty(), asked = asked)) {
                 TodayLogic.Away.HOLD -> if (SecretLook.says(text)) no(if (asked) "The laptop didn't answer, so it may or may not be done. Look again before you send it."
@@ -211,7 +212,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
                         // An error page too: queued, it would hold up everything behind it (code review).
                         code !in 200..299 -> no(said.ifBlank { "Not done (HTTP $code)." })
                         undo.id.isNotEmpty() -> LockedActivity.tell(said.ifBlank { "Done: ${b.label}." }, undo.label.take(24), 8000) {
-                            (here() ?: this).run(i, undo, "", undoing = true) }
+                            (here() ?: this).run(i, undo, "", undoing = true, receipt = TodayApi.receipt(json)) }
                         else -> LockedActivity.tell(said.ifBlank { "Done: ${b.label}." })
                     }
                     if (code in 200..299) {

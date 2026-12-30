@@ -64,7 +64,8 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
         if (!busy.add(i.key)) return
         val before = moved[i.key]
         moved[i.key] = move(back.optString("date"), "later", i.heading)
-        send(i, JSONObject().put("id", i.key).put("date", back.optString("date")).put("aside", back.optBoolean("aside")).put("undo", true), before) { got ->
+        val body = JSONObject().put("id", i.key).put("date", back.optString("date")).put("aside", back.optBoolean("aside")).put("undo", true)
+        send(i, TodayApi.undoing(body, TodayApi.receipt(back)), before) { got ->
             host.snack(tab.anchor, TodayApi.said(got)) }
         tab.moved()
     }

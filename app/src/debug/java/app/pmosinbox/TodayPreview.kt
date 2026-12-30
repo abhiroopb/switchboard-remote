@@ -75,23 +75,31 @@ object TodayPreview {
         return out
     }
 
+    /** The last save on each item, as the laptop names it: an Undo that came with an older one is refused. */
+    private val receipts = HashMap<String, String>()
+    private var saves = 0
+    private fun saved(id: String): String = "save${++saves}".also { receipts[id] = it }
+    private val STALE get() = 409 to JSONObject().put("ok", false).put("message", "It has changed since, so the day stays as it is.")
+
     @Synchronized fun post(app: Context, path: String, body: JSONObject): Pair<Int, JSONObject> {
         if (variant(app) == "offline") throw java.net.ConnectException("preview: no laptop")
         val id = body.optString("id")
         return when (path) {
             SetDate.PATH -> {
                 val d = body.optString("date")
+                if (body.optBoolean("undo") && body.optString("receipt") != receipts[id]) return STALE
                 if (d.isEmpty()) dated.remove(id) else dated[id] = d
                 version++
                 val under = if (d.isEmpty()) "" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now())
                 200 to JSONObject().put("ok", true).put("message", if (d.isEmpty()) "The date is off again." else "It's under $under.").put("tier", "later").put("heading", under)
-                    .apply { if (!body.optBoolean("undo")) put("undo", JSONObject().put("date", "").put("aside", false)) }
+                    .apply { if (!body.optBoolean("undo")) put("undo", JSONObject().put("date", "").put("aside", false).put("receipt", saved(id))) }
             }
             TodayApi.LATER -> {
                 Thread.sleep(400)
                 val d = body.optString("date")
                 val card = all().firstOrNull { it.optString("key") == id }
                 val due = TodayApi.time(card?.optString("due_at").orEmpty())
+                if (body.optBoolean("undo") && body.optString("receipt") != receipts[id]) return STALE
                 if (body.optBoolean("undo")) { again.remove(id); version++; return 200 to JSONObject().put("ok", true).put("message", "It's back where it was.") }
                 if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one.")
                 if (card?.optString("tier") == "urgent") return 409 to JSONObject().put("ok", false).put("message", "It's urgent, so it stays on Today.")
@@ -100,7 +108,7 @@ object TodayPreview {
                 again[id] = d
                 version++
                 200 to JSONObject().put("ok", true).put("tier", "later").put("heading", if (d.isEmpty()) "No date" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now()))
-                    .put("message", if (d.isEmpty()) "It's in Later, with no date." else "You'll see this again ${DateLogic.said(d)}.").put("undo", "undo-day").put("undo_label", "Undo")
+                    .put("message", if (d.isEmpty()) "It's in Later, with no date." else "You'll see this again ${DateLogic.said(d)}.").put("undo", "undo-day").put("undo_label", "Undo").put("receipt", saved(id))
             }
             TodayApi.CLEAR -> { if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one."); take(id); 200 to JSONObject().put("ok", true).put("message", "Cleared.") }
             TodayApi.BACK -> { gone.remove(id); version++; 200 to JSONObject().put("ok", true).put("message", "It is back on the page.") }

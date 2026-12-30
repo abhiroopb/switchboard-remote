@@ -33,6 +33,14 @@ class LaterDayTest {
         assertTrue(java.io.File(dir, "TodaySheet.kt").readText().contains("i.more.filter { !(it.id == TodayLogic.LATER && picks(i)) }"))
     }
 
+    @Test fun everyUndoOfADayNamesTheSaveItCameWith() {
+        val dir = listOf("src/main/java/app/pmosinbox", "app/src/main/java/app/pmosinbox").map { java.io.File(it) }.first { it.isDirectory }
+        val sheet = java.io.File(dir, "ActionSheet.kt").readText()
+        assertTrue("the day's own Undo", sheet.contains("undoDay(i, TodayApi.receipt(json))") && sheet.contains(".put(\"undo\", true), receipt)"))
+        assertTrue("a button's Undo", sheet.contains("undoing = true, receipt = TodayApi.receipt(json))") && sheet.contains("if (undoing) TodayApi.undoing(body, receipt)"))
+        assertTrue("a date's Undo", java.io.File(dir, "SetDate.kt").readText().contains("TodayApi.undoing(body, TodayApi.receipt(back))"))
+    }
+
     @Test fun theWordFitsWhatTheCardIs() {
         assertEquals("Save for later", DateLogic.word(TodayLogic.Tier.READ))
         assertEquals("Do later", DateLogic.word(TodayLogic.Tier.TODO))

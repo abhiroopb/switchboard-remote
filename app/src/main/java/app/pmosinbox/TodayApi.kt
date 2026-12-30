@@ -25,6 +25,10 @@ object TodayApi {
     /** What the laptop said, whichever name it used for the words. */
     fun said(json: JSONObject): String = json.optString("text").ifBlank { json.optString("message") }
 
+    /** Which save an Undo is for: the laptop names each day or date it saves. One before it did names none, and is asked with none. */
+    fun receipt(json: JSONObject): String = json.optString("receipt")
+    fun undoing(body: JSONObject, receipt: String): JSONObject = if (receipt.isBlank()) body else body.put("receipt", receipt)
+
     fun list(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
     fun words(a: JSONArray?): List<String> = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }.filter { it.isNotEmpty() }
 
