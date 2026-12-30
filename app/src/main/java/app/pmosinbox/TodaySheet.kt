@@ -172,8 +172,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private var hidden: Pair<View, String>? = null
     /** How far down he had read, until the card is whole again and back there. It is shorter while its text is on the way. */
     private var readTo: Int? = null
-    /** A drawing that waits for his dictation to end. */
-    private var waits = false
+    /** The card whose drawing waits for his dictation to end. */
+    private var waits: String? = null
     private val folds = HashSet<String>()
     /** Answers he took back since the last list, for One by one. */
     private val undone = HashSet<String>()
@@ -297,19 +297,19 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         hidden = was
         fetchWhole(now)
         remark()
-        if (was != null) view.postDelayed({ if (hidden === was) drawWhenQuiet(false) }, CHECK_MS)
+        if (was != null) view.postDelayed({ if (hidden === was) drawWhenQuiet() }, CHECK_MS)
     }
 
     /** Draws, once he isn't dictating: a drawing takes the box off the screen for a moment, and that ends a dictation. */
-    private fun drawWhenQuiet(changed: Boolean) {
-        val box = item?.let { composers[it.key]?.box }
-        if (box != null && host.dictation.isActive(box)) {
-            if (waits) return
-            waits = true
-            view.postDelayed({ waits = false; if (item != null) drawWhenQuiet(true) }, SETTLE_MS)
+    private fun drawWhenQuiet() {
+        val key = item?.key ?: return
+        if (composers[key]?.box?.let { host.dictation.isActive(it) } == true) {
+            if (waits == key) return
+            waits = key
+            view.postDelayed({ if (waits == key) { waits = null; if (item?.key == key) drawWhenQuiet() } }, SETTLE_MS)
             return
         }
-        if (changed) settle()
+        settle()    // shorter or longer, the text can move a button under his finger
         build()
     }
 
@@ -408,10 +408,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             }
         }
         if (now == null) {
-            if (refreshDraft) { resetDraftDetails(); settle() }
             val settled = cur.row.step && notes[cur.key] == null && cur.key !in tab.answers.pending
             if (settled) notes[cur.key] = if (cur.typed) InboxTab.SETTLED else "This one is closed now. Nothing more is needed from you."
-            if (refreshDraft || settled) build()
+            if (refreshDraft && !settled) { recheck(cur); return }
+            if (refreshDraft) { resetDraftDetails(); settle() }
+            if (settled) build()
             if (refreshDraft) fetchWhole(cur)
             return
         }
@@ -432,8 +433,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             (!(hasDraft(cur) || hasDraft(now)) || now.draftPrivacy == cur.draftPrivacy)
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed &&
             CardAnswers.face(now.json) == CardAnswers.face(cur.json) && sameDraft
+        val sameChoices = now.buttons == cur.buttons && now.bar == cur.bar && now.more == cur.more &&
+            now.json.optString("why") == cur.json.optString("why")
         item = now
-        if (same && refreshDraft && hasDraft(now)) recheck(now)
+        if (same && sameChoices && refreshDraft && hasDraft(now)) recheck(now)
         else if (!same || refreshDraft) {
             resetDraftDetails()
             settle()   // a change in the text can move a button under his finger
@@ -527,10 +530,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 val back = hidden
                 if (request != null && back != null && draftDetails.card?.let(::textOf) == back.second) {
                     hidden = null
+                    waits = null        // nothing is left to draw, so nothing may swallow his next tap
                     draftWords = back.first.apply { visibility = View.VISIBLE }
                     return@runOnUiThread
                 }
-                if (request != null) { drawWhenQuiet(loaded); return@runOnUiThread }
+                if (request != null) { drawWhenQuiet(); return@runOnUiThread }
                 if (loaded) settle()    // the longer text can move a button under his finger
                 build()
             }
@@ -561,6 +565,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val y = readTo ?: 0
         val entire = !i.lite
         hidden = null
+        waits = null
         val before = composers[i.key]
         val focused = before?.box?.hasFocus() == true
         panel.removeAllViews()
