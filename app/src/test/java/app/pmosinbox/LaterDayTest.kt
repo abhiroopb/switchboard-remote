@@ -26,6 +26,13 @@ class LaterDayTest {
         assertEquals("a day from the calendar waits under the day itself", "Mon Mar 10", DateLogic.putOff(DateLogic.Day("", "2031-03-10", "", ""), "v1", 5L).heading)
     }
 
+    @Test fun anEmailsBarStillOffersSaveForLaterBehindMore() {
+        // The open card has a button of its own and leaves this one out. The bar under an open email has only this one.
+        val dir = listOf("src/main/java/app/pmosinbox", "app/src/main/java/app/pmosinbox").map { java.io.File(it) }.first { it.isDirectory }
+        assertTrue(java.io.File(dir, "TodayApi.kt").readText().lines().any { it.trimEnd().endsWith("TodayLogic.bar(sent(\"more\"))") })
+        assertTrue(java.io.File(dir, "TodaySheet.kt").readText().contains("i.more.filter { !(it.id == TodayLogic.LATER && picks(i)) }"))
+    }
+
     @Test fun theWordFitsWhatTheCardIs() {
         assertEquals("Save for later", DateLogic.word(TodayLogic.Tier.READ))
         assertEquals("Do later", DateLogic.word(TodayLogic.Tier.TODO))

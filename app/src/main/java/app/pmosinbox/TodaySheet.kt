@@ -37,11 +37,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
             if (leaving) return true
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    deaf = android.os.SystemClock.uptimeMillis() < settled
-                    touching = true
-                    if (!deaf) readTo = null      // where he goes from here is his own
-                }
+                android.view.MotionEvent.ACTION_DOWN -> { deaf = android.os.SystemClock.uptimeMillis() < settled; touching = true }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                     touching = false
                     if (owed) postDelayed({ if (owed && !touching) remark() }, 50)     // after the tap, which Android posts too
@@ -170,10 +166,14 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private val draftKeys = HashSet<String>()
     private val draftDetails = TodayLogic.DraftDetails<JSONObject>()
     private var draftWords: View? = null
-    /** The card as drawn has the draft's words in it. */
-    private var worded = false
-    /** How far down he had read, while those words are being checked again. The card is shorter without them. */
+    /** What the draft's words on the card were drawn from. */
+    private var drawn: String? = null
+    /** Those words while they are checked again: out of sight in their own place, with what they were drawn from. */
+    private var hidden: Pair<View, String>? = null
+    /** How far down he had read, until the card is whole again and back there. It is shorter while its text is on the way. */
     private var readTo: Int? = null
+    /** A drawing that waits for his dictation to end. */
+    private var waits = false
     private val folds = HashSet<String>()
     /** Answers he took back since the last list, for One by one. */
     private val undone = HashSet<String>()
@@ -282,10 +282,40 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         // A gesture can put off rebuilding the sheet. Stop showing the old preview immediately.
         draftWords?.visibility = View.INVISIBLE
         draftWords = null
+        hidden = null
+    }
+
+    /** What the card is drawn from, to tell whether a new copy says the same. */
+    private fun textOf(card: JSONObject): String = WHOLE_FIELDS.joinToString("\n") { card.opt(it)?.toString().orEmpty() }
+
+    /** The list changed and this card's row didn't. Its draft may still have become private, so the words go out of sight at
+     *  once and are asked for again. Nothing is drawn unless they come back different or late, so his place, his typing and
+     *  his dictation stay as they are. */
+    private fun recheck(now: TodayItem) {
+        val was = hidden ?: draftWords?.let { v -> drawn?.let { v to it } }
+        resetDraftDetails()
+        hidden = was
+        fetchWhole(now)
+        remark()
+        if (was != null) view.postDelayed({ if (hidden === was) drawWhenQuiet(false) }, CHECK_MS)
+    }
+
+    /** Draws, once he isn't dictating: a drawing takes the box off the screen for a moment, and that ends a dictation. */
+    private fun drawWhenQuiet(changed: Boolean) {
+        val box = item?.let { composers[it.key]?.box }
+        if (box != null && host.dictation.isActive(box)) {
+            if (waits) return
+            waits = true
+            view.postDelayed({ waits = false; if (item != null) drawWhenQuiet(true) }, SETTLE_MS)
+            return
+        }
+        if (changed) settle()
+        build()
     }
 
     fun pauseDraftDetails() {
         draftDetails.pause()
+        hidden = null
         if (item?.let(::hasDraft) == true) {
             scroll?.rest()      // taken off the screen while it moved, it would hold up the drawing when he is back
             panel.removeAllViews()
@@ -403,7 +433,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val same = now.version == cur.version && now.row.tier == cur.row.tier && now.typed == cur.typed &&
             CardAnswers.face(now.json) == CardAnswers.face(cur.json) && sameDraft
         item = now
-        if (!same || refreshDraft) {
+        if (same && refreshDraft && hasDraft(now)) recheck(now)
+        else if (!same || refreshDraft) {
             resetDraftDetails()
             settle()   // a change in the text can move a button under his finger
             build()
@@ -493,6 +524,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 val cur = item?.takeIf { it.key == i.key } ?: return@runOnUiThread
                 if (cur.version != i.version) wholeFailed.remove(i.key)
                 fetchWhole(cur)   // the card changed while its text was on the way: once more, for the new one
+                val back = hidden
+                if (request != null && back != null && draftDetails.card?.let(::textOf) == back.second) {
+                    hidden = null
+                    draftWords = back.first.apply { visibility = View.VISIBLE }
+                    return@runOnUiThread
+                }
+                if (request != null) { drawWhenQuiet(loaded); return@runOnUiThread }
                 if (loaded) settle()    // the longer text can move a button under his finger
                 build()
             }
@@ -519,11 +557,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         marked = marks(i)
         guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
         val tone = if (i.briefing) TodayLook.brief(dark) else TodayLook.tone(i.row.tier, dark)
-        val same = panel.tag == i.key
-        if (!same) readTo = null else if (worded) readTo = scroll?.scrollY
-        val y = if (same) readTo ?: scroll?.scrollY ?: 0 else 0
-        worded = hasDraft(i) && draftDetails.card != null
-        if (worded || !hasDraft(i)) readTo = null
+        if (panel.tag != i.key) readTo = null else if (readTo == null) readTo = scroll?.scrollY
+        val y = readTo ?: 0
+        val entire = !i.lite
+        hidden = null
         val before = composers[i.key]
         val focused = before?.box?.hasFocus() == true
         panel.removeAllViews()
@@ -571,7 +608,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         comp.onText = { makeRoom() }
         typing = { host.typing && comp.box.hasFocus() }       // from the first tap, or a long approval pushes the box under the keyboard
         if (takesWords(i)) panel.addView(comp.view, TodayLook.wide())
-        scroll?.let { s -> s.post { s.scrollTo(0, y) } }
+        drawn = if (draftWords != null) draftDetails.card?.let(::textOf) else null
+        scroll?.let { s ->
+            s.moved = { readTo = null }       // where he goes from here is his own
+            s.post { s.scrollTo(0, y); if (entire && s === scroll) readTo = null }
+        }
         if (focused && comp === before) keyboard(comp)   // never the rest of a code into an ordinary box
     }
 
@@ -856,8 +897,9 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun picks(i: TodayItem) = i.canLater || DayPicker.again.isNotEmpty() && i.actions.any { it.optString("id") in TodayLogic.PUT_OFF }
 
     private fun grid(i: TodayItem, foot: LinearLayout, views: List<View>) {
+        val more = i.more.filter { !(it.id == TodayLogic.LATER && picks(i)) }
         val all = views + listOfNotNull(
-            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more, { acts.wait(i, it) }) { b, v -> acts.press(i, b, v) { askFirst(i, b) } },
+            if (more.isEmpty()) null else MailBar.moreButton(host, dark, scale, more, { acts.wait(i, it) }) { b, v -> acts.press(i, b, v) { askFirst(i, b) } },
             if (picks(i)) TodayLook.button(host, if (i.briefing) "Save for later" else DateLogic.word(i.row.tier), TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { acts.later(i, it) } else null,
             if (i.message.isEmpty()) null else MailBar.gmailButton(host, i.link, dark, scale) { host.snack(tab.anchor, it) })
         if (all.isNotEmpty()) foot.addView(acts.flow(all), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
@@ -1007,6 +1049,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         private const val SIDE = 20
         /** How long a new item takes no taps. */
         private const val SETTLE_MS = 500L
+        /** How long a draft's words may be out of sight before the card says they are on their way. */
+        private const val CHECK_MS = 1500L
         private const val LINE = "line"
         // Not the composer: the list always carries it whole, and an older copy could show a box that has closed.
         private val WHOLE_FIELDS = listOf("brief", "body", "details", "options", "situation", "note", "context")

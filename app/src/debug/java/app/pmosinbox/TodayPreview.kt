@@ -33,6 +33,7 @@ object TodayPreview {
         if (path.startsWith("/api/today/item")) {
             val key = java.net.URLDecoder.decode(path.substringAfter("key=").substringBefore("&"), "UTF-8")
             val card = (if (v == "look") look() else all()).firstOrNull { it.optString("key") == key } ?: return JSONObject().put("ok", false).put("message", "That one is not on the list any more.")
+            if (card.has("drafts")) Thread.sleep(if (v == "draftslow") 2500 else 700)      // the laptop checks the email first
             return JSONObject().put("ok", true).put("card", headed(card).apply { remove("lite"); put("details", LONG) })
         }
         if (path.startsWith("/api/today/bar")) {
@@ -55,7 +56,7 @@ object TodayPreview {
         val many = if (v == "many") (1..12).map { card("t:shelf$it", "later", "todo", "📚", "Pick shelf $it for the hallway", "You set this aside.", "It fits the wall.") } else emptyList()
         val left = ((if (v == "look") look() else all()) + many).filter { i ->
             val tier = i.optString("tier")
-            i.optString("key") !in gone && (i.optString("key") != "n:dates" || v == "draft") && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
+            i.optString("key") !in gone && (i.optString("key") != "n:dates" || v.startsWith("draft")) && when (v) { "clear" -> false; "calm" -> tier != "urgent"; "last" -> i.optString("key") == "d:train"
                 "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved", "guards" -> i.optString("key").startsWith("m:")
                 else -> !i.optString("key").startsWith("m:") && i.optString("key") != "q:code" }
         }

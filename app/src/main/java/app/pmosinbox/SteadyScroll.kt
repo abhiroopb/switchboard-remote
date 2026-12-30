@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.ScrollView
 
@@ -18,6 +19,8 @@ class SteadyScroll(context: Context, private val draw: () -> Unit) : ScrollView(
     private var touching = false
     private var movedAt = 0L
     private var owed = false
+    /** He moved it himself: by finger, or by a screen reader's scroll. */
+    var moved: (() -> Unit)? = null
     private val check = Runnable { if (owed) { if (touching || gliding) again() else { owed = false; draw() } } }
 
     /** It is scrolling, by his finger or by itself after he let go. */
@@ -54,7 +57,13 @@ class SteadyScroll(context: Context, private val draw: () -> Unit) : ScrollView(
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         // Put back where it was after a drawing is no move of his.
-        if (touching || gliding) movedAt = SystemClock.uptimeMillis()
+        if (touching || gliding) { movedAt = SystemClock.uptimeMillis(); moved?.invoke() }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        val did = super.performAccessibilityAction(action, arguments)
+        if (did && (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) moved?.invoke()
+        return did
     }
 }
 

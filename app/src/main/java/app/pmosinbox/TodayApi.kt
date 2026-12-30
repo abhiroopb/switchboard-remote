@@ -124,7 +124,7 @@ class TodayItem(val json: JSONObject) {
     /** The choices under its open email, and what waits behind More: both the laptop's own pick (today_actions.with_bar). Empty
      *  from an older laptop. */
     val bar: List<TodayLogic.Button> = TodayLogic.bar(sent("bar"))
-    val more: List<TodayLogic.Button> = TodayLogic.bar(sent("more")).filter { !(canLater && it.id == TodayLogic.LATER) }   // the card has its own
+    val more: List<TodayLogic.Button> = TodayLogic.bar(sent("more"))
     /** The days "Set a date" offers, on a row under No date. The laptop's, like the headings. */
     val dates: List<DateLogic.Day> = TodayApi.list(json.optJSONArray("dates")).map { DateLogic.Day(it.optString("label"), it.optString("date"), it.optString("tier"), it.optString("heading")) }
         .filter { it.label.isNotBlank() && it.date.isNotBlank() }
