@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONObject
 
@@ -22,7 +21,7 @@ import org.json.JSONObject
 class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     private val list = Ui.vbox(host)
-    private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
+    private val scroller = SteadyScroll(host) { draw() }.apply { isFillViewport = true; addView(list) }
     private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(Palette(host).accent); setOnRefreshListener { tab.refresh() } }
     private val box = EditText(host).apply {
         hint = "Search handled"
@@ -131,6 +130,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     fun draw() {
+        if (scroller.hold()) return
         val y = scroller.scrollY
         val dark = TodayLook.dark(host)
         val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)

@@ -18,17 +18,21 @@ object GmailSite {
     fun open(activity: Activity, url: String): Boolean {
         val safe = MailLogic.safeLink(url)
         if (safe.isEmpty()) return false
-        val pm = activity.packageManager
         return try {
-            // Only apps that call themselves a browser, the default one first (security review, 1.9.1).
-            val browsers = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER), 0)
-                .map { it.activityInfo.packageName }
-            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
-            val default = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-            val pkg = MailLogic.browser(browsers, default) ?: return false
+            val pkg = browser(activity) ?: return false
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safe)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg))
             true
         } catch (e: Exception) { false }
+    }
+
+    /** Only an app that calls itself a browser, the default one first (security review, 1.9.1). */
+    fun browser(activity: Activity): String? {
+        val pm = activity.packageManager
+        val browsers = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER), 0)
+            .map { it.activityInfo.packageName }
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val default = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        return MailLogic.browser(browsers, default)
     }
 
     /** The Gmail app's own front door, in this profile: its inbox. No email's address goes with it. */

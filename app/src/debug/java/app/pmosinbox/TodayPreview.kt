@@ -59,7 +59,13 @@ object TodayPreview {
                 "code", "codeshut" -> i.optString("key") == "q:code"; "mail", "moved", "guards" -> i.optString("key").startsWith("m:")
                 else -> !i.optString("key").startsWith("m:") && i.optString("key") != "q:code" }
         }
-        val out = JSONObject().put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
+        val now = java.time.LocalDate.now()
+        fun day(label: String, d: java.time.LocalDate) = JSONObject().put("label", label).put("date", d.toString()).put("tier", "later").put("heading", heading(d, now))
+        val out = JSONObject().put("later_days", list(day("Tomorrow", now.plusDays(1)),
+            day("This weekend", now.plusDays(1).with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SATURDAY))),
+            day("Next week", now.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY))),
+            JSONObject().put("label", "No date").put("date", "").put("tier", "later").put("heading", "No date")))
+            .put("version", "p$version$v${ZonedDateTime.now().minute}").put("made_at", ZonedDateTime.now().toInstant().toString())
             .put("items", JSONArray(left.map { headed(barred(it)) }.sortedBy { i -> if (i.optString("tier") != "later") 0L else if (i.optString("due_at").isEmpty()) 1L else 2L + TodayApi.time(i.optString("due_at")) }))
             .put("next", JSONObject().put("title", "Call with Ana Ribeiro").put("emoji", "📞").put("at", ZonedDateTime.now().plusMinutes(64).toInstant().toString()))
         if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
@@ -79,6 +85,21 @@ object TodayPreview {
                 val under = if (d.isEmpty()) "" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now())
                 200 to JSONObject().put("ok", true).put("message", if (d.isEmpty()) "The date is off again." else "It's under $under.").put("tier", "later").put("heading", under)
                     .apply { if (!body.optBoolean("undo")) put("undo", JSONObject().put("date", "").put("aside", false)) }
+            }
+            TodayApi.LATER -> {
+                Thread.sleep(400)
+                val d = body.optString("date")
+                val card = all().firstOrNull { it.optString("key") == id }
+                val due = TodayApi.time(card?.optString("due_at").orEmpty())
+                if (body.optBoolean("undo")) { again.remove(id); version++; return 200 to JSONObject().put("ok", true).put("message", "It's back where it was.") }
+                if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one.")
+                if (card?.optString("tier") == "urgent") return 409 to JSONObject().put("ok", false).put("message", "It's urgent, so it stays on Today.")
+                if (d.isNotEmpty() && due > 0 && TodayApi.time(DateLogic.endOf(d, ZoneId.systemDefault())) > due && !body.optBoolean("sure"))
+                    return 409 to JSONObject().put("ok", false).put("confirm", true).put("message", "It's due before ${DateLogic.said(d)}. See it again then anyway?")
+                again[id] = d
+                version++
+                200 to JSONObject().put("ok", true).put("tier", "later").put("heading", if (d.isEmpty()) "No date" else heading(java.time.LocalDate.parse(d), java.time.LocalDate.now()))
+                    .put("message", if (d.isEmpty()) "It's in Later, with no date." else "You'll see this again ${DateLogic.said(d)}.").put("undo", "undo-day").put("undo_label", "Undo")
             }
             TodayApi.CLEAR -> { if (v == "refuse") return 409 to JSONObject().put("ok", false).put("message", "A newer message came in on this one."); take(id); 200 to JSONObject().put("ok", true).put("message", "Cleared.") }
             TodayApi.BACK -> { gone.remove(id); version++; 200 to JSONObject().put("ok", true).put("message", "It is back on the page.") }
@@ -210,7 +231,14 @@ object TodayPreview {
             else d.format(java.time.format.DateTimeFormatter.ofPattern(if (d.year == today.year) "MMMM" else "MMMM yyyy", java.util.Locale.US))
     }
     private val dated = HashMap<String, String>()
+    /** What he put off here, and the day he sees it again ("" for no date). */
+    private val again = HashMap<String, String>()
     private fun headed(i: JSONObject): JSONObject {
+        val back = again[i.optString("key")]
+        if (back != null) return i.put("tier", "later").put("put_off", true).put("can_later", true).put("version", "v1-$back")
+            .put("why", if (back.isEmpty()) "You put this off with no date." else "You'll see this again ${DateLogic.said(back)}.")
+            .put("list_heading", if (back.isEmpty()) "No date" else heading(java.time.LocalDate.parse(back), java.time.LocalDate.now()))
+        if (i.optString("tier") != "urgent") i.put("can_later", true)
         dated[i.optString("key")]?.let { d -> i.put("due_at", DateLogic.endOf(d, java.time.ZoneId.systemDefault())) }
         if (i.optString("tier") != "later") return i
         val today = java.time.LocalDate.now()

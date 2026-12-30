@@ -3,7 +3,6 @@ package app.pmosinbox
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +17,7 @@ import org.json.JSONObject
 class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     private val list = Ui.vbox(host)
-    private val scroller = ScrollView(host).apply { isFillViewport = true; addView(list) }
+    private val scroller = SteadyScroll(host) { draw() }.apply { isFillViewport = true; addView(list) }
     val view = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(Palette(host).accent); setOnRefreshListener { tab.refresh() } }
 
     /** The jobs running now, in memory only and only for the laptop they came from. Null until the first answer. */
@@ -61,6 +60,7 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     fun draw() {
+        if (scroller.hold()) return
         val y = scroller.scrollY
         val tone = TodayLook.tone(TodayLogic.Tier.WORKING, TodayLook.dark(host))
         val now = System.currentTimeMillis()

@@ -191,6 +191,10 @@ object TodayLogic {
         .map { it.copy(label = it.label.trim().take(48)) }.distinctBy { it.id }
 
     const val MOST_BUTTONS = 3
+    /** The laptop's button that asks for a day (ActionSheet.later). */
+    const val LATER = "later"
+    /** The older ways to put a step off, for 3 hours or with no day. */
+    val PUT_OFF = setOf("do_later", "later_v7", "snooze")
 
     /** The laptop's buttons that may show: a known shape of id, a short label, at most three, and Something else last.
      *  It is always there, even when the laptop sent nothing. The labels are the laptop's own fixed words, and they are

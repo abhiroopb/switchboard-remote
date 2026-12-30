@@ -35,6 +35,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     val view: FrameLayout = object : FrameLayout(host) {
         // The buttons are in the same place on every item, so the second half of a double tap would answer the next one.
         override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (leaving) return true
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { deaf = android.os.SystemClock.uptimeMillis() < settled; touching = true }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -44,7 +45,96 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             }
             return deaf || super.dispatchTouchEvent(e)
         }
+        override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean = pull(e)
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean = pull(e) || super.onTouchEvent(e)
     }.apply { visibility = View.GONE }
+
+    // --- pulling it down (Abhi, Thu Dec 24 2026: "Swiping down on the cards isn't very smooth") --------------------------------
+    // It follows his finger from anywhere on it while its words are at their top, and then closes or goes back in one movement.
+    // Before, only the small bar at its top could be pulled, and it jumped when he let go.
+    private val slop = android.view.ViewConfiguration.get(host).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var pullable = false
+    /** How far down before it is a pull. A thumb that rolls on a button at the bottom is still a tap. */
+    private var least = slop
+    /** Where his finger would be with the card at rest. */
+    private var from = 0f
+    private var pulling = false
+    /** On its way back up after he let go. */
+    private var returning = false
+    private var leaving = false
+    /** Something changed while it moved, so it is drawn once it is still: a drawing takes away what is under his finger. */
+    private var heldBuild = false
+    private var speed: android.view.VelocityTracker? = null
+
+    /** Every touch on the page comes through here first. True: the pull is the card's, and nothing on it gets the touch. */
+    private fun pull(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX; downY = e.rawY
+                speed?.recycle()
+                speed = android.view.VelocityTracker.obtain().apply { addMovement(e) }
+                val at = IntArray(2).also { panel.getLocationOnScreen(it) }
+                pullable = e.rawY >= at[1] && e.rawX >= at[0] && e.rawX < at[0] + panel.width
+                least = if (scroll?.let { s -> s.getLocationOnScreen(at); e.rawY >= at[1] + s.height } == true) slop * 2 else slop
+                if (returning && pullable) { panel.animate().cancel(); returning = false; pulling = true; from = e.rawY - panel.translationY }
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                speed?.addMovement(e)
+                if (!pulling && pullable && MoveLogic.pulls(e.rawX - downX, e.rawY - downY, least, panel.takesPull(downX, downY), e.pointerCount)) {
+                    pulling = true
+                    from = e.rawY - panel.translationY
+                    panel.animate().cancel()
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (pulling) place(maxOf(0f, e.rawY - from))
+            }
+            // The finger that pulled is up and another is down: the card stays where it is and goes on with that one.
+            android.view.MotionEvent.ACTION_POINTER_UP -> if (e.actionIndex == 0) {
+                if (pulling) from = e.getRawY(1) - panel.translationY else pullable = false
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                val v = speed?.apply { addMovement(e); computeCurrentVelocity(1000) }?.yVelocity ?: 0f
+                speed?.recycle()
+                speed = null
+                if (pulling) { letGo(if (e.actionMasked == android.view.MotionEvent.ACTION_UP) v else 0f, e.actionMasked == android.view.MotionEvent.ACTION_UP); return true }
+            }
+        }
+        return pulling
+    }
+
+    private fun place(y: Float) {
+        panel.translationY = y
+        scrim.alpha = 1f - (y / maxOf(1, panel.height)).coerceIn(0f, 1f)
+    }
+
+    private fun letGo(v: Float, lifted: Boolean) {
+        pulling = false
+        val out = lifted && MoveLogic.closes(panel.translationY, panel.height, v / host.resources.displayMetrics.density)
+        val to = if (out) panel.height.toFloat() else 0f
+        leaving = out
+        returning = !out
+        if (!ValueAnimator.areAnimatorsEnabled()) { settled(out); return }
+        panel.animate().translationY(to).setDuration(MoveLogic.rest(kotlin.math.abs(to - panel.translationY), if (out) v else 0f))
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .setUpdateListener { place(panel.translationY) }.withEndAction { settled(out) }.start()
+    }
+
+    private fun settled(out: Boolean) {
+        if (out) { close(); return }
+        still()
+        if (heldBuild) { heldBuild = false; settle(); build() }
+    }
+
+    /** At rest in its place, whatever it was doing. */
+    private fun still() {
+        panel.animate().setUpdateListener(null).cancel()
+        pulling = false; returning = false; leaving = false
+        place(0f)
+    }
+
     private var deaf = false
     /** While his finger is down, a new mark on a button waits: drawing it takes the button away, and his tap with it. */
     private var touching = false
@@ -59,10 +149,11 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private var settled = 0L
     private fun settle() { settled = android.os.SystemClock.uptimeMillis() + SETTLE_MS }
     private val panel = Ui.vbox(host)
+    private val scrim = View(host)
 
     private var item: TodayItem? = null
     private var walk: TodayLogic.Walk? = null
-    private var scroll: ScrollView? = null
+    private var scroll: SteadyScroll? = null
     private val composers = HashMap<String, Composer>()
     /** A laptop button that asked for words first: the next thing he sends from this item's box is its answer. */
     private var asking: Pair<String, TodayLogic.Button>? = null
@@ -85,9 +176,13 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override fun closed(i: TodayItem) = putAway(i.key)
         override fun undone(i: TodayItem) = undone(i.key)
         override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
+        override fun day(i: TodayItem, to: DateLogic.Move?) = tab.day(i, to)
     })
     private val mail = MailPane(host)
     private var secure = false
+
+    /** The same picker from a row as from the open item. */
+    fun later(i: TodayItem, v: View) = acts.later(i, v)
 
     val open: Boolean get() = item != null
     val openKey: String? get() = item?.key
@@ -95,7 +190,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     fun undone(key: String) { undone.add(key) }
 
     init {
-        view.addView(View(host).apply {
+        view.addView(scrim.apply {
             setBackgroundColor(TodayLook.SCRIM)
             setOnClickListener { close() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -122,6 +217,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun show(i: TodayItem, rise: Boolean = false) {
         if (item?.key != i.key) { host.alerts.other(); settle(); park(); asking = (parked.remove(i.key) ?: savedAsk(i))?.let { i.key to it }; wholeFailed.remove(i.key) }
+        if (item?.key != i.key) { still(); heldBuild = false; scroll?.rest() }
         item = i
         view.visibility = View.VISIBLE
         host.sheetUp(true)
@@ -130,12 +226,14 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         fetchWhole(i)
         if (rise && ValueAnimator.areAnimatorsEnabled()) {
             panel.translationY = Ui.dpf(host, 120f)
-            panel.animate().translationY(0f).setDuration(180).start()
+            panel.animate().setUpdateListener(null).translationY(0f).setDuration(180).start()
         }
     }
 
     fun close() {
         if (item == null) return
+        still()
+        heldBuild = false
         item?.let { notes.remove(it.key) }
         item = null
         walk = null
@@ -145,6 +243,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         view.visibility = View.GONE
         host.sheetUp(false)
         panel.removeAllViews()
+        panel.tag = null
+        scroll = null
         tab.pageBehind.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         (host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(view.windowToken, 0)
     }
@@ -297,6 +397,8 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private var marked = false
     private fun marks(i: TodayItem) = tab.refreshing && LiveRule.marks(i.json, (i.buttons + i.bar + i.more).map { it.label })
     private fun build() {
+        if (pulling || returning || leaving) { heldBuild = true; return }
+        if (panel.tag == item?.key && scroll?.holdMoving() == true) return
         val i = full(item ?: return)
         marked = marks(i)
         guard(view.isAttachedToWindow && (i.private || item?.private == true))   // never another tab's window
@@ -336,7 +438,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         if (flows && foot.childCount > 0) box.addView(foot.apply { setPadding(0, Ui.dp(host, 8), 0, 0) }, TodayLook.wide())
         if (flows) email(i, box)
         box.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 12)))
-        scroll = ScrollView(host).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
+        scroll = SteadyScroll(host) { if (item != null) { settle(); build() } }.apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(host, 20)) }
         panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val fixed: View = if (mailed) MailBar.capped(host, foot) else foot
         if (!flows && foot.childCount > 0) panel.addView(fixed, TodayLook.wide())
@@ -360,7 +462,6 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             isFocusable = true
             ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
             setOnClickListener { close() }
-            dragToClose(this)
             addView(View(host).apply { background = pal.rounded(quiet and 0x80FFFFFF.toInt(), Ui.dpf(host, 3f)) },
                 FrameLayout.LayoutParams(Ui.dp(host, 32), Ui.dp(host, 4), Gravity.CENTER))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 32)))
@@ -389,7 +490,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** Beside its section's name: when it is due and who waits, or that nothing is needed, or what was done with it. */
     private fun about(i: TodayItem): String = when {
         i.row.tier == TodayLogic.Tier.HANDLED -> i.handledLine
-        i.row.step -> listOf(tab.line(i).takeIf { i.row.dueAt > 0 }.orEmpty(), i.row.why.trim().trimEnd('.')).filter { it.isNotEmpty() }.joinToString(" · ")
+        i.row.step -> listOf(tab.line(i).takeIf { i.row.dueAt > 0 }.orEmpty(), i.row.why.trim().trimEnd('.')).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
         i.row.tier == TodayLogic.Tier.WORKING -> "It stays on Working on until all of it is done"
         else -> "Nothing for you to do"
     }
@@ -398,25 +499,6 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val all = tab.live(i.row.tier)
         val n = all.indexOfFirst { it.key == i.key }
         return if (n < 0 || all.size < 2 || i.row.tier == TodayLogic.Tier.HANDLED) "" else "${n + 1} of ${all.size}"
-    }
-
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun dragToClose(handle: View) {
-        var from = 0f
-        handle.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { from = e.rawY; false }
-                android.view.MotionEvent.ACTION_MOVE -> { panel.translationY = maxOf(0f, e.rawY - from); false }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    val far = panel.translationY > Ui.dp(host, 100)
-                    val moved = panel.translationY > Ui.dp(host, 8)
-                    panel.translationY = 0f
-                    if (far && e.actionMasked == android.view.MotionEvent.ACTION_UP) close()
-                    if (moved) { v.isPressed = false; true } else false
-                }
-                else -> false
-            }
-        }
     }
 
     /** Why it is here, its name, what happened, the pictures, the message behind it and its links. */
@@ -499,7 +581,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val opts = i.options
         val fill = TodayLogic.filled(opts.map { it.optBoolean("lean") }, opts.map { it.optBoolean("default") })
         if (tab.refreshing && LiveRule.card(i.json)) foot.addView(Ui.text(host, LiveRule.LINE, 15f * scale, quiet), TodayLook.wide())
-        val offered = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() }
+        val offered = i.actions.filter { TodayLogic.fits(it.optString("id"), true) && it.optString("label").isNotBlank() && !(picks(i) && it.optString("id") in TodayLogic.PUT_OFF) }
         val beside = sideBySide(i)
         // A choice with a picture each shows them as things to pick. Up to four plain ones are the sheet's own buttons, in
         // the same places as on every other item, with what each does said above. More than that are cards.
@@ -537,7 +619,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         // One grid: the card's own actions, then the laptop's while they fit. Something else is the box under them, in the
         // same place on every item. A question's box takes his words as the answer.
         val sent = if (i.typed || i.asksCode) emptyList()
-            else i.buttons.dropLast(1).filter { it != reply }.take(TodayLogic.room(own.size))
+            else i.buttons.dropLast(1).filter { it != reply && !(it.id == TodayLogic.LATER && picks(i)) }.take(TodayLogic.room(own.size))
         grid(i, foot, own + sent.map { sideButton(i, it) })
         nextUp(foot)
     }
@@ -642,12 +724,16 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     /** The two or three things that fit this item, picked by the laptop. Something else is the box under them. */
     private fun sideButtons(i: TodayItem, tone: TodayLook.Tone, foot: LinearLayout) {
         if (i.asksCode || (i.briefing && !i.hasButtons)) return
-        grid(i, foot, i.buttons.dropLast(1).map { sideButton(i, it) })
+        grid(i, foot, i.buttons.dropLast(1).filter { !(it.id == TodayLogic.LATER && picks(i)) }.map { sideButton(i, it) })
     }
+
+    /** The laptop asks for a day, so one button here opens the days. On one that can't wait (an alert, a P0) the laptop says why. */
+    private fun picks(i: TodayItem) = i.canLater || DayPicker.again.isNotEmpty() && i.actions.any { it.optString("id") in TodayLogic.PUT_OFF }
 
     private fun grid(i: TodayItem, foot: LinearLayout, views: List<View>) {
         val all = views + listOfNotNull(
-            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more, { acts.wait(i, it) }) { b -> if (b.asks.isNotEmpty()) askFirst(i, b) else acts.run(i, b, "") },
+            if (i.more.isEmpty()) null else MailBar.moreButton(host, dark, scale, i.more, { acts.wait(i, it) }) { b, v -> acts.press(i, b, v) { askFirst(i, b) } },
+            if (picks(i)) TodayLook.button(host, if (i.briefing) "Save for later" else DateLogic.word(i.row.tier), TodayLook.side(dark), filled = false, sp = 15f * scale, minDp = 48) { acts.later(i, it) } else null,
             if (i.message.isEmpty()) null else MailBar.gmailButton(host, i.link, dark, scale) { host.snack(tab.anchor, it) })
         if (all.isNotEmpty()) foot.addView(acts.flow(all), TodayLook.wide(if (foot.childCount > 0) Ui.dp(host, 8) else 0))
     }
@@ -667,7 +753,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 else acts.button(i, b, look, sp, filled = main, minDp = if (main) 56 else 48) { askFirst(i, it) }
         }
         if (lead != null) foot.addView(one(lead), TodayLook.wide())
-        grid(i, foot, i.bar.filter { it != lead }.map { one(it) })
+        grid(i, foot, i.bar.filter { it != lead && !(it.id == TodayLogic.LATER && picks(i)) }.map { one(it) })
         nextUp(foot)
     }
 

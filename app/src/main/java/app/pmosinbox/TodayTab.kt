@@ -58,21 +58,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     override val fullBleed get() = true   // it has its own title row, with the next event and the laptop's state
 
     private val list = Ui.vbox(host)
-    /** While his finger is on the list it is not drawn again: the row under it would go, and his tap with it. */
-    private var touching = false
-    private var owed = false
-    private val scroller = object : ScrollView(host) {
-        override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
-            when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> touching = true
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    touching = false
-                    if (owed) postDelayed({ if (owed && !touching) draw() }, 50)     // after the tap, which Android posts too
-                }
-            }
-            return super.dispatchTouchEvent(e)
-        }
-    }.apply { isFillViewport = true; addView(list) }
+    /** While his finger is on the list, or it still moves, it is not drawn again: the row under it would go, and his tap with it. */
+    private val scroller = SteadyScroll(host) { draw() }.apply { isFillViewport = true; addView(list) }
     private val swipe = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(pal.accent) }
     /** The header of the section in view, kept on top of the list. */
     private val pin = FrameLayout(host).apply { visibility = View.GONE }
@@ -209,7 +196,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     override fun hidden() {
         if (showing) hiddenAt = System.currentTimeMillis()
         showing = false
-        touching = false
+        scroller.rest()
         answers.hidden()
         poller.stop()
         if (handledLazy.isInitialized()) handledLazy.value.hidden()
@@ -334,6 +321,8 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private fun take(json: JSONObject) {
         last = json
+        DayPicker.again = TodayApi.list(json.optJSONArray("later_days")).map { DateLogic.Day(it.optString("label"), it.optString("date"), it.optString("tier"), it.optString("heading")) }
+            .filter { it.label.isNotBlank() }
         sent = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         items = setDate.placed(sent)
         MailBars.keep(items)
@@ -375,6 +364,19 @@ class TodayTab(private val host: MainActivity) : Tab {
     val setDate = SetDate(host, this)
     /** A row he dated goes to its new heading now, before the laptop's next list. */
     fun moved() { items = setDate.placed(sent); redraw() }
+
+    /** Briefings he saved for later here, off the page until the laptop's list says so. Saving one is not opening it. */
+    private val savedBriefings = HashSet<String>()
+
+    /** He put this one off, or took that back (null). */
+    fun day(i: TodayItem, to: DateLogic.Move?) {
+        if (i.briefing) { if (to == null) savedBriefings.remove(i.key) else savedBriefings.add(i.key); redraw() }
+        else setDate.hold(i.key, to)
+    }
+
+    private fun laterButton(i: TodayItem): View? = if (!i.canLater) null else
+        TodayLook.button(host, "Save for later", TodayLook.side(dark), filled = false, sp = 15f * scale) { sheet.later(i, it) }
+            .apply { contentDescription = "Save for later: ${i.title}" }
 
     private var counting = false
     private var countedFor = -1
@@ -425,12 +427,12 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** The list has come at least once, saved or live. */
     val loaded: Boolean get() = last != null
     val h24 get() = DateFormat.is24HourFormat(host)
-    fun line(item: TodayItem): String = TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
+    fun line(item: TodayItem): String = if (item.putOff && item.row.tier == TodayLogic.Tier.LATER) item.row.why.trim().trimEnd('.') else TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
     /** What the page was last drawn with, beyond the list itself: an answer's line that ran out, or a held card that went,
      *  shows an item again with no new list (code review). */
     private var drawn = ""
-    private fun shape(): String = listOf(TodayLogic.PAGE.map { t -> live(t).map { it.key } }, briefing?.key?.takeIf { it !in opened },
+    private fun shape(): String = listOf(TodayLogic.PAGE.map { t -> live(t).map { it.key } }, briefing?.key?.takeIf { it !in opened && it !in savedBriefings },
         answers.pending.keys, host.outbox.heldCards().map { (k, h) -> k to h.state }).toString()
 
     /** The same list, live now: only the dimming and the Refreshing line go. False when something in it has to be drawn:
@@ -450,8 +452,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     private fun draw() {
-        if (touching && face == Face.TODAY) { owed = true; return }
-        owed = false
+        if (face == Face.TODAY && scroller.hold()) return
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
         if (face == Face.WORKING) workingLazy.value.draw()
@@ -466,7 +467,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         val y = scroller.scrollY
         val sections = TodayLogic.PAGE.map { it to live(it) }
         val left = sections.sumOf { it.second.size }
-        val strip = briefing?.takeIf { it.key !in opened && it.key !in answers.pending }
+        val strip = briefing?.takeIf { it.key !in opened && it.key !in savedBriefings && it.key !in answers.pending }
         list.removeAllViews()
         heads.clear()
         drawn = shape()
@@ -653,11 +654,12 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** One item. `act` is a button of its own (Handled), which goes under the words; without it the button opens the item,
+    /** One item. `own` is a button of its own (Handled, or Save for later on one to read), which goes under the words; without it the button opens the item,
      *  as the row does. */
     fun rowView(item: TodayItem, tone: TodayLook.Tone, ground: android.graphics.drawable.GradientDrawable, under: String = line(item),
-                act: View? = null, lines: Int = 1): View {
+                own: View? = null, lines: Int = 1): View {
         val r = item.row
+        val act = own ?: if (r.tier == TodayLogic.Tier.READ) laterButton(item) else null
         val pics = if (r.step) thumbs(item) else null
         val padH = Ui.dp(host, 14)
         val row = Ui.hbox(host).apply {
@@ -695,6 +697,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             addView(row, TodayLook.wide())
             addView(pics, TodayLook.wide().apply { marginStart = padH; marginEnd = padH; bottomMargin = Ui.dp(host, 14) })
         }
+        if (item.canLater && act == null) ViewCompat.addAccessibilityAction(row, DateLogic.word(r.tier)) { v, _ -> sheet.later(item, v); true }
         if (r.step || r.tier == TodayLogic.Tier.HANDLED || r.tier == TodayLogic.Tier.WORKING) return whole
         // Only to read: a swipe is Got it too, and a screen reader gets it as an action.
         ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
@@ -727,6 +730,7 @@ class TodayTab(private val host: MainActivity) : Tab {
                 setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 12), 0)
                 addView(Ui.text(host, item.title, 17f * scale, ink, bold = true, maxLines = 2))
                 if (under.isNotBlank()) addView(Ui.text(host, under, 14.5f * scale, quiet, maxLines = 2).apply { setPadding(0, Ui.dp(host, 2), 0, 0) })
+                laterButton(item)?.let { addView(it, TodayLook.wrap()) }
             }, TodayLook.fill())
             addView(TodayLook.chevron(host, quiet))
         }
@@ -821,7 +825,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         TodayLook.ripple(jump)
         jump.setOnClickListener {
             val to = heads.firstOrNull { it.second == TodayLogic.Tier.READ }?.first ?: return@setOnClickListener
-            if (ValueAnimator.areAnimatorsEnabled()) scroller.smoothScrollTo(0, top(to)) else scroller.scrollTo(0, top(to))
+            if (ValueAnimator.areAnimatorsEnabled()) scroller.glideTo(top(to)) else scroller.scrollTo(0, top(to))
             to.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED)
         }
         if (jump.visibility == View.VISIBLE && n == 0) jump.visibility = View.GONE

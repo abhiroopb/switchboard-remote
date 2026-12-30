@@ -13,6 +13,8 @@ object TodayApi {
     const val ACTION = "/api/today/action"
     const val CLEAR = "/api/today/clear"
     const val BACK = "/api/today/back"
+    /** Do later and Save for later, with the day he sees it again (see_again.py on the laptop). */
+    const val LATER = "/api/today/later"
     fun handled(offset: Int, n: Int, search: String): String = "/api/today/handled?offset=$offset&n=$n&search=" + enc(search)
     /** The last list, on the phone, for the next open. */
     const val FILE = "today-cache.json"
@@ -60,6 +62,10 @@ class TodayItem(val json: JSONObject) {
      *  never kept, queued or passed on as ordinary words (security review). A "device" card only shows him a code. */
     val asksCode: Boolean = AnswerLogic.secret(json.optJSONObject("code")?.optString("format"))
 
+    /** He can put it off until a day he picks. The briefing is never a row in the list, so its own button says so. */
+    val canLater: Boolean = json.optBoolean("can_later") || briefing && TodayApi.list(json.optJSONArray("buttons")).any { it.optString("id") == TodayLogic.LATER }
+    /** He put it off, so its line says when he sees it again and not when it is due. */
+    val putOff: Boolean = json.optBoolean("put_off")
     /** What the briefing may do comes from the laptop: without buttons of its own it has none. */
     val hasButtons: Boolean = (json.optJSONArray("buttons")?.length() ?: 0) > 0
 

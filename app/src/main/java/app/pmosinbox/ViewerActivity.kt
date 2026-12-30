@@ -34,16 +34,24 @@ object Opener {
             is LinkRouter.Route.Resolve -> resolve(activity, api, route.ref)
             is LinkRouter.Route.Laptop -> resolve(activity, api, route.ref)
             is LinkRouter.Route.Browser -> web(activity, route.url)
-            LinkRouter.Route.Ignore -> {}
+            LinkRouter.Route.Ignore -> Toast.makeText(activity, "That link can't be opened here.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** A web address in the phone's browser. An email's goes through GmailSite: left to Android, the Gmail app takes
-     *  it and shows its inbox (rt-cf19fb9d5169). */
+    /** A web address in its own app when that is installed and takes it (AppLinks), else in the phone's browser, and never a list
+     *  of apps to choose from. An email's goes to the browser through GmailSite: the Gmail app shows its inbox instead (rt-cf19fb9d5169). */
     private fun web(activity: Activity, url: String) {
-        val opened = if (MailLogic.safeLink(url).isNotEmpty()) GmailSite.open(activity, url) else try {
-            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); true
-        } catch (e: Exception) { false }
+        fun go(change: Intent.() -> Unit): Boolean = try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply(change)); true
+        } catch (e: Exception) { false }     // not installed, or it doesn't take this address
+        fun browser(): Boolean = try { GmailSite.browser(activity) } catch (e: Exception) { null }?.let { p -> go { setPackage(p) } } ?: (!AppLinks.browserOnly(url) && go {})
+        val opened = if (MailLogic.safeLink(url).isNotEmpty()) GmailSite.open(activity, url) else when {
+            AppLinks.host(url).isEmpty() -> browser()
+            else -> AppLinks.apps(url).any { p -> go { setPackage(p); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) } } ||
+                android.os.Build.VERSION.SDK_INT >= 30 && go { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER or Intent.FLAG_ACTIVITY_REQUIRE_DEFAULT) } ||
+                browser()
+        }
         if (!opened) Toast.makeText(activity, "No browser to open it.", Toast.LENGTH_SHORT).show()
     }
 

@@ -1,8 +1,6 @@
 package app.pmosinbox
 
-import android.app.DatePickerDialog
 import android.view.View
-import android.widget.PopupMenu
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
@@ -22,7 +20,13 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
     /** The laptop's list with those rows where they are going. Always from its own rows, so one that wasn't saved is back where
      *  it was (code review). */
     fun placed(sent: List<TodayItem>): List<TodayItem> =
-        DateLogic.placed(sent, moved, android.os.SystemClock.elapsedRealtime(), { it.heading }, ::apply) { it.row }
+        DateLogic.placed(sent, moved, android.os.SystemClock.elapsedRealtime(), { it.heading }, ::apply, { it.version }, { it.json.optString("again") }) { it.row }
+
+    /** A row he put off goes where the laptop will put it (ActionSheet.later), or back to where it was. */
+    fun hold(key: String, m: DateLogic.Move?) {
+        if (m == null) moved.remove(key) else moved[key] = m
+        tab.moved()
+    }
 
     private fun move(date: String, tier: String, heading: String) = DateLogic.Move(date, tier, heading, android.os.SystemClock.elapsedRealtime())
 
@@ -31,6 +35,7 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
         put("list_heading", m.heading)
         put("due_at", DateLogic.endOf(m.date, tab.zone))
         if (m.date.isNotEmpty()) remove("dates")
+        if (m.why.isNotEmpty()) { put("why", m.why); put("put_off", true); remove("work") }     // as the laptop sends one he put off
     })
 
     /** The row's button, or null when the laptop sent no days for it. */
@@ -38,20 +43,8 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
         if (i.dates.isEmpty()) return null
         if (i.key in busy) return TodayLook.button(host, "Saving…", TodayLook.side(TodayLook.dark(host)), filled = false, sp = 15f * scale) {}.apply { isEnabled = false }
         return TodayLook.button(host, "Set a date", TodayLook.side(TodayLook.dark(host)), filled = false, sp = 15f * scale) { v ->
-            val menu = PopupMenu(host, v)
-            i.dates.forEachIndexed { n, d -> menu.menu.add(0, n, n, d.label) }
-            menu.menu.add(0, PICK, PICK, "Pick a date")
-            menu.setOnMenuItemClickListener { m -> if (m.itemId == PICK) pick(i) else i.dates.getOrNull(m.itemId)?.let { save(i, it.date, it) }; true }
-            host.track(menu).show()
+            DayPicker.open(host, v, i.dates, LocalDate.now(tab.zone)) { save(i, it.date, it.takeIf { d -> d.heading.isNotEmpty() }) }
         }.apply { contentDescription = "Set a date for ${i.title}" }
-    }
-
-    private fun pick(i: TodayItem) {
-        val today = LocalDate.now(tab.zone)
-        val d = DatePickerDialog(host, { _, y, m, day -> save(i, LocalDate.of(y, m + 1, day).toString(), null) }, today.year, today.monthValue - 1, today.dayOfMonth)
-        d.datePicker.minDate = today.atStartOfDay(tab.zone).toInstant().toEpochMilli()
-        host.track(d) {}
-        d.show()
     }
 
     private fun save(i: TodayItem, date: String, day: DateLogic.Day?) {
@@ -99,7 +92,34 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
 
     companion object {
         const val PATH = "/api/today/date"
-        private const val PICK = 100
+    }
+}
+
+/** A page's part in putting an item off. What he does on one page shows on every page that has the item. */
+interface DayPage<I> {
+    fun undone(i: I)
+    fun day(i: I, to: DateLogic.Move?)
+
+    /** What the laptop said to a day he picked. */
+    sealed class Reply {
+        object Saved : Reply()
+        /** It is after the due date, so only his yes saves it. */
+        object Ask : Reply()
+        data class No(val line: String) : Reply()
+    }
+
+    companion object {
+        fun <I> go(pages: List<DayPage<I>>, i: I, to: DateLogic.Move) { for (p in pages) p.day(i, to) }
+
+        /** Back where it was. `undone` first: `day` draws at once, and One by one asks then whether he took it back. */
+        fun <I> back(pages: List<DayPage<I>>, i: I) { for (p in pages) { p.undone(i); p.day(i, null) } }
+
+        fun reply(code: Int, confirm: Boolean, said: String): Reply = when {
+            code in 200..299 -> Reply.Saved
+            code == 409 && confirm -> Reply.Ask
+            code == 0 -> Reply.No("The laptop didn't answer, so it may or may not be saved. Look again before you tap.")
+            else -> Reply.No("Not saved. " + said.ifBlank { "Try again." })
+        }
     }
 }
 
@@ -108,20 +128,46 @@ object DateLogic {
     /** One of the laptop's days: what its button says, the day, and where the row goes. */
     data class Day(val label: String, val date: String, val tier: String, val heading: String)
 
-    /** Where a row he dated is going, and when he dated it. */
-    data class Move(val date: String, val tier: String, val heading: String, val at: Long)
+    /** Where a row he dated is going, and when he dated it. `why` and `version` are for one he put off: its new line, and the
+     *  version he tapped. A project's row keeps its key when newer results come, and those are not what he put off. */
+    data class Move(val date: String, val tier: String, val heading: String, val at: Long, val why: String = "", val version: String = "")
     private const val HOLD_MS = 60_000L
 
     /** The laptop's rows with the moved ones in their new places. A move is over once the laptop shows it, its row is gone, or a
-     *  minute has passed. */
-    fun <T> placed(sent: List<T>, moved: MutableMap<String, Move>, now: Long, heading: (T) -> String, apply: (T, Move) -> T, row: (T) -> TodayLogic.Row): List<T> {
+     *  minute has passed. One he put off must show its new day too: two days can share a heading ("This week"). */
+    fun <T> placed(sent: List<T>, moved: MutableMap<String, Move>, now: Long, heading: (T) -> String, apply: (T, Move) -> T,
+                   version: (T) -> String = { "" }, again: (T) -> String = { "" }, row: (T) -> TodayLogic.Row): List<T> {
         moved.entries.removeAll { (key, m) ->
             val there = sent.firstOrNull { row(it).key == key }
-            there == null || now - m.at > HOLD_MS || heading(there) == m.heading && row(there).tier == TodayLogic.Tier.of(m.tier)
+            there == null || now - m.at > HOLD_MS || m.version.isNotEmpty() && version(there) != m.version || heading(there) == m.heading && row(there).tier == TodayLogic.Tier.of(m.tier) && (m.why.isEmpty() || again(there) == m.date)
         }
         if (moved.isEmpty()) return sent
         val (going, rest) = sent.partition { row(it).key in moved }
         return merge(rest, going.map { apply(it, moved.getValue(row(it).key)) }, row)
+    }
+
+    /** The days he can see something again: the laptop's that are still ahead, since its list can be from before midnight, and
+     *  No date last. */
+    fun again(sent: List<Day>, today: LocalDate): List<Day> =
+        sent.filter { d -> d.date.isNotEmpty() && try { LocalDate.parse(d.date) > today } catch (e: java.time.DateTimeException) { false } } +
+            (sent.firstOrNull { it.date.isEmpty() } ?: Day(NO_DATE, "", "later", NO_DATE))
+
+    /** Where a row he puts off goes at the tap. A day from the calendar has no heading until the laptop answers, so its row waits
+     *  under the day itself. */
+    fun putOff(day: Day, version: String, at: Long): Move = Move(day.date, "later", day.heading.ifEmpty { said(day.date) }, at,
+        if (day.date.isEmpty()) "You put this off with no date." else "You'll see this again ${said(day.date)}.", version)
+
+    /** "Mon Dec 28", as the laptop says a day. */
+    fun said(date: String): String = try {
+        java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", java.util.Locale.US).format(LocalDate.parse(date))
+    } catch (e: java.time.DateTimeException) { NO_DATE }
+    private const val NO_DATE = "No date"
+
+    /** What the button says: a card to read is saved, a step is put off, and one that already waits gets another day. */
+    fun word(tier: TodayLogic.Tier): String = when (tier) {
+        TodayLogic.Tier.READ -> "Save for later"
+        TodayLogic.Tier.LATER -> "Change the day"
+        else -> "Do later"
     }
 
     /** The end of that day where he is, as the laptop writes a due time, or "" for no day. */
