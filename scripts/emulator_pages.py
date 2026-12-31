@@ -410,6 +410,28 @@ def got_it(shot, check) -> bool:
     return False
 
 
+def settled(most: int = 240) -> None:
+    """Waits until Android has finished starting. Before that a tap can be lost and any app can stop responding."""
+    end = time.monotonic() + most
+    while time.monotonic() < end:
+        load = adb("shell", "cat", "/proc/loadavg").split()
+        if load and float(load[0]) < 3:
+            break
+        time.sleep(10)
+    print("load", adb("shell", "cat", "/proc/loadavg").strip(), flush=True)
+
+
+def in_front(shot) -> bool:
+    """The app can be read. A box from Android over it is closed first: Back does that, and the app is opened again."""
+    for _ in range(3):
+        adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+        if wait("Today", 30) is not None:
+            return True
+        shot("not-in-front")
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apk", required=True, type=Path)
@@ -434,11 +456,15 @@ def main() -> int:
         if not ok:
             shot("failed")
 
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # Android's "isn't responding" box covered a whole run
     adb("uninstall", PKG)
     adb("install", "-r", "-g", str(a.apk), timeout=300)
     adb("logcat", "-c")
     adb("shell", "cmd", "uimode", "night", "yes")
+    settled()
     try:
+        if not in_front(shot):
+            raise ValueError("the app isn't what the screen shows, so nothing after this would be about the app")
         walk(shot, check)
         adb("shell", "cmd", "uimode", "night", "no")
         look(shot, check)
