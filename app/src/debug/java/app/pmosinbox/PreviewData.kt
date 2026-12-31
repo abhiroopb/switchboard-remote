@@ -25,8 +25,6 @@ object PreviewData {
         val app = context.applicationContext
         appContext = app
         Api.preview = object : Api.Preview {
-            // files/today-variant "guards": codes are kept out of pictures as in the real app, to prove which pages do
-            override val guards get() = try { java.io.File(app.filesDir, "today-variant").readText().trim() == "guards" } catch (e: Exception) { false }
             override fun get(path: String): JSONObject = when {
                 path.startsWith("/api/nudges") -> NudgesPreview.get(app, path)   // 1.9.0 Nudges tab
                 path.startsWith("/api/today/message") || path.startsWith(DraftLogic.LIST) ||

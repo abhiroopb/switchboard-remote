@@ -65,6 +65,9 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     private var search = ""
     /** The newest thing on this list, by the laptop's clock, kept as his last look once he leaves the page. */
     private var readAt = 0L
+    private val store = CardStore.at(host.filesDir)
+    /** When the phone kept the list on screen, 0 for one straight from the laptop. */
+    private var savedAt = 0L
     /** Only what he had in front of him counts as looked at: a reload behind another page doesn't (code review). */
     private var onScreen = false
     /** Only the newest request may fill the list: an older answer (another search, a page asked twice) is dropped. */
@@ -118,10 +121,29 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val path = TodayApi.handled(offset, n, search)
         // What he has open is read again with the page, and the page is only swapped when all of it is here.
         val want = if (search.isEmpty() && offset == 0) opened.filterValues { it.rows.isNotEmpty() }.mapValues { it.value.rows.size } else emptyMap()
+        val whole = search.isEmpty() && offset == 0
+        val first = !loaded && whole
+        val ticket = store.ticket()
         Thread {
+            // The list from last time at once, while the laptop answers. Its buttons wait for the new one, as after a visit elsewhere.
+            if (first) store.get(CardStore.Kind.LIST, "handled", System.currentTimeMillis())?.let { k ->
+                val page = try { JSONObject(k.text) } catch (e: org.json.JSONException) { null }
+                if (page != null) host.runOnUiThread {
+                    if (mine != asked || loaded || host.isDestroyed) return@runOnUiThread
+                    items = TodayApi.list(page.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
+                    total = page.optInt("total", items.size)
+                    days = HandledDays.groups(page)
+                    step = page.optInt("step", HandledDays.STEP).coerceIn(1, HandledDays.MOST)
+                    loaded = true
+                    old = true
+                    savedAt = k.at
+                    draw()
+                }
+            }
             var why = ""
             val again = HashMap<String, HandledDays.Open<TodayItem>>()
             val json: JSONObject? = try { host.api.getJson(path).also { page ->
+                if (whole) store.put(CardStore.Kind.LIST, "handled", "", page.toString(), System.currentTimeMillis(), ticket)
                 val here = HandledDays.groups(page)?.let(HandledDays::keys).orEmpty()
                 val by = page.optInt("step", HandledDays.STEP).coerceIn(1, HandledDays.MOST)
                 for ((key, had) in want) if (key in here) again[key] = rowsOf(key, 0, HandledDays.again(had, by))
@@ -143,8 +165,10 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
                     if (search.isEmpty() && offset == 0) take(json, want, again)
                     if (offset == 0) {
                         old = false
+                        savedAt = 0L
                         if (search.isEmpty()) readAt = got.maxOfOrNull { closedAt(it) } ?: 0L
                     } else if (old) reload()   // a later page says nothing about the rows above it
+                    if (whole) tab.keeper.follow(got.take(30), fresh = true)      // so one he opens is whole at once
                     tab.handledRowsLoaded(got + days.orEmpty().flatMap { g -> g.items.map { TodayItem(it) } } + again.values.flatMap { it.rows }, firstPage = offset == 0)
                 }
                 draw()
@@ -159,6 +183,10 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val rows = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         return HandledDays.Open(rows, json.optInt("total", rows.size))
     }
+
+    /** Every row on the page from the top down, for an open card's neighbours. */
+    private val rows = LinkedHashMap<String, TodayItem>()
+    fun order(): List<TodayItem> = rows.values.toList()
 
     private fun id(i: TodayItem) = i.json.optString("id").ifEmpty { i.key }
 
@@ -239,6 +267,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.HANDLED, dark)
         box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f * host.prefs.textPercent / 100f)
         list.removeAllViews()
+        rows.clear()
         // What he finished a moment ago is here at once, while the laptop saves it (Abhi, Thu Dec 24 2026).
         val here = (items + days.orEmpty().flatMap { g -> g.items.map { TodayItem(it) } } + opened.values.flatMap { it.rows }).flatMap { it.row.covers }.toSet()
         val now = if (search.isNotEmpty()) emptyList() else tab.justDone().filter { it.key !in here }
@@ -247,13 +276,14 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
         if (problem.isNotEmpty() && none && loading) list.addView(tab.plain("Loading…"), TodayLook.wide())
         else if (problem.isNotEmpty() && none) list.addView(tab.trouble(problem) { reload() }, TodayLook.wide())
         else if (problem.isNotEmpty()) {
-            list.addView(tab.plain("$problem This list may be old."))
+            list.addView(tab.plain("$problem ${CardRules.age(savedAt, System.currentTimeMillis()).let { if (it.isEmpty()) "This list may be old" else it }}."))
             list.addView(more("Try again") { reload() }, morePlace())
         } else if (none && (now.isEmpty() || !loaded)) list.addView(when {
             !loaded -> tab.plain("Loading…")
             search.isNotEmpty() -> tab.middle("🔎", "No match", "Nothing handled in the last 30 days matches \"$search\".")
             else -> tab.middle("🗂️", "Nothing handled yet", "What closes shows here for 30 days, with the reason.")
         }, TodayLook.wide())
+        if (problem.isEmpty()) CardRules.age(savedAt, System.currentTimeMillis()).let { if (it.isNotEmpty()) list.addView(tab.plain("$it. Refreshing…")) }
         for (g in days.orEmpty()) list.addView(if (g.day) day(g) else end(g), if (g.day) tab.gap() else side(12))
         // What he asked for and is done since he last looked comes first (Abhi, Thu Dec 24 2026).
         val shown = items.filter { !ActionSheet.hides(it) }
@@ -286,6 +316,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
 
     /** `under` is the part it stands in: after Got it the same row can be under Reviewed, and he isn't taken there. */
     private fun stack(item: TodayItem, under: String): View {
+        rows[item.key] = item
         // A row the laptop sent no stack for still says what it was and why it closed.
         val r = StackedRows.row(item.json.optJSONObject("stack")) ?: StackedRows.Row("", "done", "", item.source, "", item.title, item.handledLine)
         return StackedRows.view(host, ActionSheet.doing(item.key)?.let { r.copy(did = it) } ?: r, scale) { tab.openItem(item) }.apply { tag = "$ROW$under:${id(item)}" }
@@ -373,6 +404,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
     }
 
     private fun row(item: TodayItem, tone: TodayLook.Tone, on: android.graphics.drawable.GradientDrawable): View {
+        rows[item.key] = item
         val main = TodayLogic.handledMain(item.buttons)
         val button = main?.let { b -> acts.button(item, b, TodayLook.side(TodayLook.dark(host)), 15f * host.prefs.textPercent / 100f) { tab.openItem(item) } }
             ?.apply {

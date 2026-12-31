@@ -115,6 +115,8 @@ object OutboxLogic {
         // 2.0.0: Got it and his typed words on a Today item, and Undo of Got it. Other buttons are never held (ActionSheet).
         // The laptop has to keep their client ids (QUEUEABLE in inbox_server.py), as for every route here.
         TodayApi.CLEAR, TodayApi.ACTION, TodayApi.BACK,
+        // Build 40: Drop. It never answers, and the laptop refuses one for a card that changed.
+        TodayApi.DROP,
         // 1.9.1: his own words on one nudge. The laptop keeps the same words once, so a resend is harmless.
         NudgesLogic.ANSWER)
     private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
@@ -182,6 +184,10 @@ object OutboxLogic {
 
     /** A waiting item held past HELD_MAX_MS. */
     fun tooOld(item: Line, now: Long): Boolean = item.state == QUEUED && now - item.createdAt > HELD_MAX_MS
+
+    /** Whether Try again may send it once more: it waits, or it was refused and isn't out of date. The same client id goes, so
+     *  nothing runs twice, and the laptop checks the card again. */
+    fun canRetry(item: Line, now: Long): Boolean = item.state == QUEUED || item.state == NOT_SENT && now - item.createdAt < HELD_MAX_MS
 
     /** Drops sent items after SENT_SHOWN_MS and "Not sent" ones after FLAGGED_KEPT_MS. */
     fun <T : Line> prune(items: List<T>, now: Long): List<T> = items.filter {

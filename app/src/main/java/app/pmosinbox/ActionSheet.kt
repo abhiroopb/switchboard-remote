@@ -34,6 +34,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         fun closed(i: TodayItem) {}
         /** He took it back before it went. */
         override fun undone(i: TodayItem) {}
+        /** The card as the laptop has it now, for a second change to one he just put off. */
+        fun current(i: TodayItem): TodayItem = i
         /** He put it off: its row goes there now, or back to where it was (null). */
         override fun day(i: TodayItem, to: DateLogic.Move?) {}
         /** It was not saved after all: the item is on its page again, with why. */
@@ -41,9 +43,9 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
     }
 
     /** One of the laptop's buttons. `ask` is called when it needs his words first. */
-    fun button(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone, sp: Float, filled: Boolean = false, minDp: Int = 48,
+    fun button(i: TodayItem, b: TodayLogic.Button, tone: TodayLook.Tone, sp: Float, filled: Boolean = false, minDp: Int = 48, says: String = b.label,
                ask: (TodayLogic.Button) -> Unit): View =
-        TodayLook.button(host, b.label + wait(i, b), tone, filled = filled, sp = sp, minDp = minDp) { v -> press(i, b, v) { ask(b) } }.apply { alpha = if (tag(i, b) in busy) 0.5f else 1f }
+        TodayLook.button(host, says + wait(i, b), tone, filled = filled, sp = sp, minDp = minDp) { v -> press(i, b, v) { ask(b) } }.apply { alpha = if (tag(i, b) in busy) 0.5f else 1f }
 
     /** One tap on one of the laptop's buttons, from a button or from the More menu at `v`. */
     fun press(i: TodayItem, b: TodayLogic.Button, v: View, ask: () -> Unit) {
@@ -58,14 +60,18 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         DayPicker.open(host, v, DateLogic.again(DayPicker.again, today), today.plusDays(1)) { putOff(i, it, sure = false) }
     }
 
+    /** The right swipe: the day the laptop named, saved with no picker, with Change and Undo on the line that says so. False when
+     *  nothing was started, so the row comes back. */
+    fun saveFor(i: TodayItem, day: CardRules.LaterDay): Boolean = putOff(i, DateLogic.Day(day.label, day.date, "later", day.heading), sure = false)
+
     /** The day he picked before is still on its way. Said, so a second pick is never dropped without a word. */
     private fun saving(i: TodayItem): Boolean = ("${i.key} ${TodayLogic.LATER}" in busy).also {
         if (it) LockedActivity.tell("Still saving the last day. Try again in a moment.") }
 
-    private fun putOff(i: TodayItem, day: DateLogic.Day, sure: Boolean) {
+    private fun putOff(i: TodayItem, day: DateLogic.Day, sure: Boolean): Boolean {
         val tag = "${i.key} ${TodayLogic.LATER}"
-        if (saving(i) || hides(i)) return
-        if (outbox.unreachable()) { LockedActivity.tell("The laptop is out of reach, so nothing was done. Try again when it is back."); return }
+        if (saving(i) || hides(i)) return false
+        if (outbox.unreachable()) { LockedActivity.tell("The laptop is out of reach, so nothing was done. Try again when it is back."); return false }
         busy.add(tag)
         CardAnswers.buzz(where.anchor)
         val to = DateLogic.putOff(day, i.version, SystemClock.elapsedRealtime())
@@ -76,7 +82,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             when (val r = DayPage.reply(code, json.optBoolean("confirm"), TodayApi.said(json))) {
                 DayPage.Reply.Saved -> {
                     DayPage.go(pages(), i, to.copy(tier = json.optString("tier", to.tier), heading = json.optString("heading").ifBlank { to.heading }))
-                    LockedActivity.tell(TodayApi.said(json).ifBlank { to.why }, json.optString("undo_label").ifBlank { "Undo" }, 8000) { (here() ?: this).undoDay(i, TodayApi.receipt(json)) }
+                    LockedActivity.tell(TodayApi.said(json).ifBlank { to.why }, json.optString("undo_label").ifBlank { "Undo" }, 8000, LockedActivity.Also("Change") {
+                        (here() ?: this).let { it.later(it.where.current(i), it.where.anchor) } }) { (here() ?: this).undoDay(i, TodayApi.receipt(json)) }
                 }
                 DayPage.Reply.Ask -> { DayPage.back(pages(), i); sure(i, day, TodayApi.said(json)) }
                 is DayPage.Reply.No -> {
@@ -86,15 +93,16 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
                 }
             }
         }
+        return true
     }
 
     /** The day he picked is after it is due. Said first, and only his yes saves it. */
     private fun sure(i: TodayItem, day: DateLogic.Day, says: String) {
-        val yes = { (here() ?: this).putOff(i, day, sure = true) }
+        val yes: () -> Unit = { (here() ?: this).putOff(i, day, sure = true) }
         val a = here()?.host
         if (a == null || !a.canShowDialog()) {
             for (p in pages()) p.back(i, "Not saved. $says")        // the line below can be gone before he is back, and this stays on the item
-            LockedActivity.tell(says, "Do it anyway", 10_000, yes)
+            LockedActivity.tell(says, "Do it anyway", 10_000, go = yes)
             return
         }
         a.track(com.google.android.material.dialog.MaterialAlertDialogBuilder(a).setTitle("That's after it's due").setMessage(says)
@@ -162,6 +170,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         // `sure`: it was not saved. With no answer at all it may have been, and the line says that instead.
         fun no(line: String, sure: Boolean = true) {
             back()
+            if (!undoing) TapNow.say(i.json, CardRules.Now(if (sure) "Not done. $line" else line, "failed"), SystemClock.elapsedRealtime())
             if (mine != null && gone[i.key] === mine) gone.remove(i.key)
             if (mine != null || closes) here()?.where?.back(i, if (sure) "Not saved. $line" else line)
             LockedActivity.tell(if (undoing && sure) "Not undone, so your answer stands. $line" else line)
@@ -178,10 +187,9 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         if (undoing) TodayApi.undoing(body, receipt) else body.put("version", i.version)
         fun away(asked: Boolean) {
             when (TodayLogic.away(typed = text.isNotEmpty(), asked = asked)) {
-                TodayLogic.Away.HOLD -> if (SecretLook.says(text)) no(if (asked) "The laptop didn't answer, so it may or may not be done. Look again before you send it."
-                    else "The laptop is out of reach, and words with a code or a password don't wait on the phone.", sure = !asked) else {
+                TodayLogic.Away.HOLD -> {
                     val why = outbox.hold("today", TodayApi.ACTION, body, "${b.label}: ${i.title.take(80)}", "text", tap = tap)
-                    if (why != null) no(why) else { LockedActivity.tell(HELD); if (closes) where.closed(i) }
+                    if (why != null) no(why) else { LockedActivity.tell(HELD); TapNow.say(i.json, CardRules.Now(HELD, "queued"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) }
                 }
                 TodayLogic.Away.NOT_DONE -> no("The laptop is out of reach, so nothing was done. Try again when it is back.")
                 TodayLogic.Away.UNKNOWN -> no("The laptop didn't answer, so it may or may not be done. Look again before you tap.", sure = false)
@@ -193,7 +201,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         busy.add(tag)
         // The card answers the tap now, and the saving goes on behind it.
         if (leaves) { mine = Gone(i.version, i.row.tier == TodayLogic.Tier.HANDLED).also { gone[i.key] = it }; where.left(i) }
-        else { doing[i.key] = "${b.label}: on its way"; if (closes) where.closed(i) else where.changed() }
+        else { doing[i.key] = "${b.label}: on its way"; TapNow.say(i.json, CardRules.Now("${b.label}: on its way", "sent"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) else where.changed() }
         everyone()
         fun over() { busy.remove(tag); doing.remove(i.key) }
         val go = Runnable {
@@ -206,6 +214,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
                     over()
                     val said = TodayApi.said(json)
                     val undo = TodayLogic.Button(json.optString("undo"), json.optString("undo_label").ifBlank { "Undo" })
+                    // What happens next stays on the card, where the line at the bottom is gone in seconds.
+                    if (code in 200..299) { if (undoing) TapNow.drop(i.key) else TapNow.say(i.json, CardRules.now(json.optJSONObject("now")) ?: CardRules.Now(said.ifBlank { "Done: ${b.label}." }, "done"), SystemClock.elapsedRealtime()) }
                     when {
                         code == 0 -> away(asked = true)
                         code == -1 -> no("Not paired. Open Settings and pick Pair again.")
@@ -233,6 +243,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             else {
                 LATER.removeCallbacks(go)
                 over()
+                TapNow.drop(i.key)
                 back()
                 if (mine != null && gone[i.key] === mine) gone.remove(i.key)
                 here()?.where?.undone(i)

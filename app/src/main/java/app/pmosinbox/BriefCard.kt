@@ -125,7 +125,7 @@ object BriefCard {
         }
         if (brief.next.isNotBlank()) {
             box.addView(section(ctx, pal, "Next step", scale))
-            box.addView(bullet(ctx, pal, brief.next, scale, onLink))
+            box.addView(bullet(ctx, pal, brief.next, scale, onLink))      // several steps draw as a list of their own
         }
         if (brief.verbatim.isNotBlank()) box.addView(Ui.text(ctx, brief.verbatim, 14f * scale, pal.ink).apply {
             typeface = android.graphics.Typeface.MONOSPACE
@@ -252,7 +252,13 @@ object BriefCard {
             isAccessibilityHeading = true
         }
 
+    /** Text that is more than one line of words (steps, a list, a table) has marks of its own, so it gets no bullet over them. Pure. */
+    fun blocks(text: String): Boolean = TableLogic.has(text) || Markdown.parse(text).size > 1
+
     private fun bullet(ctx: Context, pal: Palette, text: String, scale: Float, onLink: (String) -> Unit): View {
+        if (blocks(text)) return MdView.of(ctx, pal, text, onLink) {
+            Ui.text(ctx, md(ctx, pal, it, onLink), 16f * scale, pal.ink).apply { setLineSpacing(0f, 1.2f); linksOn() }
+        }.apply { setPadding(0, Ui.dp(ctx, 4), 0, 0) }
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, Ui.dp(ctx, 4), 0, 0) }
         row.addView(Ui.text(ctx, "•", 16f * scale, pal.muted).apply {
             typeface = android.graphics.Typeface.DEFAULT

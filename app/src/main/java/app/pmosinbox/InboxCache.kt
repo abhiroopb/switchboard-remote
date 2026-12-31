@@ -63,6 +63,7 @@ object InboxCache {
 
     fun clearSaved(dir: java.io.File) {
         for (name in SAVED) java.io.File(dir, name).delete()
+        CardStore.at(dir).clear()      // whole cards, emails, pictures, Drafts and Handled
     }
 
     /** The line under a cut card's text on its open page. */

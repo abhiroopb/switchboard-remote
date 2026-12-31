@@ -21,7 +21,11 @@ import org.json.JSONObject
 /**
  * Every draft a worker wrote for him, whole: who it goes to, from which account, and the full text (Switchboard 2.0.0,
  * rt-31cfdc5bba6f). He can change it, ask for a rewrite, or drop it, with Undo. Nothing on this screen sends: Send opens
- * SendActivity, which reads the email again from the laptop. Screenshots are blocked and nothing is saved on the phone.
+ * SendActivity, which reads the email again from the laptop.
+ *
+ * Build 40 (Abhi, Wed Dec 30 2026: "Draft is a useful tab, but it never seems to have anything. Store any draft (and unset
+ * messages here). It also didn't load for me this time around"): the last list shows at once from the phone, what the laptop
+ * couldn't read is said, and what he typed or sent that hasn't gone yet stands here too.
  */
 class DraftsActivity : LockedActivity() {
 
@@ -32,6 +36,16 @@ class DraftsActivity : LockedActivity() {
     private lateinit var root: LinearLayout
     private var drafts: List<DraftLogic.Draft> = emptyList()
     private var line = ""
+    /** What the laptop couldn't read, in its words, and why there is no new list. */
+    private var missing = ""
+    private var problem = ""
+    /** When the phone kept the list on screen, 0 for one straight from the laptop. */
+    private var savedAt = 0L
+    /** His own words that haven't gone: typed on a card, or held for the laptop. */
+    private class Unsent(val title: String, val text: String, val state: String, val card: String, val held: String, val again: Boolean, val key: String = "")
+    private var unsent: List<Unsent> = emptyList()
+    private val outbox by lazy { Outbox.get(this) }
+    private val moved: () -> Unit = { if (!isDestroyed && !isLocked && typing.isEmpty()) { readUnsent(); draw() } }
     private var openId = ""
     private var loaded = false
     private var seq = 0
@@ -95,11 +109,45 @@ class DraftsActivity : LockedActivity() {
         load()
     }
 
+    override fun onStart() { super.onStart(); outbox.listen(moved) }
+    override fun onStop() { outbox.unlisten(moved); super.onStop() }
+
+    /** Read again at every load and every change: both live on this phone. */
+    private fun readUnsent() {
+        val now = System.currentTimeMillis()
+        val titles = try { TodayApi.list(JSONObject(java.io.File(filesDir, TodayApi.FILE).readText().substringAfter('\n')).optJSONArray("items")).associate { it.optString("key") to TodayItem(it).title } }
+            catch (e: Exception) { emptyMap() }
+        val held = outbox.all().filter { it.waiting || it.state == OutboxLogic.NOT_SENT }.map { Unsent(it.title, it.text,
+            OutboxLogic.stateLine(it, now) { at -> FilesLogic.shortTime(java.time.Instant.ofEpochMilli(at).toString(), now, java.util.TimeZone.getDefault()) },
+            it.card, it.id, OutboxLogic.canRetry(it, now)) }
+        val typed = prefs.draftKeys("").filter { !it.startsWith(TodaySheet.ASKS) }.mapNotNull { k ->
+            val text = prefs.draft(k).trim()
+            val card = if (k.startsWith("today:") || k.startsWith("inbox:")) k.substringAfter(':') else ""
+            if (text.isEmpty()) null else Unsent(if (card.isEmpty()) DraftLogic.where(k) else titles[card] ?: "On a card", text, "Typed, not sent", card, "", false, k)
+        }
+        unsent = held + typed
+    }
+
     fun load() {
         val mine = ++seq
         swipe.isRefreshing = true
+        readUnsent()
+        val store = CardStore.at(filesDir)
+        val first = drafts.isEmpty() && !drawn
+        if (unsent.isNotEmpty() && typing.isEmpty()) draw()
+        val ticket = store.ticket()
         Thread {
-            val got: Any = try { api.getJson(DraftLogic.LIST, 40) } catch (e: Api.Failed) {
+            // The list from last time, at once and with no laptop.
+            if (first) store.get(CardStore.Kind.LIST, "drafts", System.currentTimeMillis())?.let { k ->
+                val had = try { JSONObject(k.text) } catch (e: org.json.JSONException) { null }
+                if (had != null) runOnUiThread {
+                    if (isDestroyed || mine != seq || drafts.isNotEmpty() || typing.isNotEmpty()) return@runOnUiThread
+                    drafts = DraftLogic.parse(had)
+                    savedAt = k.at
+                    draw()
+                }
+            }
+            val got: Any = try { api.getJson(DraftLogic.LIST, 40).also { store.put(CardStore.Kind.LIST, "drafts", "", it.toString(), System.currentTimeMillis(), ticket) } } catch (e: Api.Failed) {
                 e.body?.optString("message").orEmpty().ifBlank { e.plain() }
             } catch (e: Api.Unpaired) { "Pair the laptop first (menu, Pair again)." }
             catch (e: Exception) { "Cannot reach the laptop. Pull down to try again." }
@@ -109,13 +157,16 @@ class DraftsActivity : LockedActivity() {
                 if (got is JSONObject) {
                     drafts = DraftLogic.parse(got)
                     line = MailLogic.plain(got.optString("line"))
+                    missing = MailLogic.plain(got.optString("missing"))
+                    problem = ""
+                    savedAt = 0L
                     if (typing.isNotEmpty() && !drawn && drafts.none { it.id == openId }) lost()
                     else if (typing.isEmpty() || !drawn) draw()
-                } else if (drafts.isEmpty()) {
-                    list.removeAllViews()
-                    drawn = false   // an editor that stood here is drawn again by the next list
-                    list.addView(muted(got.toString()))
-                } else say(got.toString())
+                } else {
+                    problem = got.toString()
+                    if (typing.isEmpty()) draw() else say(problem)
+                    if (drafts.isEmpty()) drawn = false   // an editor that stood here is drawn again by the next list
+                }
             }
         }.start()
     }
@@ -125,7 +176,6 @@ class DraftsActivity : LockedActivity() {
         val words = typed
         stopTyping()
         if (words.isBlank()) return
-        if (SecretLook.says(words)) secureMail(this, Api.guards)
         list.addView(muted("That draft is gone. This is what you typed:"), 0)
         list.addView(MailActivity.plainText(this, pal, words).apply { setPadding(0, dp(8), 0, dp(16)) }, 1)
     }
@@ -133,13 +183,53 @@ class DraftsActivity : LockedActivity() {
     private fun draw() {
         drawn = true
         list.removeAllViews()
-        secureMail(this, Api.guards && (SecretLook.says(typed) || drafts.any { SecretLook.says(listOf(it.title, it.subject, it.body, it.hidden, it.note).joinToString("\n")) }))
-        if (drafts.isEmpty()) {
-            list.addView(muted("No drafts are waiting."))
-            return
+        // An empty list that couldn't be read never says there is nothing.
+        if (problem.isNotBlank()) {
+            list.addView(muted(problem))
+            list.addView(second("Try again") { load() }, full(8))
         }
+        CardRules.age(savedAt, System.currentTimeMillis()).let { if (it.isNotEmpty()) list.addView(muted(if (problem.isBlank()) "$it. Refreshing…" else "$it.")) }
+        if (missing.isNotBlank()) list.addView(muted(missing))
+        if (unsent.isNotEmpty()) {
+            list.addView(heading("Not sent yet"))
+            unsent.forEach { list.addView(unsentCard(it), full(8)) }
+            if (drafts.isNotEmpty()) list.addView(heading("Written for you"))
+        }
+        if (drafts.isEmpty() && problem.isBlank() && missing.isBlank() && savedAt == 0L && (unsent.isEmpty() || !swipe.isRefreshing))
+            list.addView(muted(if (swipe.isRefreshing) "Loading…" else if (unsent.isEmpty()) "No drafts, and nothing of yours waits to be sent." else "No drafts from the laptop."))
         drafts.forEach { d -> list.addView(card(d), full(8)) }
         if (line.isNotBlank()) list.addView(muted(line).apply { setPadding(dp(4), dp(14), dp(4), dp(16)) })
+    }
+
+    private fun heading(text: String): View = Ui.text(this, text, 16f, pal.ink, bold = true).apply { isAccessibilityHeading = true; setPadding(dp(4), dp(16), dp(4), 0) }
+
+    /** His own words, whole, with where they stand. The card they are for is a tap away. */
+    private fun unsentCard(u: Unsent): View = Ui.card(this, pal).apply {
+        addView(Ui.vbox(context, 16, 14).apply {
+            addView(Ui.text(context, u.title, 16.5f, pal.ink, bold = true, maxLines = 3))
+            addView(muted(u.state))
+            if (u.text.isNotBlank()) addView(MailActivity.plainText(this@DraftsActivity, pal, u.text).apply { setPadding(0, dp(12), 0, 0) })
+            val row = TodayLook.Grid(context, dp(8))
+            if (u.card.isNotEmpty()) row.addView(second("Open the card") { openCard(u.card) })
+            if (u.again) row.addView(second("Try again") { if (!outbox.retry(u.held)) say("It is sending right now, or too old to send.") })
+            row.addView(second("Drop") {
+                if (u.held.isNotEmpty()) { if (!outbox.cancel(u.held)) say("It is sending right now. Look again in a moment.") }
+                else {
+                    val words = prefs.draft(u.key)
+                    prefs.setDraft(u.key, "")
+                    readUnsent(); draw()
+                    say("Dropped.", "Undo") { prefs.setDraft(u.key, words); readUnsent(); draw() }
+                }
+            })
+            addView(row, full(12))
+        })
+    }
+
+    /** As a tap on an alert opens one: the app's own way in, after its lock. */
+    private fun openCard(key: String) {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_INBOX, true).putExtra(MainActivity.EXTRA_INBOX_KEY, key).putExtra(MainActivity.EXTRA_NONCE, prefs.notifyNonce))
+        finish()
     }
 
     private fun card(d: DraftLogic.Draft): View {
@@ -170,7 +260,7 @@ class DraftsActivity : LockedActivity() {
 
     private fun inside(col: LinearLayout, d: DraftLogic.Draft) {
         if (d.note.isNotBlank()) col.addView(MailActivity.plainText(this, pal, d.note).apply { setPadding(0, dp(12), 0, 0) })
-        if (d.hidden.isNotBlank()) col.addView(MailActivity.plainText(this, pal, d.hidden).apply { setPadding(0, dp(12), 0, 0) })
+        if (d.hidden.isNotBlank() && d.body.isBlank()) col.addView(MailActivity.plainText(this, pal, d.hidden).apply { setPadding(0, dp(12), 0, 0) })
         else {
             DraftLogic.fields(d).forEach { (name, value) ->
                 val row = Ui.hbox(this).apply { gravity = Gravity.TOP; setPadding(0, dp(if (name == "To") 12 else 4), 0, 0) }
@@ -217,10 +307,7 @@ class DraftsActivity : LockedActivity() {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    typed = s?.toString().orEmpty()
-                    if (SecretLook.says(typed)) secureMail(this@DraftsActivity, Api.guards)
-                }
+                override fun afterTextChanged(s: android.text.Editable?) { typed = s?.toString().orEmpty() }
             })
         }
         col.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

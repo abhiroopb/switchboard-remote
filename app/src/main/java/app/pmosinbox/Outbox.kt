@@ -120,6 +120,19 @@ class Outbox private constructor(private val app: Context) {
         return true
     }
 
+    /** Try again on one that was refused, or that waits (rt-3f4f377b341a). False when it is gone, sending or too old. */
+    fun retry(id: String): Boolean {
+        synchronized(this) {
+            val item = items.firstOrNull { it.id == id } ?: return false
+            if (!OutboxLogic.canRetry(item, System.currentTimeMillis())) return false
+            item.state = OutboxLogic.QUEUED; item.tries = 0; item.nextTryAt = 0L; item.doneAt = 0L; item.note = ""
+            save()
+        }
+        changed()
+        kick(force = true)
+        return true
+    }
+
     /** Forget, a revoke from the laptop, and a pairing with another one: nothing held may go to a laptop this phone is no
      *  longer paired with. Everything he had typed and not sent goes too (2.0.0, security review). */
     fun clear() {

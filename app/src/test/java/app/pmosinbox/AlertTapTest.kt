@@ -99,14 +99,6 @@ class AlertTapTest {
             TapTarget.find(listOf(old, new), alert("reminder", "r:7f3a:mon", id = 5_000)))
     }
 
-    @Test fun onlyAnAlertThatHoldsACodeStaysOutOfScreenshots() {
-        for (a in listOf(alert("cos-dialog"), alert("question", "o:cd-0123456789"), alert("nudge", "msg:gmail:0123456789abcdef"),
-                alert("done", "d:task:rt-0123456789ab").copy(title = "The code review is done", body = "3 findings")))
-            assertFalse(a.kind, AlertTap.private(alert("fold", items = listOf(alert("done"), a))))
-        for (body in listOf("Enter code 4821-77 on the TV", "Your PIN is 9034", "Code: KX7Q2", "code 482 913"))
-            assertTrue(body, AlertTap.private(alert("fold", items = listOf(alert("question").copy(body = body)))))
-    }
-
     @Test fun loadingIsNeverCalledSettled() {
         assertEquals(Step.LOADING, step(Found.UNKNOWN, Asked.NO))
         assertEquals(Step.SLOW, step(Found.UNKNOWN, Asked.NO, here = AlertTap.SLOW_MS))

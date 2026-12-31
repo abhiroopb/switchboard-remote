@@ -173,10 +173,6 @@ class InboxTab(private val host: MainActivity) : Tab {
     private var scrolledTo = ""
 
     init {
-        frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = guard(codeOpen)
-            override fun onViewDetachedFromWindow(v: View) = guard(false)
-        })
         toggle.addView(segNeeds)
         toggle.addView(segDone)
         toggle.addView(segTodo)
@@ -1295,19 +1291,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** A card that asks for a code, or shows him one to type elsewhere, stays out of screenshots while it is open, as on
-     *  Today (TodaySheet.guard). Another tab has its own rule, and leaving the app keeps the block on. */
-    private var codeOpen = false
-    private var secure = false
-    private fun guard(on: Boolean) {
-        if (!Api.guards) return
-        if (on || secure) host.secureContent(on)
-        secure = on
-    }
-
     private fun closePage() {
-        codeOpen = false
-        guard(false)
         pageKey?.let { pageNotes.remove(it) }
         page?.let { frame.removeView(it) }
         page = null
@@ -1327,7 +1311,7 @@ class InboxTab(private val host: MainActivity) : Tab {
         detailFor = id
         detailKey = shown?.optString("key")
         detailPane.removeAllViews()
-        if (item == null || shown == null) { codeOpen = false; guard(false); return }
+        if (item == null || shown == null) return
         detailPane.addView(pageView(shown, withBack = false))
         fetchWhole(item)
     }
@@ -1341,8 +1325,6 @@ class InboxTab(private val host: MainActivity) : Tab {
 
     private fun pageView(item: JSONObject, withBack: Boolean): View {
         val key = item.optString("key")
-        codeOpen = item.optJSONObject("code") != null
-        guard(codeOpen && frame.isAttachedToWindow)   // a card drawn while another tab is open never touches its window
         val root = Ui.vbox(host).apply { setBackgroundColor(pal.bg) }
         val top = Ui.hbox(host).apply {
             setPadding(Ui.dp(host, if (withBack) 4 else 20), Ui.dp(host, 4), Ui.dp(host, 16), Ui.dp(host, 4))

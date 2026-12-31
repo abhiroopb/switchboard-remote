@@ -31,7 +31,6 @@ class AlertScreen(private val host: MainActivity) {
     private var drawn: Pair<Alert, AlertTap.Step?>? = null
     /** Only the newest question to the laptop may answer. */
     private var turn = 0
-    private var secure = false
 
     /** What is on screen, for a restart of the app's screen (dark at sunset). */
     val showing: Alert? get() = alert
@@ -141,7 +140,6 @@ class AlertScreen(private val host: MainActivity) {
     fun other() { behind = null }
 
     fun drop() {
-        if (secure) { secure = false; host.secureAlert(false) }
         host.window.decorView.removeCallbacks(tick)
         (view?.parent as? ViewGroup)?.removeView(view)
         view = null
@@ -201,7 +199,6 @@ class AlertScreen(private val host: MainActivity) {
         }
         androidx.core.view.ViewCompat.setAccessibilityPaneTitle(page, "Alert")
         view = page
-        if (AlertTap.private(a) && !secure) { secure = true; host.secureAlert(true) }
         host.overlay(page)
     }
 

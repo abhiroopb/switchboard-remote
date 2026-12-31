@@ -97,26 +97,12 @@ class NudgesTab(private val host: MainActivity) : Tab {
 
     private val scale get() = host.prefs.textPercent / 100f
 
-    /** Out of screenshots while the open card, or any row or text drawn here, may hold a code. It goes by what is on screen,
-     *  so going to the background keeps it and leaving the tab ends it (the check of dc9f7e9). */
-    private var cardHolds = false
-    private var rowsHold = false
-    private var drawn = ""
-    private val looks = android.view.ViewTreeObserver.OnGlobalLayoutListener {
-        val now = StringBuilder().also { words(frame, it) }.toString()
-        if (now != drawn) { drawn = now; rowsHold = now.chunked(50_000).any { SecretLook.says(it) }; guard() }
-        detail?.makeRoom()
-    }
-    private fun guard() = host.secureMail(this, frame.isAttachedToWindow && (cardHolds || rowsHold) && Api.guards)
-    private fun words(v: View, to: StringBuilder) {
-        if (v is TextView) to.append(v.text).append('\n')
-        else if (v is ViewGroup) for (i in 0 until v.childCount) words(v.getChildAt(i), to)
-    }
+    private val looks = android.view.ViewTreeObserver.OnGlobalLayoutListener { detail?.makeRoom() }
 
     init {
         frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnGlobalLayoutListener(looks); guard() }
-            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnGlobalLayoutListener(looks); host.secureMail(this@NudgesTab, false) }
+            override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnGlobalLayoutListener(looks) }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnGlobalLayoutListener(looks) }
         })
         val col = Ui.vbox(host)
         note.setPadding(Ui.dp(host, 18), Ui.dp(host, 8), Ui.dp(host, 18), Ui.dp(host, 2))
@@ -937,8 +923,6 @@ class NudgesTab(private val host: MainActivity) : Tab {
 
     private fun closeDetail(d: Detail) {
         d.stop()
-        cardHolds = false
-        guard()
         (d.root.parent as? ViewGroup)?.removeView(d.root)
         if (detail === d) detail = null
         page?.root?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -1045,9 +1029,6 @@ class NudgesTab(private val host: MainActivity) : Tab {
             val i = item
             val brief = i.brief ?: BriefCard.of(i.title.ifBlank { "An email" }, i.summary.ifBlank { if (i.pending) "Reading it from Gmail…" else "" },
                 listOf(NudgesLogic.itemLine(i)), "", "", i.meta) ?: BriefCard.Brief(title = i.title)
-            // A stranger's words, so out of screenshots while they may hold a code, set before they are drawn (security recheck).
-            cardHolds = SecretLook.holds(listOf(i.title, i.summary, brief.toString(), body).joinToString("\n"))
-            guard()
             val held = if (i.chat) null else heldFor(i.id)
             val text = NudgesLogic.isText(i.id)
             // A text with no answer yet has no "Looks right" option, so nothing shows as chosen.
@@ -1071,10 +1052,10 @@ class NudgesTab(private val host: MainActivity) : Tab {
             } ?: if (text) NudgesLogic.textMarkLine(i.wrong) else NudgesLogic.wrongLine(i.wrong), NudgesLogic.answeredLine(i.answered))
             for (m in marks) box.addView(Ui.text(host, m, 15f * scale, pal.accent).apply { setPadding(0, Ui.dp(host, 10), 0, 0) })
             val actions = buttons(12)
-            // An email the laptop can't open here (a test set's card) still has Gmail's website.
+            // An email the laptop can't open here (a test set's card) still has Gmail.
             if (!mail && !i.chat && !text && MailLogic.safeLink(i.link).isNotEmpty())
-                actions.addView(Ui.button(host, "Open on Gmail's website", "outlined", R.drawable.ic_link) {
-                    if (!GmailSite.open(host, i.link)) host.snack(frame, GmailSite.NO_BROWSER) })
+                actions.addView(Ui.button(host, "Open in Gmail", "outlined", R.drawable.ic_link) {
+                    if (!GmailSite.open(host, i.link)) host.snack(frame, GmailSite.NONE) })
             if (!i.chat && !text && page != null) actions.addView(Ui.button(host, "More choices", "text") { correct(i) }.apply {
                 contentDescription = "More choices: every email from this sender, and a note"
             })

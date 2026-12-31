@@ -75,13 +75,14 @@ object TableLogic {
         while (i < lines.size) {
             val t = lines[i].trim()
             if (t.startsWith("```")) fenced = !fenced
-            val align = if (!fenced && t.startsWith("|") && i + 1 < lines.size) sides(lines[i + 1].trim()) else null
+            val align = if (!fenced && '|' in t && i + 1 < lines.size) sides(lines[i + 1].trim()) else null
             val head = if (align != null) cells(t) else emptyList()
             if (align == null || head.size != align.size) { text.add(lines[i]); i++; continue }
             val from = i
             i += 2
             val rows = mutableListOf<List<String>>()
-            while (i < lines.size && lines[i].trim().startsWith("|")) { rows.add(cells(lines[i])); i++ }
+            // A table may come without the pipes at its sides. Then a row is any line with one in it.
+            while (i < lines.size && (if (t.startsWith("|")) lines[i].trim().startsWith("|") else '|' in lines[i])) { rows.add(cells(lines[i])); i++ }
             val n = maxOf(head.size, rows.maxOfOrNull { it.size } ?: 0)
             val table = Piece.Table(head.filled(n), rows.map { it.filled(n) }, align + List(n - align.size) { Align.START })
             if (drawn + table.cells > MAX_CELLS) { text.addAll(lines.subList(from, i)); continue }

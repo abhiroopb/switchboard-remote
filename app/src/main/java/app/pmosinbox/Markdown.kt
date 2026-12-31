@@ -36,8 +36,22 @@ object Markdown {
     private val TABLE_SEP = Regex("^\\|?\\s*:?-{3,}.*$")
     private val RULE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
 
+    private val STEP = Regex("(?<![^\\s])(\\d{1,2})[.)]\\s+(?=[\\p{Lu}`*\"\\[])")
+
+    /** "1. Open Settings 2. Tap Lock" on one line, as a list: each step on its own (Abhi, Wed Dec 30 2026, of a card with its steps
+     *  run together: "the formatting for this card is really messy and broken"). Only a run that counts 1, 2 and so on. */
+    fun steps(line: String): List<String> {
+        if ('|' in line) return listOf(line)
+        val cuts = ArrayList<Int>()
+        for (m in STEP.findAll(line)) if (m.groupValues[1] == "${cuts.size + 1}" && line.substring(0, m.range.first).count { it == '`' } % 2 == 0) cuts.add(m.range.first)
+        if (cuts.size < 2) return listOf(line)
+        return (listOf(line.substring(0, cuts[0])) + cuts.mapIndexed { n, at -> line.substring(at, cuts.getOrElse(n + 1) { line.length }) }).map { it.trimEnd() }.filter { it.isNotBlank() }
+    }
+
     fun parse(source: String): List<Block> {
-        val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+        var fenced = false
+        val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n').flatMap { if (it.trim().startsWith("```")) fenced = !fenced; if (fenced) listOf(it) else steps(it) }
+        var item = ""      // the last list item as written, while the lines under it can still belong to it
         val out = mutableListOf<Block>()
         val para = mutableListOf<String>()
         fun flush() {
@@ -50,6 +64,14 @@ object Markdown {
         while (i < lines.size) {
             val line = lines[i]
             val t = line.trim()
+            // An item that goes on under itself is one item, not a loose line after it.
+            if (item.isNotEmpty() && t.isNotEmpty() && line.startsWith("  ") && !ITEM.matches(line) && !t.startsWith("```") && !t.startsWith("|") && !t.startsWith(">")) {
+                item += " $t"
+                out[out.size - 1] = (out.last() as Block.Item).copy(inline = inline(item))
+                i++
+                continue
+            }
+            item = ""
             when {
                 t.startsWith("```") -> {
                     flush()
@@ -65,11 +87,11 @@ object Markdown {
                     out.add(Block.Heading(m.groupValues[1].length, inline(m.groupValues[2])))
                 }
                 RULE.matches(t) -> { flush(); out.add(Block.Rule) }
-                t.startsWith("|") && i + 1 < lines.size && TABLE_SEP.matches(lines[i + 1].trim()) -> {
+                (t.startsWith("|") || '|' in t && '|' in lines.getOrElse(i + 1) { "" }) && i + 1 < lines.size && TABLE_SEP.matches(lines[i + 1].trim()) -> {
                     flush()
                     val rows = mutableListOf(cells(t))
                     i += 2
-                    while (i < lines.size && lines[i].trim().startsWith("|")) { rows.add(cells(lines[i].trim())); i++ }
+                    while (i < lines.size && (if (t.startsWith("|")) lines[i].trim().startsWith("|") else '|' in lines[i])) { rows.add(cells(lines[i].trim())); i++ }
                     out.add(Block.Table(rows))
                     continue
                 }
@@ -79,7 +101,8 @@ object Markdown {
                     val depth = (m.groupValues[1].replace("\t", "    ").length / 2).coerceAtMost(4)
                     val raw = m.groupValues[2]
                     val marker = if (raw[0].isDigit()) raw.trimEnd('.', ')') + "." else "•"
-                    out.add(Block.Item(depth, marker, inline(m.groupValues[3])))
+                    item = m.groupValues[3]
+                    out.add(Block.Item(depth, marker, inline(item)))
                 }
                 t.startsWith(">") -> {
                     flush()

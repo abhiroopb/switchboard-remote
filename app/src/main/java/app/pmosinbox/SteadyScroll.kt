@@ -94,6 +94,21 @@ object MoveLogic {
     private const val SLOWEST = 220L
 }
 
+/** Whether a drag sideways at this place belongs to what is under it: a row of pictures or a wide table that can still move that way,
+ *  a box he types in, or words he has selected. `dx` under 0 is a drag to the left. */
+fun ViewGroup.takesSide(x: Float, y: Float, dx: Float): Boolean {
+    val at = IntArray(2)
+    for (n in childCount - 1 downTo 0) {
+        val v: View = getChildAt(n)
+        if (v.visibility != View.VISIBLE) continue
+        v.getLocationOnScreen(at)
+        if (x < at[0] || x >= at[0] + v.width || y < at[1] || y >= at[1] + v.height) continue
+        if (v.canScrollHorizontally(if (dx < 0) 1 else -1) || v is EditText && v.hasFocus() || v is android.widget.TextView && v.hasSelection() ||
+            v is ViewGroup && v.takesSide(x, y, dx)) return true
+    }
+    return false
+}
+
 /** Whether anything at this place on the screen can still scroll up, or is a box he types in. Then a pull down is for that. */
 fun ViewGroup.takesPull(x: Float, y: Float): Boolean {
     val at = IntArray(2)

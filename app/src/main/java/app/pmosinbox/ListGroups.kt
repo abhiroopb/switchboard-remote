@@ -66,8 +66,8 @@ object ListGroups {
 /**
  * The bottom bar. Abhi, Tue Dec 22 2026 3:05 PM MYT: "there was no longer a workers or Wmux tab. I use these least so that
  * is fine. I do not need them to be tabs, but perhaps they can live in a more menu". With New Today page off, the five
- * tabs of 1.9.x stand as they were. Later has Working on's place, and Working on is first in More (Abhi, Wed Dec 30 2026:
- * "replace it with the later tab").
+ * tabs of 1.9.x stand as they were. Later has Working on's place, and what PM OS has in hand is Later's last group.
+ * Nudges left More too, and opens from its line in To read (Abhi, Wed Dec 30 2026: "The nudges tab (in more) can be removed").
  */
 object BarPlan {
     const val MORE = 100   // a place in the bar that opens a sheet, never a tab
@@ -78,7 +78,7 @@ object BarPlan {
     }
 
     /** What More opens, in order. Files and Settings are its last two rows. */
-    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_WORKING, TAB_WORKERS, TAB_WMUX, TAB_NUDGES) }
+    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_WORKERS, TAB_WMUX) }
 
     /** The size the labels take so the longest fits its place, in the unit `usual` and `longest` were measured in. One size
      *  for all of them, and never under `least`. */
@@ -88,6 +88,6 @@ object BarPlan {
     /** The place in the bar lit for a tab: its own, or More for one that opened from there. */
     fun lit(tab: Int, today: Boolean): Int = if (tab in ids(today)) tab else MORE
 
-    /** Whether a tab can be on screen at all: Later, Handled and Working on belong to the new page. */
+    /** Whether a tab can be on screen at all: Later and Handled belong to the new page. */
     fun reachable(tab: Int, today: Boolean): Boolean = today || tab in ids(false)
 }

@@ -80,19 +80,20 @@ class NudgesCardTest {
         assertEquals("C:\\Users\\me", Markdown.inline("C:\\Users\\me").text.substringBefore(" "))   // paths keep backslashes
     }
 
-    /** Abhi, Thu Dec 24 2026: "Clicking open in Gmail just takes me to the Gmail app and not the actual email". The app
-     *  opened a web address with the Gmail app, which can only show its inbox for one. */
-    @Test fun oneTapOpensTheEmailItselfAndNothingHandsAnEmailToTheGmailApp() {
+    /** The email shows in Switchboard, and one button goes to the Gmail app (Abhi, Wed Dec 30 2026: "Have "Open in Gmail" just open the
+     *  Gmail app (don't show 2 options)"). */
+    @Test fun oneTapOpensTheEmailItselfAndOneButtonOpensTheGmailApp() {
         assertEquals("/api/nudges/email?id=done-1a2b3c4d5e6f7081", MailLogic.path("nudge:done-1a2b3c4d5e6f7081"))
         assertEquals("/api/nudges/email?id=x%26id%3Dy", MailLogic.path("nudge:x&id=y"))
         assertEquals("/api/today/message?key=msg%3Agmail%3A1", MailLogic.path("msg:gmail:1"))
         val dir = java.io.File("src/main/java/app/pmosinbox")
         val all = dir.listFiles()!!.filter { it.extension == "kt" }.associate { it.name to it.readText() }
-        assertTrue(all.none { it.value.contains("setPackage(NudgesLogic.GMAIL_APP)") })
-        // One button says Gmail, and it asks which: the website has this email, the app only its inbox.
-        assertEquals(listOf("MailBar.kt"), all.filter { it.value.contains("\"Open in Gmail\"") }.keys.toList())
+        // Every way to Gmail is the one in GmailSite: the app by name first, never a list of apps, and the website only without it.
+        assertEquals(listOf("GmailSite.kt"), all.filter { it.value.contains("NudgesLogic.GMAIL_APP") }.keys.toList())
+        val site = all.getValue("GmailSite.kt").substringAfter("fun open(")
+        assertTrue(site.indexOf("go(view(NudgesLogic.GMAIL_APP))") in 0 until site.indexOf("go(browser(activity)"))
         val bar = all.getValue("MailBar.kt").substringAfter("\"Open in Gmail\"").substringBefore("fun moreButton")
-        assertTrue(bar.contains("\"This email on Gmail's website\"") && bar.contains("\"The Gmail app's inbox\""))
+        assertFalse("one tap, no menu", bar.contains("PopupMenu"))
         val tab = all.getValue("NudgesTab.kt")
         assertEquals(1, Regex("\"Open email\", \"\\w+\"(, compact = true)?\\) \\{ MailActivity\\.openNudge\\(").findAll(tab).count())
         // Both kinds of card show the email by themselves, with no tap to load it.
@@ -104,56 +105,6 @@ class NudgesCardTest {
         val opener = all.getValue("ViewerActivity.kt").substringAfter("object Opener").substringBefore("object OpenerLogic")
         assertEquals(1, Regex("ACTION_VIEW").findAll(opener).count())
         assertTrue(opener.contains("MailLogic.safeLink(url).isNotEmpty()) GmailSite.open(activity, url)"))
-    }
-
-    /** Abhi, Thu Dec 24 2026: screenshots everywhere, except where a code, a password or a key shows or is typed. */
-    @Test fun onlyACardWithACodeOrKeyBlocksScreenshots() {
-        // The laptop marks every card that shows or takes one with `code` (a code, a key, a pairing, a device's code).
-        val dir = java.io.File("src/main/java/app/pmosinbox")
-        assertTrue(java.io.File(dir, "TodayApi.kt").readText().contains("val private: Boolean by lazy { json.optJSONObject(\"code\") != null || SecretLook.says("))
-        assertTrue(java.io.File(dir, "InboxTab.kt").readText().contains("codeOpen = item.optJSONObject(\"code\") != null"))
-        // Each screen that shows someone's words asks before it draws them.
-        for ((f, how) in listOf("MailActivity.kt" to "secureMail(this, holds)", "MailPane.kt" to "host.secureMail(this,", "DraftsActivity.kt" to "secureMail(this, Api.guards && (SecretLook.says(",
-                "SendActivity.kt" to "secureMail(this, Api.guards && SecretLook.says(", "ViewerActivity.kt" to "ViewerPage.mayHold(path, got)"))
-            assertTrue(f, java.io.File(dir, f).readText().contains(how))
-        val page = "<html><style>p{x:1}</style><p>Your code:</p><p><b>QWJK-PLMN</b></p></html>".toByteArray()
-        assertTrue(ViewerPage.mayHold("/view?ref=pm-os%3Acard%3Amail%3A1a2b3c4d5e6f7081", page))
-        assertFalse("a note of his own", ViewerPage.mayHold("/view?ref=workstreams%2Fgarden%2Fplan.md", page))
-        assertFalse(ViewerPage.mayHold("/view?ref=pm-os%3Acard%3Amail%3A1a2b3c4d5e6f7081", "<p>Lunch on Friday?</p>".toByteArray()))
-        for (f in listOf("MailActivity.kt", "DraftsActivity.kt", "SendActivity.kt", "MailPane.kt"))
-            assertFalse(f, Regex("^\\s+(MailActivity\\.)?blockScreenshots\\(this\\)", RegexOption.MULTILINE).containsMatchIn(java.io.File(dir, f).readText()))
-    }
-
-    /** The laptop's mask misses some shapes, so words that may still hold one can't be pictured either. */
-    @Test fun anEmailThatMayHoldACodeBlocksScreenshotsAndAnOrdinaryOneDoesNot() {
-        for (t in listOf("Your verification code is 482913.", "Use 482913 to sign in\nThis code works once", "Your code: KX7Q-2MX", "482 913 is your sign-in code",
-                "Username pat Password sunflower", "Password\nblueTiger#19", "Password\nsunflower\n", "Password: correct horse", "Your API key\nab12cd34ef56", "Your PIN is 9034",
-                "Your sign-in code\n\n[code hidden]", "Temporary password: [hidden]", "Your code: QWJK-PLMN", "Enter 482913 to continue", "Temp pwd: Hunter42x",
-                "Pass: maple4tree", "Wi-Fi key: maple4tree", "PIN 123", "Your PIN is 2019", "Recovery phrase: maple river stone", "Enter code 482913",
-                "Enter the code below to finish.\n\n482913", "x".repeat(60_001),
-                "Password:\u00a0sunflower", "Your password is\u00a0sunflower", "The door code is\u00a04471", "Password - sunflower",
-                "Password (temporary): sunflower", "PW: sunflower42", "Your password\r\nis: [hidden]"))
-            assertTrue(t, SecretLook.holds(t))
-        for (t in listOf("Your credit card statement is ready. Minimum payment due is $35.00 on January 14, 2027.", "Flight 1482 leaves at 10:45.",
-                "Two coats of paint, 2026 edition", "The code review is done\n3 findings", "Your order 4471 has shipped", "Your password was changed on December 3, 2026.",
-                "Lunch on Friday at 12:30?", "Your parcel is on its way. Tracking number [hidden]", "Forgot your password? Reset it here.\nOrder 48291 has shipped.",
-                "Use code SAVE20 at checkout", "Enter your zip code 94107", "Your username or password is incorrect", "Your password expires on the 30th"))
-            assertFalse(t, SecretLook.holds(t))
-        // On a card or in a draft, only one said outright counts: names and numbers share a line there all day.
-        assertTrue(SecretLook.says("The door code is 4471"))
-        assertFalse(SecretLook.says("Password work for Fern and Kettle, note ab12cd34, 3 of 14 done"))
-    }
-
-    /** A stranger wrote it and it loads by itself, so no shape of it may hold up the app (both reviews). */
-    @Test fun noEmailCanHoldUpTheAppWhileItIsChecked() {
-        val n = 60_000
-        val hard = listOf("#".repeat(n - 1) + "1", "!1".repeat(n / 2), "=".repeat(n), "password ".repeat(n / 9), "code 1".repeat(n / 6),
-            ("=".repeat(70) + "\n").repeat(n / 71) + "1", "user a ".repeat(n / 7), "key: ".repeat(n / 5), "\n".repeat(n), "1 ".repeat(n / 2), "password\n".repeat(n / 9),
-            "your code " + "a1-".repeat(n / 3), "enter 1" + " ".repeat(n))
-        val began = System.nanoTime()
-        for (h in hard) SecretLook.holds(h)
-        val ms = (System.nanoTime() - began) / 1_000_000
-        assertTrue("13 hostile emails took $ms ms", ms < 6_000)
     }
 
     @Test fun aTapThatFinishesAnItemTakesItOffThePageAtOnce() {

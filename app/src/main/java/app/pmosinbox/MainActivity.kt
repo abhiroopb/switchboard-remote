@@ -758,13 +758,11 @@ class MainActivity : LockedActivity() {
     private fun openMore() {
         val places = BarPlan.MORE_TABS.map { id ->
             when (id) {
-                TAB_WORKING -> MoreSheet.Row(R.drawable.ic_working, "Working on", "What you asked for, and every job running or waiting") { select(id) }
                 TAB_WORKERS -> MoreSheet.Row(R.drawable.ic_workers, "Workers", "What each worker is doing, and new ones") { select(id) }
-                TAB_WMUX -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
-                else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
+                else -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
             }
         }
-        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_send, "Drafts", "Replies written for you, to change or send") { DraftsActivity.open(this) } +
+        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_send, "Drafts", "Replies written for you, and what you haven't sent") { DraftsActivity.open(this) } +
             MoreSheet.Row(R.drawable.ic_folder, MenuPlan.FILES, "Notes and files on the laptop") { openFiles() } +
             MoreSheet.Row(R.drawable.ic_settings, MenuPlan.SETTINGS, "Alerts, the app lock and pairing") { settings() })
     }
@@ -855,8 +853,7 @@ class MainActivity : LockedActivity() {
             fillNav()
             if (tabs.isEmpty() && showsToday && (reopen == TAB_INBOX || reopen == TAB_LATER)) today.askEarly()   // before the other tabs are built
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
-                TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED),
-                TodayTab.FaceTab({ today }, TodayTab.Face.WORKING)))
+                TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED)))
             else if (tabs[TAB_INBOX] !== first) {   // New Today page was switched in Settings
                 tabs[TAB_INBOX].hidden()
                 tabs[TAB_INBOX] = first
@@ -902,10 +899,6 @@ class MainActivity : LockedActivity() {
     private var sheet = false
     private val edges = TodayLook.Edges()
 
-    /** One running job's sheet, from Working on. */
-    fun openJob(job: org.json.JSONObject, over: View) = workers.jobSheet(job, over)
-    fun openQueued(job: org.json.JSONObject) = workers.queueSheet(job)
-
     fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
 
     fun select(n: Int) {
@@ -916,19 +909,15 @@ class MainActivity : LockedActivity() {
         if (n == current) { tabs[n].shown(); alerts.at(n); return }
         if (current >= 0) tabs[current].hidden()
         current = n
-        secureAgain()
         content.removeAllViews()
         (tabs[n].view.parent as? ViewGroup)?.removeView(tabs[n].view)
         content.addView(tabs[n].view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabs[n].shown()
         alerts.at(n)
-        secureAgain()
     }
 
-    override val alwaysPictured: Boolean get() = current == TAB_COS
-
-    override fun line(text: String, action: String, ms: Int, go: (() -> Unit)?) {
-        if (go != null) snackAction(window.decorView, text, action, ms, go) else snack(window.decorView, text)
+    override fun line(text: String, action: String, ms: Int, go: (() -> Unit)?, also: Also?) {
+        if (go != null) snackAction(window.decorView, text, action, ms, also, go) else snack(window.decorView, text)
     }
 
     /** The slim row names the page, as Today, Later and Handled do. The five tabs of 1.9.x and setup keep the app's name. */
@@ -1208,9 +1197,10 @@ class MainActivity : LockedActivity() {
     fun snackBar(on: View, text: String, ms: Int): com.google.android.material.snackbar.Snackbar = makeBar(on, text, ms)
 
     /** A snackbar with one action (1.4: Undo after a send, a swipe or an action), shown for `ms`. */
-    fun snackAction(on: View, text: String, action: String, ms: Int, onAction: () -> Unit) {
+    fun snackAction(on: View, text: String, action: String, ms: Int, also: Also? = null, onAction: () -> Unit) {
         val bar = makeBar(on, text, ms)
         bar.setAction(action) { onAction() }
+        also?.on(bar)
         bar.show()
     }
 
@@ -1287,6 +1277,7 @@ class MainActivity : LockedActivity() {
             SendActivity.forget()
             MailBars.forgetAll()
             WordsSheet.forget()
+            TapNow.clear()
             c.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
         }
 
@@ -1312,6 +1303,6 @@ class MainActivity : LockedActivity() {
         const val TAB_WMUX = 4
         const val TAB_LATER = 5
         const val TAB_HANDLED = 6
-        const val TAB_WORKING = 7   // new, so a kept last tab still means what it did
+        // 7 was Working on, until build 40. A kept last tab of 7 opens on Today.
     }
 }

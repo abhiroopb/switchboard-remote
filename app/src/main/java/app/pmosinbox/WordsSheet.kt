@@ -22,8 +22,6 @@ object WordsSheet {
         if (!a.canShowDialog()) return
         val pal = Palette(a)
         val d = BottomSheetDialog(a)
-        // This window is its own, so it takes the screen's own block with it.
-        if (a.contentSecure || Api.guards && SecretLook.holds(about)) d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val scale = a.prefs.textPercent / 100f
         val box = Ui.vbox(a, 24, 20)
         box.addView(Ui.text(a, title, 20f * scale, pal.ink, bold = true).apply { isAccessibilityHeading = true })
@@ -41,13 +39,6 @@ object WordsSheet {
             background = TodayLook.field(a)
             setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12))
             textSize = 16f * scale
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    if (Api.guards && SecretLook.says(s.toString())) d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                }
-            })
             setText(drafts[key].orEmpty())
             setSelection(text.length)
         }

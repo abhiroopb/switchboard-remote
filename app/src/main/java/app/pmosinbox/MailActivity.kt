@@ -4,17 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.textclassifier.TextClassifier
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * One whole message, read from the laptop when he opens it and never saved on the phone (Switchboard 2.0.0,
- * rt-31cfdc5bba6f). The text is plain: no picture is fetched and no link in it can be tapped. Gmail's website and the
- * Gmail app are the only ways out (GmailSite). Screenshots work here since 2.0.0's fix build, on his word (Thu Dec 24 2026),
- * except for an email that may hold a code, a password or a key (SecretLook).
+ * One whole message, from the phone's own copy at once and from the laptop behind it (Switchboard 2.0.0, rt-31cfdc5bba6f). The text is plain: no picture is fetched and no link in it can be tapped. The Gmail
+ * app is the only way out (GmailSite). All of it shows and can be pictured (Abhi, Wed Dec 30 2026: "Don't worry about hiding
+ * anything in Switchboard. It's my personal app so just show everything").
  * Every email button in the app lands here (rt-cf19fb9d5169): the Gmail app can't open one email from a link. So does every
  * "Open the email" link. What he can do about it stays under it, whatever the email is doing (MailBar).
  */
@@ -76,13 +74,21 @@ class MailActivity : LockedActivity() {
         val scale = prefs.textPercent / 100f
         box.removeAllViews()
         box.addView(MailParts.muted(this, pal, scale, MailParts.LOADING))
+        val store = CardStore.at(filesDir)
         Thread {
-            val (whole, why) = MailLogic.read(api, key, title)
-            val holds = whole != null && SecretLook.holds(whole.title + "\n" + whole.body)
-            runOnUiThread {
+            val had = MailLogic.kept(store, key, title)
+            if (had != null) runOnUiThread {
                 if (isDestroyed || mine != seq) return@runOnUiThread
                 box.removeAllViews()
-                secureMail(this, holds)   // before its words are drawn
+                MailParts.show(this, pal, scale, box, had.first, heading = had.first.title, age = CardRules.age(had.second, System.currentTimeMillis()))
+                choices.site = had.first.link
+            }
+            val ticket = store.ticket()
+            val (whole, why) = MailLogic.read(api, key, title) { store.put(CardStore.Kind.MAIL, key, "", it.toString(), System.currentTimeMillis(), ticket) }
+            runOnUiThread {
+                if (isDestroyed || mine != seq || whole == null && had != null) return@runOnUiThread     // the kept one stays, with its age
+                if (whole == had?.first && had != null && CardRules.age(had.second, System.currentTimeMillis()).isEmpty()) return@runOnUiThread
+                box.removeAllViews()
                 if (whole != null) { MailParts.show(this, pal, scale, box, whole, heading = whole.title); choices.site = whole.link }
                 else if (MailLogic.olderLaptop(key, why)) box.addView(TodayLook.button(this, "Open the email's page",
                     TodayLook.main(TodayLook.side(pal.night), pal.night), filled = true, sp = 16f * scale) { Opener.oldPage(this, api, key) }, TodayLook.wide(dp(12)))
@@ -113,9 +119,6 @@ class MailActivity : LockedActivity() {
         }
         private var lastKey = ""
         private var lastAt = 0L
-
-        /** For a page that shows a sign-in code, a password or a key, and nothing else. */
-        fun blockScreenshots(a: android.app.Activity) = a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         /** Someone's words as text only: no link, number or address in them can be tapped, and Android suggests nothing. */
         fun plainText(c: Context, pal: Palette, words: String): TextView = Ui.text(c, words, 16f, pal.ink).apply {

@@ -84,7 +84,7 @@ object TodayLogic {
         URGENT("urgent", "Urgent", "🔥"),
         TODO("todo", "To do", "📝"),
         /** He asked for something on it, and PM OS isn't done with all of it. */
-        WORKING("working", "Working on", "⏳"),
+        WORKING("working", "PM OS is on these", "⏳"),
         READ("read", "To read", "📖"),
         LATER("later", "Later", "🗓️"),
         HANDLED("handled", "Handled", "🗂️");
@@ -95,8 +95,8 @@ object TodayLogic {
         }
     }
 
-    /** The sections on the page, in order: only what needs him. What PM OS has in hand is on Working on (Abhi, Thu Dec 24
-     *  2026: "Why is working on it in the middle here?"). */
+    /** The sections on the page, in order: only what needs him. What PM OS has in hand is at the end of Later (Abhi, Thu Dec 24
+     *  2026: "Why is working on it in the middle here?"; Wed Dec 30 2026: "Working on should be replaced by Later"). */
     val PAGE = listOf(Tier.URGENT, Tier.TODO, Tier.READ)
     /** Everything still on, whichever of the two pages has it. */
     val ON = PAGE + Tier.WORKING
@@ -108,7 +108,7 @@ object TodayLogic {
     fun isNew(why: String, closedAt: Long, looked: Long, now: Long): Boolean =
         why.startsWith(ALL_DONE) && closedAt > (if (looked > 0) looked else now - 24 * 3600_000L)
 
-    /** What he answered, and what is happening now: two lines under a row on Working on. */
+    /** What he answered, and what is happening now: two lines under its row on Later. */
     fun working(asked: List<String>, doing: String, since: String): String = listOf(
         asked.map { it.trim().trimEnd('.') }.filter { it.isNotEmpty() }.joinToString("; ").let { if (it.isEmpty()) "" else "You asked: $it" },
         doing.trim().trimEnd('.').ifEmpty { "PM OS is on it" } + if (since.isEmpty()) "" else ", $since").filter { it.isNotEmpty() }.joinToString("\n")
@@ -294,7 +294,7 @@ object TodayLogic {
     /** An answer after which the item is done with, so Handled can show it at once. `label` is the option's: a reminder's
      *  Snooze and Not yet keep it on. */
     fun closes(path: String, action: String, letter: String, label: String = ""): Boolean =
-        path == TodayApi.CLEAR || path == "/api/inbox/answer" && letter.isNotEmpty() && !STAYS.containsMatchIn(label) || action in setOf("done", "not_needed", "dismiss")
+        path == TodayApi.CLEAR || path == TodayApi.DROP || path == "/api/inbox/answer" && letter.isNotEmpty() && !STAYS.containsMatchIn(label) || action in setOf("done", "not_needed", "dismiss")
 
     /** "Snooze 1 hour" and "Snooze until tomorrow" are what a reminder really says (owner_reminders.py). */
     private val STAYS = Regex("^\\s*(snooze|not yet|later)\\b", RegexOption.IGNORE_CASE)
@@ -302,11 +302,10 @@ object TodayLogic {
 
     /** The card's own actions that fit on its page. Done and the ways to put a step off are only for his steps: a card
      *  that is only to read has Got it instead. */
-    fun fits(id: String, step: Boolean): Boolean = when (id) {
-        "mark_read", "unread" -> false
-        "done", "do_it", "not_needed", "do_later", "later_v7", "snooze", "dismiss", "undo_later" -> step
-        else -> step
-    }
+    fun fits(id: String, step: Boolean): Boolean = step && id !in NEVER
+    /** Never drawn: Got it does the first two, and Later has its own way back (Abhi, Wed Dec 30 2026: "Never show the "back to
+     *  inbox" option"). */
+    private val NEVER = setOf("mark_read", "unread", "undo_later")
 
     /** The one filled button on a step with no options: Do it for me when a person waits on him and the laptop offers it,
      *  else Done, else whatever comes first. -1 when there are none. */
@@ -429,6 +428,12 @@ object TodayLogic {
             if (skipped.remove(old)) skipped.add(new)
             if (at == old) at = new
         }
+
+        /** The cards he can go through sideways, in the page's order: every one not finished yet. */
+        private val open: List<String> get() = order.filter { it !in done }
+        /** The next card (1) or the one before (-1), null at either end. Nothing is skipped, dropped or answered by going there. */
+        fun beside(step: Int): String? = open.let { o -> o.indexOf(at).let { if (it < 0) null else o.getOrNull(it + step) } }
+        fun go(step: Int): Boolean { at = beside(step) ?: return false; return true }
 
         /** Not now. It comes round again after the others. */
         fun skip() {

@@ -115,18 +115,11 @@ class MailBar(private val host: LockedActivity, private val api: Api, private va
         }.apply { addView(inside); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(a, 16)); isScrollbarFadingEnabled = false }
         private const val MOST_OF_SCREEN = 0.42f
 
-        /** One way out to Gmail, said for what each does: its website has this email, and its app only opens at the inbox. */
+        /** One button, straight to the Gmail app (Abhi, Wed Dec 30 2026: "Have "Open in Gmail" just open the Gmail app (don't show 2
+         *  options)"). What the app does with it is in GmailSite. */
         fun gmailButton(a: LockedActivity, link: String, dark: Boolean, scale: Float, say: (String) -> Unit): View? {
             if (MailLogic.safeLink(link).isEmpty()) return null
-            fun site() { if (!GmailSite.open(a, link)) say(GmailSite.NO_BROWSER) }
-            return TodayLook.button(a, "Open in Gmail", TodayLook.side(dark), filled = false, sp = 15f * scale) { v ->
-                if (!GmailSite.hasApp(a)) { site(); return@button }
-                val menu = PopupMenu(a, v)
-                menu.menu.add(0, 0, 0, "This email on Gmail's website")
-                menu.menu.add(0, 1, 1, "The Gmail app's inbox")
-                menu.setOnMenuItemClickListener { m -> if (m.itemId == 0) site() else if (!GmailSite.openApp(a)) say("The Gmail app didn't open."); true }
-                a.track(menu).show()
-            }
+            return TodayLook.button(a, "Open in Gmail", TodayLook.side(dark), filled = false, sp = 15f * scale) { if (!GmailSite.open(a, link)) say(GmailSite.NONE) }
         }
 
         /** What still fits a finished email and doesn't belong on its face, such as "Not me" on one he cleared. */

@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.text.format.DateUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -30,12 +31,11 @@ import java.time.ZoneId
  */
 class TodayTab(private val host: MainActivity) : Tab {
 
-    /** Today, Working on, Handled and Later are four faces of one page: one live list, one sheet, one set of answers. */
-    enum class Face(val title: String) { TODAY("Today"), LATER("Later"), HANDLED("Handled"), WORKING("Working on") }
+    /** Today, Handled and Later are three faces of one page: one live list, one sheet, one set of answers. */
+    enum class Face(val title: String) { TODAY("Today"), LATER("Later"), HANDLED("Handled") }
     private var face = Face.TODAY
     private val laterLazy = lazy { LaterScreen(host, this) }
     private val handledLazy = lazy { HandledScreen(host, this) }
-    private val workingLazy = lazy { WorkingScreen(host, this) }
     /** The list version the Handled page was last asked for. */
     private var handledFor = ""
     private val stage = FrameLayout(host)
@@ -73,6 +73,11 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** The laptop's own rows, before any he just dated is moved (SetDate). */
     private var sent: List<TodayItem> = emptyList()
     private var briefing: TodayItem? = null
+    /** What the laptop says didn't go through, and its one line about nudges. */
+    private var errors: List<CardRules.Fault> = emptyList()
+    private var nudges = ""
+    /** Whole cards, emails and pictures, fetched as the list comes and kept on the phone. */
+    val keeper = CardKeeper(host) { sheet.kept(it) }
     private var problem = ""
     private var savedOnly = false
     private var listAt = 0L
@@ -85,8 +90,6 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Briefings opened here: the strip leaves at once, and the laptop is told until it agrees. */
     private val opened = HashSet<String>()
     private val telling = HashSet<String>()
-    /** Cards put off for 3 hours here, until the list moves them. */
-    private val putOff = HashSet<String>()
     private var wanted: InboxTab.FromNotification? = null
 
     /** Each section on screen: its header, and its tier. */
@@ -96,12 +99,12 @@ class TodayTab(private val host: MainActivity) : Tab {
     private val poller = Poller(host, "today-poll", TodayApi.FEED, { fresh(it) }, { problem = it; drawState(); sheet.remark(); host.alerts.trouble(it) },
         onGone = { host.todayGone() }, have = { host.fetchedToday() ?: last?.optString("tag").orEmpty() })
 
-    val answers = CardAnswers(host, object : CardAnswers.Screen {
+    val answers: CardAnswers = CardAnswers(host, object : CardAnswers.Screen {
         override val anchor: View get() = frame
         override val savedOnly get() = this@TodayTab.savedOnly
         override val offline get() = away
         override fun redraw() { last?.let { draw() } }
-        override fun leave(key: String) = sheet.answered(key)
+        override fun leave(key: String) = sheet.answered(key, stays = answers.pending[key]?.closes == false)
         override fun ask() = poller.now()
         override fun elsewhere(item: JSONObject) {
             if (sheet.walking) { host.snack(frame, InboxTab.ANSWERED); return }   // One by one goes on
@@ -133,7 +136,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         frame.addView(Ui.column(page, 720), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(sheet.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         swipe.setOnRefreshListener { poller.now() }
-        // Another tab took the screen: its own rule for screenshots holds there. Leaving the app keeps the block on.
         frame.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = sheet.screen(true)
             override fun onViewDetachedFromWindow(v: View) = sheet.screen(false)
@@ -168,14 +170,12 @@ class TodayTab(private val host: MainActivity) : Tab {
             title.text = f.title
             swipe.visibility = if (f == Face.TODAY) View.VISIBLE else View.GONE
             other?.let { stage.removeView(it) }
-            other = when (f) { Face.TODAY -> null; Face.LATER -> laterLazy.value.view; Face.HANDLED -> handledLazy.value.view
-                Face.WORKING -> workingLazy.value.view }
+            other = when (f) { Face.TODAY -> null; Face.LATER -> laterLazy.value.view; Face.HANDLED -> handledLazy.value.view }
             other?.let { stage.addView(it, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
-            if (last != null || f == Face.LATER || f == Face.WORKING) draw()
+            if (last != null || f == Face.LATER) draw()
             follow()
         }
         if (f == Face.HANDLED) { handledFor = ""; handledLazy.value.shown() }
-        if (f == Face.WORKING) workingLazy.value.shown()
         showing = true
         if (!askedEarly) { poller.stop(); poller.start() }
         askedEarly = false
@@ -201,7 +201,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         answers.hidden()
         poller.stop()
         if (handledLazy.isInitialized()) handledLazy.value.hidden()
-        if (workingLazy.isInitialized()) workingLazy.value.hidden()
     }
     override fun textSizeChanged() { if (last != null) draw() else { noList = ""; drawNoList() }; sheet.redraw() }
 
@@ -211,14 +210,12 @@ class TodayTab(private val host: MainActivity) : Tab {
         frame.postDelayed(spinCap, Tab.SPIN_CAP_MS)
         poller.now()
         if (face == Face.HANDLED) handledLazy.value.reload()
-        if (face == Face.WORKING) workingLazy.value.ask()
     }
     private val spinCap = Runnable { spin(false) }
     /** The Handled page ends its own spinner, when its own answer comes. */
     private fun spin(on: Boolean) {
         swipe.isRefreshing = on && face == Face.TODAY
         if (laterLazy.isInitialized()) laterLazy.value.view.isRefreshing = on && face == Face.LATER
-        if (workingLazy.isInitialized()) workingLazy.value.view.isRefreshing = on && face == Face.WORKING
     }
     fun reload() = poller.now()
     fun destroy() { answers.destroy(); poller.stop(); sheet.close() }
@@ -329,10 +326,12 @@ class TodayTab(private val host: MainActivity) : Tab {
         sent = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         items = setDate.placed(sent)
         MailBars.keep(items)
+        errors = CardRules.faults(json)
+        nudges = CardRules.nudgesLine(json.optJSONObject("nudges_line"))
+        keeper.follow(items, fresh = !savedOnly)
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
         json.optJSONArray("answers")?.let { jobs ->
             answers.jobClients = TodayApi.list(jobs).map { it.optString("client_id") }.filter { it.isNotEmpty() }.toSet() }
-        putOff.retainAll(items.filter { it.row.tier in TodayLogic.ON }.map { it.key }.toSet())
         if (!savedOnly) { settle(); sweepDrafts() }
         briefing?.takeIf { it.key in opened }?.let { tellOpened(it) }   // opened with no laptop, or it missed the word
     }
@@ -351,7 +350,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** Everything answered, held or put off from here, by any key it goes by. */
-    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys + putOff +
+    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys +
         items.filter { ActionSheet.hides(it) }.map { it.key }
 
     /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
@@ -410,6 +409,17 @@ class TodayTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
+    /** The cards beside an open one, in the order its page shows them. */
+    fun beside(i: TodayItem): List<TodayItem> = when {
+        i.briefing -> emptyList()
+        i.row.tier == TodayLogic.Tier.HANDLED -> if (handledLazy.isInitialized()) handledLazy.value.order() else emptyList()
+        i.row.tier == TodayLogic.Tier.LATER || i.row.tier == TodayLogic.Tier.WORKING -> if (laterLazy.isInitialized()) laterLazy.value.order() else live(i.row.tier)
+        else -> live(i.row.tier)
+    }
+
+    /** When the list here was made, "" while it is live. */
+    fun age(): String = if (savedOnly || away) CardRules.age(listAt, System.currentTimeMillis()) else ""
+
     /** What a section shows right now. */
     fun live(tier: TodayLogic.Tier): List<TodayItem> {
         val by = items.associateBy { it.key }
@@ -439,15 +449,14 @@ class TodayTab(private val host: MainActivity) : Tab {
      *  shows an item again with no new list (code review). */
     private var drawn = ""
     private fun shape(): String = listOf(TodayLogic.PAGE.map { t -> live(t).map { it.key } }, briefing?.key?.takeIf { it !in opened && it !in savedBriefings },
-        answers.pending.keys, host.outbox.heldCards().map { (k, h) -> k to h.state }).toString()
+        faults().map { it.key }, nudges, answers.pending.keys, host.outbox.heldCards().map { (k, h) -> k to h.state }).toString()
 
     /** The same list, live now: only the dimming and the Refreshing line go. False when something in it has to be drawn:
      *  an answer's line, the clear page, or another face. */
     private fun undim(): Boolean {
-        val json = last ?: return false
+        last ?: return false
         val left = TodayLogic.PAGE.sumOf { live(it).size }
-        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() || shape() != drawn ||
-            TodayApi.list(json.optJSONArray("answers")).any { it.optString("state") == "failed" }) return false
+        if (face != Face.TODAY || left == 0 || answers.pending.isNotEmpty() || shape() != drawn || errors.isNotEmpty()) return false
         had = left
         finished = false
         drawState()
@@ -459,12 +468,12 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private fun draw(changedList: Boolean = false) {
         if (face == Face.TODAY && scroller.hold()) {
+            sheet.remark()
             if (changedList) sheet.follow(changedList = true, draftOnly = true)
             return
         }
         if (face == Face.LATER) laterLazy.value.draw()
         if (face == Face.HANDLED) handledLazy.value.draw()
-        if (face == Face.WORKING) workingLazy.value.draw()
         val json = last ?: return
         host.setBadge(MainActivity.TAB_LATER, live(TodayLogic.Tier.LATER).size)   // from a saved list too, as that is what Later shows
         if (face != Face.TODAY) {   // the page itself is drawn, and its finish played, when he is back on it
@@ -480,11 +489,13 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.removeAllViews()
         heads.clear()
         drawn = shape()
-        for (v in notes(json)) list.addView(v, TodayLook.wide())
+        for (v in notes()) list.addView(v, TodayLook.wide())
+        faults().takeIf { it.isNotEmpty() }?.let { list.addView(errorsView(it), gap()) }
         val urgent = sections.first().second.size
         if (strip != null && TodayLogic.stripAfter(urgent) == 0) list.addView(briefingStrip(strip), gap())
         for ((tier, rows) in sections) {
             if (rows.isNotEmpty()) list.addView(sectionView(tier, rows), gap())
+            if (tier == TodayLogic.Tier.READ && nudges.isNotEmpty()) list.addView(nudgesView(rows.isEmpty()), gap())
             if (tier == TodayLogic.Tier.URGENT && strip != null && TodayLogic.stripAfter(urgent) == 1) list.addView(briefingStrip(strip), gap())
         }
         val finish = TodayLogic.finish(if (finished) 0 else had, left, !savedOnly && problem.isEmpty(), ValueAnimator.areAnimatorsEnabled())
@@ -495,6 +506,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.addView(View(host), LinearLayout.LayoutParams(1, Ui.dp(host, 24)))
         drawState()
         drawJump(sections.last().second.size)
+        if (errorsOpen) drawErrors()
         // Off screen the watch service keeps the number, and after a switch to the old Inbox this page must leave it be.
         if (!savedOnly && showing) host.setBadge(MainActivity.TAB_INBOX, urgent + sections[1].second.size)
         pinned = null
@@ -508,7 +520,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** The line beside the title: a problem first, then what waits on the phone, then the next thing in his day. */
     private fun drawState() {
         drawNoList()
-        val held = host.outbox.headerCount()
+        // What is held shows under Errors once it has waited a minute (faults). Until then the line says it is on its way.
+        val held = if (faults().any { it.held.isNotEmpty() }) "" else host.outbox.headerCount()
         val next = last?.optJSONObject("next")
         val at = next?.let { TodayApi.time(it.optString("at")) } ?: 0L
         val text = when {
@@ -534,8 +547,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         sub.gravity = Gravity.CENTER_VERTICAL
         if (problem.isNotEmpty()) spin(false)
     }
-
-    fun notes(): List<View> = last?.let { notes(it) }.orEmpty()
 
     /** A plain line on a page: it is loading, or what went wrong above an older list. */
     fun plain(text: String): View = Ui.text(host, text, 16f * scale, quiet).apply {
@@ -588,21 +599,151 @@ class TodayTab(private val host: MainActivity) : Tab {
         background = TodayLook.round(host, tone.body, 8f)
     }
 
-    /** Answers that wait on the phone, were refused, or are still being checked. */
-    private fun notes(json: JSONObject): List<View> {
-        val out = ArrayList<View>()
-        fun note(text: String, bad: Boolean, tap: (() -> Unit)? = null) {
-            out.add(Ui.text(host, text, 16f * scale, if (bad) pal.error else quiet).apply {
-                setPadding(edge, Ui.dp(host, 8), edge, Ui.dp(host, 8))
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                if (tap != null) { minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL; TodayLook.ripple(this); setOnClickListener { tap() } }
+    /** Answers still being checked. What didn't go through is a card under Errors. */
+    fun notes(): List<View> = answers.pending.values.filter { it.checking }.map { p ->
+        Ui.text(host, p.text(), 16f * scale, quiet).apply {
+            setPadding(edge, Ui.dp(host, 8), edge, Ui.dp(host, 8))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+    }
+
+    // --- errors (Abhi, Wed Dec 30 2026: "Create an "errors" section at the top that I can click into and see the cards with errors") -----------
+
+    /** The laptop's, the answers it refused where it sends no list of its own yet, and what the phone still holds. */
+    private fun faults(): List<CardRules.Fault> {
+        val old = if (savedOnly || last?.has("errors") == true) emptyList() else TodayApi.list(last?.optJSONArray("answers")).filter { it.optString("state") == "failed" }
+            .map { CardRules.Fault("answer:" + it.optString("id"), "An answer didn't go through", TodayApi.said(it), 0L, retry = false, drop = false, opens = it.optString("key")) }
+        return CardRules.held(host.outbox.all(), System.currentTimeMillis(), ::heldAt) + errors.filter { it.key !in errorsGone } + old
+    }
+    private fun heldAt(at: Long): String = if (DateUtils.isToday(at)) TodayLogic.clock(at, zone, h24) else DateFormat.format("EEE", at).toString() + " " + TodayLogic.clock(at, zone, h24)
+
+    /** What he tried again or dropped here, until the laptop's list says so too. */
+    private val errorsGone = HashSet<String>()
+    private var errorsOpen = false
+    private var errorsBox: LinearLayout? = null
+    private val errorSays = HashMap<String, String>()
+
+    private fun errorsView(all: List<CardRules.Fault>): View {
+        val side = Ui.dp(host, skin.margin)
+        return FrameLayout(host).apply {
+            setPadding(side, Ui.dp(host, 4), side, 0)
+            addView(Ui.hbox(host).apply {
+                minimumHeight = Ui.dp(host, 64)
+                setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10))
+                background = TodayLook.pressable(ink, TodayLook.round(host, TodayLook.tone(TodayLogic.Tier.URGENT, dark).body, skin.radius))
+                isClickable = true
+                isFocusable = true
+                ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
+                contentDescription = "Errors, ${all.size}. ${CardRules.errorsLine(all.size)}"
+                setOnClickListener { openErrors() }
+                addView(TodayLook.icon(host, "⚠️", TodayLook.tone(TodayLogic.Tier.URGENT, dark).copy(body = skin.surface), 40))
+                addView(Ui.vbox(host).apply {
+                    setPadding(Ui.dp(host, 12), 0, Ui.dp(host, 8), 0)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    addView(Ui.text(host, "Errors", 16.5f * scale, ink, bold = true))
+                    addView(Ui.text(host, CardRules.errorsLine(all.size), 14.5f * scale, ink))
+                }, TodayLook.fill())
+                addView(TodayLook.chevron(host, ink))
             })
         }
-        if (!savedOnly) for (j in TodayApi.list(json.optJSONArray("answers"))) if (j.optString("state") == "failed") note(TodayApi.said(j), true)
-        for (p in answers.pending.values) if (p.checking) note(p.text(), false)
-        for (h in host.outbox.heldCards().values) if (h.state != OutboxLogic.SENT)
-            note("Held on the phone: ${h.title}. It sends when the laptop is back.", false) { OutboxSheet(host).show() }
-        return out
+    }
+
+    private fun openErrors() {
+        if (!host.canShowDialog()) return
+        val box = Ui.vbox(host, 20, 4)
+        val d = com.google.android.material.bottomsheet.BottomSheetDialog(host)
+        d.setContentView(androidx.core.widget.NestedScrollView(host).apply { addView(box); setPadding(0, 0, 0, Ui.dp(host, 28)); clipToPadding = false })
+        d.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        d.behavior.skipCollapsed = true
+        errorsBox = box
+        errorsOpen = true
+        errorsClose = { d.dismiss() }
+        host.track(d) { errorsOpen = false; errorsBox = null; errorsClose = null }
+        drawErrors()
+        d.show()
+    }
+    private var errorsClose: (() -> Unit)? = null
+
+    private fun drawErrors() {
+        val box = errorsBox ?: return
+        val all = faults()
+        box.removeAllViews()
+        box.addView(Ui.text(host, "Errors", 22f * scale, ink, bold = true).apply { isAccessibilityHeading = true; setPadding(0, Ui.dp(host, 18), 0, 0) })
+        box.addView(Ui.text(host, if (all.isEmpty()) "Everything went through." else CardRules.errorsLine(all.size) + ".", 15f * scale, quiet).apply { setPadding(0, Ui.dp(host, 4), 0, Ui.dp(host, 6)) })
+        for (f in all) box.addView(errorCard(f), TodayLook.wide(Ui.dp(host, 10)))
+    }
+
+    private fun errorCard(f: CardRules.Fault): View = Ui.vbox(host, 16, 14).apply {
+        background = TodayLook.round(host, skin.high, skin.radius)
+        addView(Ui.text(host, f.title, 17f * scale, ink, bold = true))
+        if (f.what.isNotBlank()) addView(Ui.text(host, f.what, 15f * scale, ink).apply { setPadding(0, Ui.dp(host, 4), 0, 0); setLineSpacing(0f, 1.15f); setTextIsSelectable(true) })
+        if (f.at > 0) addView(Ui.text(host, heldAt(f.at), 14f * scale, quiet).apply { setPadding(0, Ui.dp(host, 6), 0, 0) })
+        errorSays[f.key]?.let { addView(Ui.text(host, it, 15f * scale, skin.accent).apply { setPadding(0, Ui.dp(host, 8), 0, 0); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }) }
+        val side = TodayLook.side(dark).copy(body = skin.higher)
+        val card = items.firstOrNull { f.opens.isNotEmpty() && (it.key == f.opens || f.opens in it.row.covers) }
+        val views = listOfNotNull(
+            if (f.retry) TodayLook.button(host, "Try again", TodayLook.main(side, dark), filled = true, sp = 15f * scale) { retry(f) }.apply { contentDescription = "Try again: ${f.title}" } else null,
+            if (f.drop) TodayLook.button(host, "Drop", side, filled = false, sp = 15f * scale) { dropError(f) }.apply { contentDescription = "Drop: ${f.title}" } else null,
+            if (card != null) TodayLook.button(host, "Open the card", side, filled = false, sp = 15f * scale) { errorsClose?.invoke(); sheet.open(card) } else null)
+        if (views.isNotEmpty()) addView(TodayLook.Grid(host, Ui.dp(host, 8)).apply { views.forEach { addView(it) } }, TodayLook.wide(Ui.dp(host, 12)))
+    }
+
+    private fun say(f: CardRules.Fault, words: String) { errorSays[f.key] = words; if (errorsOpen) drawErrors() }
+
+    /** Try again. One the phone holds for a card goes only when the laptop still has the card as he saw it: it was an answer to that. */
+    private fun retry(f: CardRules.Fault) {
+        if (f.held.isEmpty()) { postError(f, "retry"); return }
+        val it = host.outbox.all().firstOrNull { i -> i.id == f.held } ?: return
+        say(f, "Trying the laptop…")
+        val version = it.body.optString("version")
+        if (it.card.isEmpty() || version.isEmpty()) { if (!host.outbox.retry(it.id)) say(f, "It is sending right now, or too old to send."); return }
+        Thread {
+            val now: Any = try { host.api.getJson(TodayApi.item(it.card), timeoutS = 20).optJSONObject("card") ?: JSONObject() } catch (e: Api.Failed) { e } catch (e: Exception) { 0 }
+            host.runOnUiThread {
+                if (host.isDestroyed) return@runOnUiThread
+                when {
+                    now is JSONObject && now.optString("version") == version -> if (!host.outbox.retry(it.id)) say(f, "It is sending right now, or too old to send.")
+                    now is JSONObject || now is Api.Failed && now.code in setOf(404, 409, 410) -> say(f, "The card changed or closed since, so nothing was sent. Open the card to answer it as it is now, or drop this.")
+                    else -> say(f, "The laptop didn't answer. Nothing was sent.")
+                }
+            }
+        }.start()
+    }
+
+    private fun dropError(f: CardRules.Fault) {
+        if (f.held.isEmpty()) { postError(f, "drop"); return }
+        if (!host.outbox.cancel(f.held)) say(f, "It is sending right now. Look again in a moment.") else { errorSays.remove(f.key); redraw(); if (errorsOpen) drawErrors() }
+    }
+
+    private fun postError(f: CardRules.Fault, what: String) {
+        say(f, if (what == "retry") "Trying again…" else "Dropping it…")
+        val body = JSONObject().put("id", f.key).put("do", what).put("client_id", newId())
+        Thread {
+            val (code, json) = try { host.api.postJson(TodayApi.ERROR, body, timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                if (host.isDestroyed) return@runOnUiThread
+                val now = CardRules.now(json.optJSONObject("now"))?.line ?: TodayApi.said(json)
+                if (code in 200..299) {
+                    if (what == "drop") { errorsGone.add(f.key); errorSays.remove(f.key); redraw(); if (errorsOpen) drawErrors() }
+                    else say(f, now.ifBlank { "Trying again. It leaves this list when it goes through." })
+                } else say(f, if (code == 0) "The laptop didn't answer, so it may or may not be done. Look again in a moment." else now.ifBlank { "Not done (HTTP $code)." })
+                poller.now()
+            }
+        }.start()
+    }
+
+    /** One small line to Nudges, never a card (Abhi, Wed Dec 30 2026: "it should just be a small bit of text that links to the Nudges tab"). */
+    private fun nudgesView(alone: Boolean): View = Ui.hbox(host).apply {
+        minimumHeight = Ui.touch(host)
+        setPadding(edge, if (alone) Ui.dp(host, 4) else 0, edge, 0)
+        isClickable = true
+        isFocusable = true
+        TodayLook.ripple(this)
+        ViewCompat.setAccessibilityDelegate(this, TodayLook.ButtonRole)
+        contentDescription = "$nudges. Open Nudges"
+        setOnClickListener { host.select(MainActivity.TAB_NUDGES) }
+        addView(Ui.text(host, nudges, 14.5f * scale, quiet, maxLines = 2).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, TodayLook.fill())
+        addView(TodayLook.chevron(host, quiet), LinearLayout.LayoutParams(Ui.dp(host, 20), Ui.dp(host, 20)))
     }
 
     /** A section's name and count, on the page itself. */
@@ -671,7 +812,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun rowView(item: TodayItem, tone: TodayLook.Tone, ground: android.graphics.drawable.GradientDrawable, under: String = line(item),
                 own: View? = null, lines: Int = 1): View {
         val r = item.row
-        val act = own ?: if (r.tier == TodayLogic.Tier.READ) laterButton(item) else null
+        val act = own ?: if (r.tier == TodayLogic.Tier.READ && !item.knows) laterButton(item) else null   // a swipe saves it, and its open card has the button
         val pics = if (r.step) thumbs(item) else null
         val padH = Ui.dp(host, 14)
         val row = Ui.hbox(host).apply {
@@ -710,12 +851,23 @@ class TodayTab(private val host: MainActivity) : Tab {
             addView(pics, TodayLook.wide().apply { marginStart = padH; marginEnd = padH; bottomMargin = Ui.dp(host, 14) })
         }
         if (item.canLater && act == null) ViewCompat.addAccessibilityAction(row, DateLogic.word(r.tier)) { v, _ -> sheet.later(item, v); true }
-        if (r.step || r.tier == TodayLogic.Tier.HANDLED || r.tier == TodayLogic.Tier.WORKING) return whole
-        // Only to read: a swipe is Got it too, and a screen reader gets it as an action.
-        ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
-        val go = { gotIt(item) }
-        return SwipeRow(host, whole, "Got it", R.drawable.ic_check, tone.head to tone.onHead, "Got it", R.drawable.ic_check,
-            tone.head to tone.onHead, go, go)
+        if (r.tier == TodayLogic.Tier.HANDLED) return whole
+        // Left drops it and right saves it for later (Abhi, Wed Dec 30 2026). The word and the colour show as it slides, and the word for
+        // later names the day. A screen reader gets both as actions.
+        val read = r.tier == TodayLogic.Tier.READ
+        val left = CardRules.left(item.knows, item.canDrop, read)
+        val right = CardRules.right(item.knows, item.canLater, read)
+        if (left == CardRules.Swipe.NONE && right == CardRules.Swipe.NONE) return whole
+        if (left == CardRules.Swipe.DROP) ViewCompat.addAccessibilityAction(row, "Drop") { _, _ -> drop(item); true }
+        if (read && item.main?.by.let { it == null || it == "clear" }) ViewCompat.addAccessibilityAction(row, "Got it") { _, _ -> gotIt(item); true }
+        val got = Triple("Got it", R.drawable.ic_check, tone.head to tone.onHead)
+        val red = TodayLook.tone(TodayLogic.Tier.URGENT, dark).let { it.head to it.onHead }
+        val green = TodayLook.tone(TodayLogic.Tier.LATER, dark).let { it.head to it.onHead }
+        val l = if (left == CardRules.Swipe.GOT_IT) got else Triple("Drop", R.drawable.ic_close, red)
+        val g = if (right == CardRules.Swipe.GOT_IT) got else Triple(item.laterDay?.let { "Later, ${it.label}" } ?: "Later", R.drawable.ic_schedule, green)
+        fun go(s: CardRules.Swipe): () -> Unit = { when (s) { CardRules.Swipe.DROP -> drop(item); CardRules.Swipe.LATER -> later(item); CardRules.Swipe.GOT_IT -> gotIt(item); CardRules.Swipe.NONE -> {} } }
+        return SwipeRow(host, whole, l.first, l.second, l.third, g.first, g.second, g.third, go(left), go(right),
+            allowLeft = left != CardRules.Swipe.NONE, allowRight = right != CardRules.Swipe.NONE)
     }
 
     /** The pictures to choose from, right on the page, in equal parts of its width. A tap on one opens it large. */
@@ -759,7 +911,6 @@ class TodayTab(private val host: MainActivity) : Tab {
         list.removeAllViews()
         list.addView(trouble(problem) { refresh() }, TodayLook.wide())
         if (face == Face.LATER) laterLazy.value.draw()
-        if (face == Face.WORKING) workingLazy.value.draw()
     }
 
     /** What went wrong, for a page that has no list to show. */
@@ -860,7 +1011,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** One of the card's own actions (Done, Do it for me, Not needed). */
     fun action(item: TodayItem, a: JSONObject, tap: AnswerLogic.Tap) {
         val id = a.optString("id")
-        if (id == "snooze" || id == "later_v7") { later(item); return }
+        if (id == "snooze" || id == "later_v7") { sheet.later(item, frame); return }
         answers.send(item.json, JSONObject().put("action", id),
             InboxTabs.sendLine(id, a.optString("label"), item.title.take(90), item.kind, item.json.optString("workstream_name")),
             "/api/inbox/act", tap = tap)
@@ -897,32 +1048,18 @@ class TodayTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    /** Off the page for 3 hours, as the old Inbox's Later. */
-    fun later(item: TodayItem) {
-        if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return }
-        putOff.add(item.key)
-        sheet.answered(item.key)
-        draw()
-        swipePost(item, "later") { code, json ->
-            if (code !in 200..299) {
-                putOff.remove(item.key)
-                draw()
-                host.snack(frame, TodayApi.said(json).ifBlank { if (code == 0) "Could not reach the laptop. It is still here." else "That one changed. Look again." })
-            } else host.snackAction(frame, TodayApi.said(json).ifBlank { "Back in 3 hours, with a new notification." }, "Undo", 6000) {
-                swipePost(item, "undo") { c, _ ->
-                    if (c in 200..299) { putOff.remove(item.key); sheet.undone(item.key); draw() }
-                    else host.snack(frame, if (c == 0) "Could not reach the laptop to undo." else "Could not undo: that one changed.")
-                }
-            }
-        }
+    /** Left on a row, or Drop on an open card: off his list, with 4 seconds of Undo before anything goes to the laptop. It is never an
+     *  answer: a worker that waits hears "dropped, don't do it" from the laptop (contract, "Drop"). */
+    fun drop(item: TodayItem) {
+        if (!answers.send(item.json, item.clearBody(), "Dropped: ${item.title.take(80)}", TodayApi.DROP)) draw()
     }
 
-    private fun swipePost(item: TodayItem, action: String, then: (Int, JSONObject) -> Unit) {
-        val body = JSONObject().put("key", item.key).put("version", item.version).put("action", action)
-        Thread {
-            val (code, json) = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 20) } catch (e: Exception) { 0 to JSONObject() }
-            host.runOnUiThread { then(code, json); poller.now() }
-        }.start()
+    /** Right on a row: saved for the day the laptop named, and the line that says so has Change and Undo. */
+    fun later(item: TodayItem) {
+        if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); draw(); return }
+        val day = item.laterDay
+        if (day == null) { draw(); sheet.later(item, frame) }     // an older laptop names no day, so he picks one
+        else if (!sheet.saveFor(item, day)) draw()
     }
 
     /** Done on a step the Inbox's routes don't know (a message, an alert, a trip step). */
@@ -980,7 +1117,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** Later and Handled in the bottom bar, and Working on in More. They stand on the one Today page, which is made only when one is opened. */
+    /** Later and Handled in the bottom bar. They stand on the one Today page, which is made only when one is opened. */
     class FaceTab(private val today: () -> TodayTab, private val face: Face) : Tab {
         override val view: View get() = today().view
         override val fullBleed get() = true

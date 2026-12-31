@@ -144,13 +144,32 @@ object CardMedia {
             LinearLayout.LayoutParams(0, Ui.dp(host, heightDp), 1f).apply { if (i > 0) marginStart = Ui.dp(host, 8) }) }
     }
 
+    /** A picture's own bytes: the phone's copy while it is new, else the laptop's, else the phone's however old. */
+    private fun bytes(host: MainActivity, path: String): ByteArray {
+        val store = CardStore.at(host.filesDir)
+        val now = System.currentTimeMillis()
+        val had = store.get(CardStore.Kind.PICTURE, path, now)
+        if (had != null && now - had.at < NEW_MS) return had.bytes
+        val ticket = store.ticket()
+        return try { host.api.getBytes(path, THUMB_BYTES).second.also { store.put(CardStore.Kind.PICTURE, path, "", it, now, ticket) } }
+            catch (e: Exception) { had?.bytes ?: throw e }
+    }
+    private const val NEW_MS = 24 * 3600_000L
+
+    /** Every picture of a new list that isn't on the phone yet (CardKeeper). Off the main thread. */
+    fun keepAll(api: Api, store: CardStore, paths: List<String>, ticket: Int) {
+        for (p in paths) if (store.get(CardStore.Kind.PICTURE, p, System.currentTimeMillis()) == null) try {
+            store.put(CardStore.Kind.PICTURE, p, "", api.getBytes(p, THUMB_BYTES).second, System.currentTimeMillis(), ticket)
+        } catch (e: Api.Failed) { } catch (e: java.io.IOException) { return }
+    }
+
     private fun load(host: MainActivity, file: String, size: Int, into: ImageView) {
         val path = file
         val kept = "$size $file"
         synchronized(cache) { cache.get(kept) }?.let { into.setImageBitmap(it); return }
         loader.execute {
             val bmp = try {
-                val (_, bytes) = host.api.getBytes(path, THUMB_BYTES)
+                val bytes = bytes(host, path)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size) }

@@ -39,7 +39,7 @@ object Opener {
     }
 
     /** A web address in its own app when that is installed and takes it (AppLinks), else in the phone's browser, and never a list
-     *  of apps to choose from. An email's goes to the browser through GmailSite: the Gmail app shows its inbox instead (rt-cf19fb9d5169). */
+     *  of apps to choose from. An email's goes to the Gmail app through GmailSite, as the button does. */
     private fun web(activity: Activity, url: String) {
         fun go(change: Intent.() -> Unit): Boolean = try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply(change)); true
@@ -67,7 +67,6 @@ object Opener {
         // A second tap on the same row while the laptop is still answering does nothing (rt-001308af7ada).
         if (!OpenerLogic.claim(inFlight, ref)) return
         Toast.makeText(activity, OpenerLogic.OPENING, Toast.LENGTH_SHORT).show()
-        val secure = activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
         Thread {
             var failure: Throwable? = null
             val got = try { api.getJson(LinkRouter.resolvePath(ref), 20) } catch (e: Throwable) { failure = e; null }
@@ -78,8 +77,7 @@ object Opener {
                     "note", "compare", "image", "pdf" -> activity.startActivity(Intent(activity, ViewerActivity::class.java)
                         .putExtra(ViewerActivity.EXTRA_PATH, got!!.optString("url"))
                         .putExtra(ViewerActivity.EXTRA_KIND, kind)
-                        .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name"))
-                        .putExtra(ViewerActivity.EXTRA_SECURE, secure))
+                        .putExtra(ViewerActivity.EXTRA_NAME, got.optString("name")))
                     "browser" -> if (ref.startsWith("https://")) web(activity, ref) else Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
                     "" -> Toast.makeText(activity, OpenerLogic.failMessage(failure), Toast.LENGTH_SHORT).show()
                     else -> Toast.makeText(activity, OpenerLogic.NOT_ON_PHONE, Toast.LENGTH_SHORT).show()
@@ -135,8 +133,6 @@ class ViewerActivity : LockedActivity() {
         const val EXTRA_NAME = "name"
         /** Draw a PDF here instead of handing it to the phone's PDF app. */
         const val EXTRA_IN_APP = "in_app"
-        /** Opened from an approval, a code or a message: no screenshots here either. */
-        const val EXTRA_SECURE = "secure"
     }
 
     private lateinit var api: Api
@@ -152,7 +148,6 @@ class ViewerActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.getBooleanExtra(EXTRA_SECURE, false)) MailActivity.blockScreenshots(this)
         onBackPressedDispatcher.addCallback(this, backInPage)
         api = Api(prefs)
         val pal = Palette(this)
@@ -183,11 +178,6 @@ class ViewerActivity : LockedActivity() {
             Ui.consumed(insets)
         }
         setContentView(root)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        if (intent.getBooleanExtra(EXTRA_SECURE, false)) MailActivity.blockScreenshots(this)
     }
 
     override fun onUnlockedContent() {
@@ -293,9 +283,6 @@ class ViewerActivity : LockedActivity() {
             textZoom = prefs.textPercent
         }
         w.webViewClient = object : WebViewClient() {
-            @Volatile private var codePage = false
-            override fun onPageCommitVisible(view: WebView, url: String) { secureMail(ViewerPage, codePage) }
-
             /**
              * Every request the page makes is fetched natively with the inbox cookie from the app's own storage (no
              * WebView holds it since 1.2), and only from the paired origin. Anything else gets a 403.
@@ -315,12 +302,6 @@ class ViewerActivity : LockedActivity() {
                         if (ViewerPage.isNote(key, request.isForMainFrame, header)) markdown[key] = true
                     }
                     val bytes = if (path == "/view.css") got + TodayLook.noteCss(TodayLook.dark(this@ViewerActivity)).toByteArray() else got
-                    // An email's page: out of screenshots while it may hold a code, set before the page can draw and
-                    // taken off only once another page has taken its place.
-                    if (request.isForMainFrame) {
-                        codePage = ViewerPage.mayHold(path, got) || intent.getBooleanExtra(EXTRA_SECURE, false)
-                        if (codePage) runOnUiThread { secureMail(ViewerPage, true) }
-                    }
                     val mime = type.substringBefore(';').trim().ifBlank { "application/octet-stream" }
                     val charset = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)
                     WebResourceResponse(mime, charset, 200, "OK", ViewerPage.HEADERS, bytes.inputStream())

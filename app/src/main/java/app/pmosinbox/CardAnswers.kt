@@ -177,6 +177,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
             TodayApi.list(item.optJSONArray("options")).firstOrNull { it.optString("letter") == body.optString("letter") }?.optString("label").orEmpty())).apply { held = true; by = this@CardAnswers; until = SystemClock.uptimeMillis() + UNDO_MS }
         pending[key] = mark
         mine[clientId] = System.currentTimeMillis()
+        fun next(line: String, state: String) = TapNow.say(item, CardRules.Now(line, state), SystemClock.elapsedRealtime())
+        next(line, "sent")
         screen.leave(key)
         redrawAll()
         val fire = Runnable {
@@ -189,6 +191,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
             Shared.handler.removeCallbacks(fire)
             if (pending[key] === mark) pending.remove(key)
             mine.remove(clientId)
+            TapNow.drop(key)
             restore?.invoke()
             up()?.screen?.undone(key)
             redrawAll()
@@ -213,6 +216,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         val ownWords = item.optString("kind") == "todo" || path.startsWith("/api/today/")
         // 1.8.4 (rt-24fa529a1991): the laptop missed its last check, or something already waits: held now, in order.
         if (host.outbox.holdFirst()) { hold(item, body, mark, path, images, tap, restore, accepted); return }
+        fun next(now: CardRules.Now) = TapNow.say(item, now, SystemClock.elapsedRealtime())
         fun giveBack() {
             if (pending[key] === mark) pending.remove(key)
             restore?.invoke()
@@ -260,7 +264,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                 // 1.8.4: no answer at all: held on the phone with this client id, which the laptop keeps for 7 days, so
                 // an answer that did get through is never sent twice. The queue does the retrying from here.
                 if (!AnswerLogic.again(code, lost, attempt)) break
-                Shared.handler.post { mark.checking = true; redrawAll() }
+                Shared.handler.post { mark.checking = true; next(CardRules.Now(mark.text(), "sent")); redrawAll() }
                 try { Thread.sleep(AnswerLogic.WAITS[attempt]) } catch (e: InterruptedException) { }
             }
             Shared.handler.post {
@@ -270,6 +274,8 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                         accepted?.invoke()
                         mark.accepted = true
                         mark.takenAt = SystemClock.uptimeMillis()
+                        // The card says what happens next, in the laptop's words when it sent them.
+                        next(CardRules.now(json.optJSONObject("now")) ?: CardRules.Now(TodayApi.said(json).ifBlank { mark.text().trimEnd('…', '.') + ". The laptop has it." }, "queued"))
                         json.optString("id").takeIf { it.isNotBlank() }?.let { mine[it] = System.currentTimeMillis() }
                         redrawAll()
                         Shared.handler.postDelayed({ if (pending[key] === mark) up()?.screen?.taken() }, AnswerLogic.TAKEN_MS + 500)
@@ -280,19 +286,22 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
                     // A to-do that changed or was closed elsewhere: the laptop's own words, no answer page (1.5.6).
                     AnswerLogic.Outcome.TODO_CHANGED -> {
                         if (pending[key] === mark) pending.remove(key)
+                        TapNow.drop(key)
                         redrawAll()
                         say(TodayApi.said(json).ifBlank { "That to-do changed or is already done." })
                     }
                     // Answered elsewhere (1.4): nothing was sent. The page comes back with the draft and says so.
-                    AnswerLogic.Outcome.ELSEWHERE -> { giveBack(); up()?.screen?.elsewhere(item) }
+                    AnswerLogic.Outcome.ELSEWHERE -> { TapNow.drop(key); giveBack(); up()?.screen?.elsewhere(item) }
                     AnswerLogic.Outcome.HOLD -> {
                         body.remove("images")   // the queue uploads its own copies when it sends
                         hold(item, body, mark, path, images, tap, restore, accepted)
                     }
                     AnswerLogic.Outcome.REFUSED -> {
+                        val no = TodayApi.said(json).ifBlank { why.ifBlank { "Not sent (HTTP $code)." } }
+                        next(CardRules.Now(if (no.startsWith("Not ")) no else "Not sent. $no", "failed"))
                         Shared.live.toList().forEach { it.screen.refused(key) }
                         giveBack()
-                        say(TodayApi.said(json).ifBlank { why.ifBlank { "Not sent (HTTP $code)." } })
+                        say(no)
                     }
                 }
                 up()?.screen?.ask()
@@ -320,6 +329,7 @@ class CardAnswers(private val host: MainActivity, private val screen: Screen) {
         val title = OutboxLogic.titleFor(mark.line, item.optString("title").ifBlank { item.optString("summary") })
         val why = host.outbox.hold("answer", path, body, title, field, images.map { it.jpeg }, card = key, tap = tap)
         if (why == null) accepted?.invoke() else restore?.invoke()
+        TapNow.say(item, CardRules.Now(why ?: HELD, if (why == null) "queued" else "failed"), SystemClock.elapsedRealtime())
         say(why ?: HELD)
         redrawAll()
     }
