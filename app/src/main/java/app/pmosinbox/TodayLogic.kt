@@ -283,7 +283,16 @@ object TodayLogic {
 
     /** Whether the item leaves its page at the tap, before the laptop has saved it (Abhi, Thu Dec 24 2026: "When I clicked
      *  handled it didn't do anything for a few seconds. Just showed me the toast"). It comes back when saving fails. */
-    fun leaves(id: String, typed: Boolean, handled: Boolean): Boolean = !typed && id in (if (handled) RETURNS else ENDS)
+    fun leaves(id: String, typed: Boolean, handled: Boolean): Boolean = !typed && id in (if (handled) RETURNS else ENDS + RETRIES)
+
+    /** Try again: the work goes on without him, so the item leaves To do at the tap and is not done with either (Abhi, Thu Dec 31 2026:
+     *  "When trying again the card just stays. It should close and the try again should happen in the background. If it doesn't
+     *  work then bring it back"). */
+    private val RETRIES = setOf("again", "job-retry")
+    fun retries(id: String): Boolean = id in RETRIES
+    /** A button that hands the card to CoS or a worker (today_actions.py's `worker`): the card closes at the tap. */
+    private val HANDS = RETRIES + setOf("do_it", "reply", "track", "calendar", "real", "check")
+    fun hands(id: String): Boolean = id in HANDS
 
     /** Whether a finished item still stays off its page. `takenAgo` is how long since the laptop saved it, null while it
      *  saves. A list that is still on its way may carry the old one, so that counts for a minute, and never for an item that

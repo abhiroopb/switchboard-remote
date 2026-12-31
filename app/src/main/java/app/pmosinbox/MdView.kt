@@ -94,6 +94,10 @@ object MdView {
         private var y0 = 0f
         /** A cell holds the drag: he is selecting words in it. */
         private var held = false
+        /** This drag is the card's: the table can't go that way. */
+        private var passed = false
+        /** Where the table stood when the finger came down. One it has moved keeps the drag to the end. */
+        private var from = 0
 
         init {
             isScrollbarFadingEnabled = false       // the bar shows only when there is more to the side
@@ -117,14 +121,19 @@ object MdView {
             super.requestDisallowInterceptTouchEvent(disallow)
         }
 
-        /** A sideways drag on a wide table is the table's, not a card's swipe. An up or down one goes to the page. */
+        /** A sideways drag on a wide table is the table's, not a card's swipe, while the table can still go that way. An up or down
+         *  one goes to the page. */
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             if (canScrollHorizontally(1) || canScrollHorizontally(-1)) when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { held = false; x0 = ev.x; y0 = ev.y; parent?.requestDisallowInterceptTouchEvent(true) }
-                MotionEvent.ACTION_MOVE -> if (!held && abs(ev.y - y0) > slop / 2f && abs(ev.y - y0) > abs(ev.x - x0))
+                MotionEvent.ACTION_DOWN -> { held = false; passed = false; from = scrollX; x0 = ev.x; y0 = ev.y; parent?.requestDisallowInterceptTouchEvent(true) }
+                MotionEvent.ACTION_MOVE -> if (!held && !passed && scrollX == from && MoveLogic.passes(ev.x - x0, ev.y - y0, slop, canScrollHorizontally(if (ev.x < x0) 1 else -1))) {
+                    passed = true
+                    MotionEvent.obtain(ev).let { it.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(it); it.recycle() }
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                } else if (!held && abs(ev.y - y0) > slop / 2f && abs(ev.y - y0) > abs(ev.x - x0))
                     parent?.requestDisallowInterceptTouchEvent(false)
             }
-            return super.dispatchTouchEvent(ev)
+            return passed && ev.actionMasked != MotionEvent.ACTION_DOWN || super.dispatchTouchEvent(ev)
         }
     }
 

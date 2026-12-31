@@ -78,6 +78,9 @@ object MoveLogic {
     fun pulls(dx: Float, dy: Float, slop: Int, moreAbove: Boolean, fingers: Int): Boolean =
         fingers == 1 && !moreAbove && dy > slop && dy > kotlin.math.abs(dx) * 1.2f
 
+    /** A sideways drag on a table that can't move that way (`more` false) is the card's, so the card turns (emulator run, Dec 31 2026). */
+    fun passes(dx: Float, dy: Float, slop: Int, more: Boolean): Boolean = !more && kotlin.math.abs(dx) > slop / 2f && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+
     /** Let go: it closes after a flick down, or past a quarter of its height, unless he was pushing it back up.
      *  `speed` is dp a second, down is more than 0. */
     fun closes(pulled: Float, height: Int, speed: Float): Boolean = pulled > 0 && when {

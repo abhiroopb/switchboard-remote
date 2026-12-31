@@ -105,7 +105,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         override val offline get() = away
         override fun redraw() { last?.let { draw() } }
         override fun leave(key: String) {
-            sheet.answered(key, stays = answers.pending[key]?.closes == false)
+            sheet.answered(key, stays = answers.pending[key]?.let { !it.closes && !it.hands } == true)
             if (pageOpen && answers.pending[key]?.closes != false) briefingPage.left(key)
         }
         override fun ask() = poller.now()
@@ -370,7 +370,7 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
     fun justDone(): List<TodayItem> = items.filter { i -> i.open &&
-        (ActionSheet.hides(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
+        (ActionSheet.hides(i) && !ActionSheet.handed(i) || i.row.covers.any { answers.pending[it]?.closes == true }) }
 
     /** One of those is still on its way to the laptop. */
     fun saving(i: TodayItem): Boolean = ActionSheet.saving(i.key) || i.row.covers.any { answers.pending[it]?.accepted == false }
@@ -447,6 +447,9 @@ class TodayTab(private val host: MainActivity) : Tab {
         opened.add(key)
         drawPageLine()
     }
+    /** One of the card's own buttons took it off its page, or it came back. */
+    fun pageLeft(key: String) { if (pageOpen) briefingPage.left(key) }
+    fun pageBack(key: String) { if (pageOpen) briefingPage.cameBack(key) }
     fun openFrom(i: TodayItem, with: List<TodayItem>) { besideHere = with; sheet.open(i) }
     /** From More: the newest one. */
     fun openBriefings() = openPage("") { host.snack(frame, "There is no briefing page yet. The next one comes with its alert.") }

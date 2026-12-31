@@ -137,6 +137,7 @@ object TodayPreview {
             else -> 200 to when (body.optString("action")) {
                 "inbox" -> JSONObject().put("message", "It is in your inbox again.").put("undo", "archive-again").put("undo_label", "File it again")
                 "archive-again" -> JSONObject().put("message", "Filed in Orders again.")
+                "seen" -> { take(id); JSONObject().put("message", "Got it.") }
                 "again" -> { retried.add(id); version++; JSONObject().put("message", "A worker has it.").put("now", JSONObject().put("line", "Sent to CoS. A worker is next in line.").put("state", "queued").put("at", ZonedDateTime.now().toInstant().toString())) }
                 "was-me" -> { take(id); JSONObject().put("message", "Noted. Nothing more to do on it.") }
                 "todo" -> JSONObject().put("message", "Made a to-do: check the parcel.").put("undo", "todo-undo").put("undo_label", "Remove it")

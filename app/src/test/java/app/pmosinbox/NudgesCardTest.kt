@@ -110,7 +110,7 @@ class NudgesCardTest {
 
     @Test fun aTapThatFinishesAnItemTakesItOffThePageAtOnce() {
         for (id in listOf("was-me", "mine", "expected", "always-fine")) assertTrue(id, TodayLogic.leaves(id, typed = false, handled = false))
-        for (id in listOf("not-me", "check", "reply", "todo", "else", "job-retry")) assertFalse(id, TodayLogic.leaves(id, typed = false, handled = false))
+        for (id in listOf("not-me", "check", "reply", "todo", "else")) assertFalse(id, TodayLogic.leaves(id, typed = false, handled = false))
         assertFalse(TodayLogic.leaves("mine", typed = true, handled = false))
         assertTrue(TodayLogic.leaves("reopen", typed = false, handled = true))
         assertFalse("a to-read row's button never clears it", TodayLogic.leaves("reopen", typed = false, handled = false))

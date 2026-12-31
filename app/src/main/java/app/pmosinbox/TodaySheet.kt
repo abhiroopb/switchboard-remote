@@ -247,10 +247,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         override fun changed() { redraw(); tab.redraw() }   // the page too: an item the laptop kept open comes back (code review)
         override fun ask() = tab.ask()
         override fun current(i: TodayItem) = tab.find(i.key) ?: i
-        override fun left(i: TodayItem) { answered(i.key); tab.redraw() }
+        override fun left(i: TodayItem) { answered(i.key); tab.pageLeft(i.key); tab.redraw() }
         override fun closed(i: TodayItem) = putAway(i.key)
-        override fun undone(i: TodayItem) = undone(i.key)
-        override fun back(i: TodayItem, line: String) { undone(i.key); note(i.key, line); tab.redraw() }
+        override fun undone(i: TodayItem) { undone(i.key); tab.pageBack(i.key) }
+        override fun back(i: TodayItem, line: String) { undone(i.key); tab.pageBack(i.key); note(i.key, line); tab.redraw() }
         override fun day(i: TodayItem, to: DateLogic.Move?) {
             if (to != null) notes.remove(i.key)      // "Not saved" was about the try before this one
             tab.day(i, to)

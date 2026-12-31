@@ -171,6 +171,25 @@ def says(s: Screen | None, words: str) -> bool:
     return s is not None and any(words in ((n.get("text") or "") + " " + (n.get("content-desc") or "")) for n in s.nodes)
 
 
+def press(s: Screen, words: str) -> bool:
+    """A tap from a screen already read, with no second look first."""
+    n = s.find(words)
+    if n is None:
+        return False
+    x1, y1, x2, y2 = box(n)
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    return True
+
+
+def back() -> None:
+    """Back, and the app again if that left it: the steps after it are about the app."""
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    if not Screen().nodes:
+        adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+        wait("Later", 20)
+
+
 def cards(shot, check) -> None:
     """Build 40: Errors, both swipes on a row, both on an open card, what a tap says, the messy card, and a card with no laptop."""
     lock, plan = "Lock the shed door controls", "Pick the watering plan for the north beds"
@@ -180,16 +199,16 @@ def cards(shot, check) -> None:
     check("it opens to its cards", tap("Errors, 2") and wait("The shed report didn't reach CoS") is not None)
     shot("errors")
     check("Try again takes one off", tap("Try again: The shed report didn't reach CoS") and gone("Try again: The shed report didn't reach CoS"))
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
 
     check("the row is there to swipe", scroll_to(lock))
     y = row_y(lock)
     if y is not None:
         side(y, left=True, mid=lambda: shot("swipe-drop"))
-        check("left drops it, with Undo", (s := wait("Undo", 5)) is not None and s.find(lock) is None)
-        shot("dropped")
-        check("Undo brings it back", tap("Undo") and wait(lock) is not None)
+        s = wait("Undo", 5)
+        undone = s is not None and press(s, "Undo")         # it stands for 4 seconds, so nothing comes before this tap
+        check("left drops it, with Undo", s is not None and s.find(lock) is None)
+        check("Undo brings it back", undone and wait(lock) is not None)
     y = row_y(lock)
     if y is not None:
         side(y, left=False, mid=lambda: shot("swipe-later"))
@@ -210,14 +229,12 @@ def cards(shot, check) -> None:
     shot("card-two")
     side(1100, left=False)
     check("right goes back", wait(f"1 of {total}", 5) is not None)
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
 
     check("the step at the home computer opens", scroll_to(lock) and tap(lock) and (s := wait("Do it for me when I approve")) is not None)
     shot("home-computer")
     check("both ways are there, and its steps are a list", says(s, "Do it when I'm at my computer") and says(s, "2. "))
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
     check("the long card opens", scroll_to(plan) and tap(plan) and (s := wait("Close")) is not None)
     time.sleep(1.5)
     shot("messy-top")
@@ -227,17 +244,16 @@ def cards(shot, check) -> None:
     shot("messy-middle")
     check("its main choice is the main button", scroll_to("Pick Soak twice a week") or scroll_to("Soak twice a week"))
     shot("messy-end")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
 
     label = "Print the return label for the garden chair"
     check("the return label opens", scroll_to(label) and tap(label) and (s := wait("Try again")) is not None)
     check("it has Later and Drop", scroll_to("Drop: take it off your list"))
     shot("return-label")
     if tap("Try again"):
-        s = wait("Sent to CoS. A worker is next in line.", 10)
-    check("the card says what happens next", s is not None and says(s, "A worker is next in line"))
-    shot("after-a-tap")
+        check("Try again closes the card at once, with Undo", (s := wait("Undo", 5)) is not None and s.find("Drop: take it off your list") is None)
+        shot("after-a-tap")
+        check("and it leaves To do", gone(label, 10))
 
     restart("offline")
     time.sleep(3)
@@ -269,8 +285,7 @@ def unsent(shot, check) -> None:
         time.sleep(1.5)
         shot("not-sent-keyboard")
     check("Send again works with the keyboard open", tap("Send again") and wait("1 not sent", 10) is not None)
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
     if Screen().find("Delete") is None:              # no keyboard was up, so Back left the chat
         tap("CoS")
     check("Delete takes the other off", tap("Delete") and gone("Delete"))
@@ -306,8 +321,7 @@ def briefing(shot, check, light: bool = False) -> None:
         check("Undo brings it back", tap("Undo") and wait("Your parking details for tomorrow", 10) is not None)
     check("a card opens with its place", tap("Your parking details for tomorrow") and (s := wait("Handled · 1 of 4")) is not None)
     shot("briefing-card")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
     check("Back goes to Today", (adb("shell", "input", "keyevent", "KEYCODE_BACK") or True) and wait("Later") is not None and Screen().bar() == ROW)
     check("More has Briefings", tap("More") and tap("Briefings") and wait("Evening briefing") is not None)
     check("Earlier lists the older ones", tap("Earlier") and wait("Earlier briefings") is not None)
@@ -318,18 +332,16 @@ def look(shot, check) -> None:
     """The changed pages once more in the light look."""
     briefing(shot, check, light=True)
     s = restart("forty")
-    check("light: Today", s is not None and wait("Errors, 1") is not None)
+    check("light: Today", s is not None and wait("Errors, 2") is not None)
     shot("light-today")
-    if tap("Errors, 1") and wait("Try again") is not None:
+    if tap("Errors, 2") and wait("Try again") is not None:
         shot("light-errors")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
+    back()
     for words, name in (("Lock the shed door controls", "home-computer"), ("Pick the watering plan for the north beds", "messy"), ("Print the return label for the garden chair", "return-label")):
         check("light: " + name, scroll_to(words) and tap(words) and wait("Close") is not None)
         time.sleep(1.5)
         shot("light-" + name)
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        time.sleep(1)
+        back()
     y = row_y("Print the return label for the garden chair")
     if y is not None:
         side(y, left=False, mid=lambda: shot("light-swipe-later"))

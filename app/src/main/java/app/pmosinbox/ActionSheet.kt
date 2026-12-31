@@ -158,14 +158,14 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
      * not done at all (security review). `back` puts his words in the box again.
      *
      * Any tap on an open email closes it (Abhi, Thu Dec 24 2026, of one he had checked off: "It didn't close
-     * it"). On other cards only one that finishes the item does.
+     * it"). On other cards one that finishes the item does, and one that hands it over (build 40).
      */
     fun run(i: TodayItem, b: TodayLogic.Button, text: String, undoing: Boolean = false, receipt: String = "", back: () -> Unit = {}) {
         val tag = tag(i, b)
         val clears = b.id == TodayLogic.HANDLED
         val path = if (clears) TodayApi.CLEAR else TodayApi.ACTION
         val leaves = !undoing && TodayLogic.leaves(b.id, text.isNotEmpty(), i.row.tier == TodayLogic.Tier.HANDLED)
-        val closes = !undoing && !leaves && i.message.isNotEmpty()
+        val closes = !undoing && !leaves && (i.message.isNotEmpty() || text.isEmpty() && TodayLogic.hands(b.id))
         var mine: Gone? = null   // what this tap took off the page, never what another button did (code review)
         // `sure`: it was not saved. With no answer at all it may have been, and the line says that instead.
         fun no(line: String, sure: Boolean = true) {
@@ -202,7 +202,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         if (unreachable()) { away(asked = false); return }
         busy.add(tag)
         // The card answers the tap now, and the saving goes on behind it.
-        if (leaves) { mine = Gone(i.version, i.row.tier == TodayLogic.Tier.HANDLED).also { gone[i.key] = it }; where.left(i) }
+        if (leaves) { mine = Gone(i.version, i.row.tier == TodayLogic.Tier.HANDLED, TodayLogic.retries(b.id)).also { gone[i.key] = it }; where.left(i) }
         else { doing[i.key] = "${b.label}: on its way"; TapNow.say(i.json, CardRules.Now("${b.label}: on its way", "sent"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) else where.changed() }
         everyone()
         fun over() { busy.remove(tag); doing.remove(i.key) }
@@ -271,7 +271,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         private val LATER = android.os.Handler(android.os.Looper.getMainLooper())
         private val live = ArrayList<java.lang.ref.WeakReference<ActionSheet>>()
         /** `handled`: it left Handled, so it is hidden there and nowhere else, and the other way round. */
-        private class Gone(val version: String, val handled: Boolean) { var takenAt = 0L }
+        private class Gone(val version: String, val handled: Boolean, val handed: Boolean = false) { var takenAt = 0L }
         /** Items a tap finished, until the laptop's list says so too. In memory, for the whole app. Main thread. */
         private val gone = HashMap<String, Gone>()
         /** What a tap is doing to an item that stays, by its key. */
@@ -279,6 +279,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         fun doing(key: String): String? = doing[key]
         /** The laptop has not said yet that it saved it. */
         fun saving(key: String): Boolean = gone[key]?.takenAt == 0L
+        /** Off its page because the work goes on, and not because it is done: Handled never shows it. */
+        fun handed(i: TodayItem): Boolean = gone[i.key]?.handed == true
         fun hides(i: TodayItem): Boolean = gone[i.key]?.let { g ->
             TodayLogic.hides(g.version, i.version, g.handled == (i.row.tier == TodayLogic.Tier.HANDLED), if (g.takenAt == 0L) null else SystemClock.elapsedRealtime() - g.takenAt) } ?: false
     }
