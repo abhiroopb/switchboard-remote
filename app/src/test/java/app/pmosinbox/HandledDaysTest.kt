@@ -28,6 +28,17 @@ class HandledDaysTest {
         assertNull("a laptop before this sends none, and its list is drawn", HandledDays.groups(JSONObject().put("items", JSONArray())))
     }
 
+    /** Got it for a day, as today_api.py answers it: the tap goes with the day's id and the page's version, and the next page has no such day. */
+    @Test fun gotItForADayTakesItOffTheNextPage() {
+        val got = HandledDays.groups(sent)!!.first().got!!
+        val item = TodayItem(JSONObject().put("key", got.optString("id")).put("version", got.optString("version")).put("tier", "handled").put("title", "Thu May 2"))
+        assertEquals(listOf("handled:day:2030-05-02", "v"), listOf(item.key, item.version))
+        assertEquals("nothing to type first, so the tap goes by itself", "", TodayLogic.Button(got.optString("action"), "Got it, all 14", "").asks)
+        assertEquals("a button never waits on the phone", false, TodayLogic.leaves("seen", typed = false, handled = true))
+        val after = JSONObject().put("groups", JSONArray(listOf(sent.getJSONArray("groups").getJSONObject(1))))
+        assertEquals(listOf("older"), HandledDays.groups(after)!!.map { it.key })
+    }
+
     @Test fun rowsComeTenAtATimeAndTheLastButtonSaysHowMany() {
         assertEquals("Show 10 more", HandledDays.more(10, 48, 10))
         assertEquals("Show 8 more", HandledDays.more(40, 48, 10))
