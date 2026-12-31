@@ -197,7 +197,17 @@ object OutboxLogic {
     }
 
     /** Ask about it when the laptop is back: it says it didn't send, and the laptop still keeps its id. */
-    fun askAbout(item: Line, now: Long): Boolean = item.state == NOT_SENT && now - item.createdAt < HELD_MAX_MS
+    fun askAbout(item: Line, now: Long): Boolean = item.state == NOT_SENT && now - item.createdAt < KNOWN_MS
+    /** The laptop keeps an id for 7 days. A little less, so its answer is still about this one. */
+    private const val KNOWN_MS = HELD_MAX_MS + 20 * 3600_000L
+
+    /** Whether an unsent message is still drawn at its place: one the laptop turned out to have goes as soon as the chat shows it. */
+    fun drawn(item: Line, words: String, resultId: String, now: Long, inFeed: Set<String>, his: List<Pair<String, Long>>): Boolean =
+        item.state == NOT_SENT || item.state == SENT && now - item.doneAt < SHOWN_MS && (resultId.isEmpty() || resultId !in inFeed) && inChat(words, item.createdAt, his) == null
+    const val SHOWN_MS = 30_000L
+
+    /** Only words are compared here, so a message with a picture, or one the laptop said it doesn't have, is never settled this way. */
+    fun byWords(state: String, note: String, images: Int): Boolean = state == NOT_SENT && images == 0 && note != NOT_THERE
 
     /** Asked once when the laptop answers again, then at most this often. */
     const val ASK_EVERY_MS = 10 * 60_000L

@@ -104,15 +104,18 @@ class TodayTab(private val host: MainActivity) : Tab {
         override val savedOnly get() = this@TodayTab.savedOnly
         override val offline get() = away
         override fun redraw() { last?.let { draw() } }
-        override fun leave(key: String) = sheet.answered(key, stays = answers.pending[key]?.closes == false)
+        override fun leave(key: String) {
+            sheet.answered(key, stays = answers.pending[key]?.closes == false)
+            if (pageOpen && answers.pending[key]?.closes != false) briefingPage.left(key)
+        }
         override fun ask() = poller.now()
         override fun elsewhere(item: JSONObject) {
             if (sheet.walking) { host.snack(frame, InboxTab.ANSWERED); return }   // One by one goes on
             sheet.note(item.optString("key"), InboxTab.ANSWERED)
             sheet.open(items.firstOrNull { it.key == item.optString("key") } ?: TodayItem(item))
         }
-        override fun refused(key: String) = sheet.forget(key)
-        override fun undone(key: String) = sheet.undone(key)
+        override fun refused(key: String) { sheet.forget(key); if (pageOpen) briefingPage.cameBack(key) }
+        override fun undone(key: String) { sheet.undone(key); if (pageOpen) briefingPage.cameBack(key) }
         override fun taken() { if (!savedOnly && last != null) { settle(); draw() } }
     })
 
@@ -336,6 +339,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         sent = rows.map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         items = setDate.placed(sent)
         MailBars.keep(items)
+        json.optJSONObject("briefing_line")?.let { noPage.remove(it.optString("key")) }      // it has its page by now
         errors = CardRules.faults(json)
         if (!savedOnly) errorsGone.retainAll(errors.map { it.key }.toSet())      // the same one again later is a new one
         nudges = CardRules.nudgesLine(json.optJSONObject("nudges_line"))
@@ -438,13 +442,21 @@ class TodayTab(private val host: MainActivity) : Tab {
         sheet.close()
         briefingPage.show(key) { noPage.add(key); none() }
     }
+    /** He has it in front of him, so its line leaves Today. */
+    fun pageShown(key: String) {
+        opened.add(key)
+        drawPageLine()
+    }
     fun openFrom(i: TodayItem, with: List<TodayItem>) { besideHere = with; sheet.open(i) }
     /** From More: the newest one. */
     fun openBriefings() = openPage("") { host.snack(frame, "There is no briefing page yet. The next one comes with its alert.") }
     /** Another tab, or a tap on this one. */
     fun leavePage() { if (pageOpen) { sheet.close(); briefingPage.close() } }
     /** It came or went: the page under it is out of a screen reader's way meanwhile. */
-    fun pageMoved() { page.importantForAccessibility = if (pageOpen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
+    fun pageMoved() {
+        if (!pageOpen) besideHere = emptyList()
+        page.importantForAccessibility = if (pageOpen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
 
     private fun drawPageLine() {
         val said = last?.optJSONObject("briefing_line")
@@ -460,7 +472,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         pageLine.gravity = Gravity.CENTER_VERTICAL
         pageLine.minHeight = Ui.touch(host)
         ViewCompat.setAccessibilityDelegate(pageLine, TodayLook.ButtonRole)
-        pageLine.setOnClickListener { val k = pageLineKey; opened.add(k); openPage(k) { opened.remove(k); drawPageLine(); host.snack(frame, "That briefing has no page yet. Try again in a minute.") } }
+        pageLine.setOnClickListener { openPage(pageLineKey) { host.snack(frame, "That briefing has no page yet. Try again in a minute.") } }
     }
 
     /** The cards beside an open one, in the order its page shows them. */
@@ -1110,10 +1122,12 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     /** Left on a row, or Drop on an open card: off his list, with 4 seconds of Undo before anything goes to the laptop. It is never an
      *  answer: a worker that waits hears "dropped, don't do it" from the laptop (contract, "Drop"). */
-    fun drop(item: TodayItem) {
-        if (!answers.send(item.json, item.clearBody(), "Dropped: ${item.title.take(80)}", TodayApi.DROP,
+    fun drop(item: TodayItem): Boolean {
+        val sent = answers.send(item.json, item.clearBody(), "Dropped: ${item.title.take(80)}", TodayApi.DROP,
                 // One that was settled already comes back with no Undo, and the laptop says so.
-                said = { if (it.optString("undo_label").isEmpty() && TodayApi.said(it).isNotBlank()) host.snack(frame, TodayApi.said(it)) })) draw()
+                said = { if (it.optString("undo_label").isEmpty() && TodayApi.said(it).isNotBlank()) host.snack(frame, TodayApi.said(it)) })
+        if (!sent) draw()
+        return sent
     }
 
     private val putOff = HashSet<String>()
@@ -1147,11 +1161,10 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** Right on a row: saved for the day the laptop named, and the line that says so has Change and Undo. */
-    fun later(item: TodayItem) {
-        if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); draw(); return }
-        val day = item.laterDay
-        if (day == null) { draw(); sheet.later(item, frame) }     // an older laptop names no day, so he picks one
-        else if (!sheet.saveFor(item, day)) draw()
+    fun later(item: TodayItem, day: CardRules.LaterDay? = item.laterDay): Boolean {
+        if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); draw(); return false }
+        if (day == null) { draw(); sheet.later(item, frame); return false }     // an older laptop names no day, so he picks one
+        return sheet.saveFor(item, day).also { if (!it) draw() }
     }
 
     /** Done on a step the Inbox's routes don't know (a message, an alert, a trip step). */

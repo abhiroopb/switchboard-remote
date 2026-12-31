@@ -271,6 +271,8 @@ def unsent(shot, check) -> None:
     check("Send again works with the keyboard open", tap("Send again") and wait("1 not sent", 10) is not None)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1)
+    if Screen().find("Delete") is None:              # no keyboard was up, so Back left the chat
+        tap("CoS")
     check("Delete takes the other off", tap("Delete") and gone("Delete"))
     shot("not-sent-done")
     channels = adb("shell", "dumpsys", "notification")
@@ -289,7 +291,7 @@ def briefing(shot, check, light: bool = False) -> None:
     time.sleep(1)
     s = Screen()
     shot(pre + "briefing")
-    check(pre + "six places, and the app's own bar is away", s.bar() == [] and all(s.find(w) is not None for w in ("Highlights", "Tomorrow", "Work completed today", "Handled", "Queued for later", "Everything else")))
+    check(pre + "six places, and the app's own bar is away", s.find("CoS") is None and s.find("More") is None and all(s.find(w) is not None for w in ("Highlights", "Tomorrow", "Work completed today", "Handled", "Queued for later", "Everything else")))
     check(pre + "a tile opens its category", tap("Handled, 4") and wait("3 newsletters archived") is not None)
     tap("3 newsletters archived")
     time.sleep(1)

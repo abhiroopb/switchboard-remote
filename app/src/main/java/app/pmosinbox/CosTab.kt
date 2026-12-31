@@ -110,7 +110,11 @@ class CosTab(private val host: MainActivity) : Tab {
     /** Unsent messages, and ones the laptop turned out to have (those until the chat shows them, half a minute at most). */
     private fun unsent(): List<ChatView.Stray> {
         val now = System.currentTimeMillis()
-        return host.outbox.all().filter { it.kind == "cos" && OutboxLogic.atItsTime(it) && (it.state == OutboxLogic.NOT_SENT || now - it.doneAt < 30_000) }.map { item ->
+        val inFeed = (chat.last?.optJSONArray("outbox") ?: JSONArray()).let { o -> (0 until o.length()).map { o.getJSONObject(it).optString("id") }.toSet() }
+        val his = said(chat.last?.optJSONArray("turns") ?: JSONArray())
+        val mine = host.outbox.all().filter { it.kind == "cos" && OutboxLogic.atItsTime(it) && OutboxLogic.drawn(it, it.text, it.resultId, now, inFeed, his) }
+        if (mine.any { it.state == OutboxLogic.SENT }) { view.removeCallbacks(tidy); view.postDelayed(tidy, OutboxLogic.SHOWN_MS) }
+        return mine.map { item ->
             val failed = item.state == OutboxLogic.NOT_SENT
             ChatView.Stray(item.createdAt, "${item.id}|${item.state}|${item.note}|${item.text.hashCode()}") {
                 chat.bubble("user", item.text.ifBlank { "(image)" }, chat.time(Instant.ofEpochMilli(item.createdAt).toString()),
@@ -123,6 +127,8 @@ class CosTab(private val host: MainActivity) : Tab {
         }
     }
 
+    private val tidy = Runnable { if (!host.isDestroyed) chat.refreshTail() }
+
     /** The two buttons under a message that didn't send. */
     private fun again(send: () -> Unit, delete: () -> Unit): View = Ui.FlowRow(host, Ui.dp(host, 8), end = true).apply {
         setPadding(0, Ui.dp(host, 4), 0, 0)
@@ -133,13 +139,16 @@ class CosTab(private val host: MainActivity) : Tab {
         }.apply { isFocusableInTouchMode = false; minHeight = Ui.dp(host, 48); minimumHeight = Ui.dp(host, 48) })
     }
 
+    /** His own turns, their words and times. */
+    private fun said(turns: JSONArray): List<Pair<String, Long>> = (0 until turns.length()).map { turns.getJSONObject(it) }
+        .filter { it.optString("role") == "user" && it.optString("pending").isEmpty() }
+        .map { it.optString("text") to OutboxLogic.millis(it.optString("at")) }
+
     /** A laptop that can't be asked by id: the chat itself shows his words, so they arrived. */
     private fun alreadyHere(turns: JSONArray) {
-        val lost = host.outbox.all().filter { it.kind == "cos" && it.state == OutboxLogic.NOT_SENT }
+        val lost = host.outbox.all().filter { it.kind == "cos" && OutboxLogic.byWords(it.state, it.note, it.images.size) }
         if (lost.isEmpty()) return
-        val his = (0 until turns.length()).map { turns.getJSONObject(it) }
-            .filter { it.optString("role") == "user" && it.optString("pending").isEmpty() }
-            .map { it.optString("text") to OutboxLogic.millis(it.optString("at")) }
+        val his = said(turns)
         for (item in lost) OutboxLogic.inChat(item.text, item.createdAt, his)?.let { host.outbox.arrived(item.id, "", it) }
     }
 

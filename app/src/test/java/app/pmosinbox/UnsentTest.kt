@@ -138,4 +138,24 @@ class UnsentTest {
         assertFalse("answered before it got here", PromptAlerts.stillUp("prompt:0123456789ab", emptyList()))
         assertTrue(PromptAlerts.stillUp("prompt:0123456789ab", null))
     }
+
+    // --- the reviews of Thu Dec 31 2026 --------------------------------------------------------------------------------
+
+    @Test fun oneTheLaptopHadIsDrawnOnce() {
+        val words = "I left the shed key with Pat this morning"
+        val sent = item(state = OutboxLogic.SENT).apply { doneAt = now }
+        fun drawn(feed: Set<String>, his: List<Pair<String, Long>>, at: Long = now) = OutboxLogic.drawn(sent, words, "o1", at, feed, his)
+        assertTrue("nothing else shows it yet", drawn(emptySet(), emptyList()))
+        assertFalse("the feed has its id", drawn(setOf("o1"), emptyList()))
+        assertFalse("the chat has its words", drawn(emptySet(), listOf(words to now)))
+        assertFalse(drawn(emptySet(), emptyList(), now + OutboxLogic.SHOWN_MS))
+        assertTrue("one that didn't send stays", OutboxLogic.drawn(item(), words, "", now + 24 * hour, emptySet(), emptyList()))
+    }
+
+    @Test fun wordsAloneNeverSettleOneWithAPictureOrOneTheLaptopDoesNotHave() {
+        assertTrue(OutboxLogic.byWords(OutboxLogic.NOT_SENT, "", 0))
+        assertFalse(OutboxLogic.byWords(OutboxLogic.NOT_SENT, "", 1))
+        assertFalse(OutboxLogic.byWords(OutboxLogic.NOT_SENT, OutboxLogic.NOT_THERE, 0))
+        assertFalse(OutboxLogic.byWords(OutboxLogic.QUEUED, "", 0))
+    }
 }

@@ -25,7 +25,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
     private fun dp(v: Int) = Ui.dp(host, v)
 
     private val body = Ui.vbox(host)
-    private val scroll = ScrollView(host).apply { isFillViewport = true; addView(Ui.column(body, 720)) }
+    private val scroll = SteadyScroll(host) { draw() }.apply { isFillViewport = true; addView(Ui.column(body, 720)) }
     private val bar = Ui.hbox(host)
     val view = Ui.vbox(host).apply {
         visibility = View.GONE
@@ -42,8 +42,13 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
     private var page: BriefingLogic.Page? = null
     private var opened: Set<String>? = null
     private val groups = HashSet<String>()
-    /** Swiped away here, until the laptop's next page. */
-    private val gone = HashSet<String>()
+    /** Swiped or answered away here, each with the time from which the laptop's own page has the last word on it. */
+    private val away = HashMap<String, Long>()
+    private val gone: Set<String> get() = away.keys
+    /** "Run it now", by card and version: the same id until the laptop has said yes or no, so a second tap never starts it twice. */
+    private val runs = HashMap<String, String>()
+    private val running = HashSet<String>()
+    private fun now() = android.os.SystemClock.uptimeMillis()
     private var asked = 0
     private val heads = ArrayList<Pair<String, View>>()
     private val barItems = ArrayList<View>()
@@ -56,7 +61,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
     /** `none` runs when the laptop has no such page: an older laptop, or one that couldn't be built. */
     fun show(k: String, none: () -> Unit) {
         if (!open) { open = true; view.visibility = View.VISIBLE; host.pageUp(true); tab.pageMoved() }
-        if (k != key || page == null) { key = k; page = null; opened = null; groups.clear(); gone.clear(); drawEmpty(null); scroll.scrollTo(0, 0) }
+        if (k != key || page == null) { key = k; page = null; opened = null; groups.clear(); away.clear(); drawEmpty(null); scroll.scrollTo(0, 0) }
         ask(none)
     }
 
@@ -78,12 +83,19 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
         val path = BriefingLogic.path(key)
         Thread {
             var code = 200
-            val got = try { host.api.getJson(path, timeoutS = 30) } catch (e: Api.Failed) { code = e.code; null } catch (e: Exception) { code = 0; null }
+            val got = try { host.api.getJson(path, timeoutS = 30) } catch (e: Api.Unpaired) { code = 401; null } catch (e: Api.Failed) { code = e.code; null } catch (e: Exception) { code = 0; null }
             host.runOnUiThread {
                 if (n != asked || !open || host.isDestroyed) return@runOnUiThread
                 val p = got?.let(BriefingLogic::page)
                 when {
-                    p != null -> { page = p; opened = BriefingLogic.open(p, opened); gone.clear(); draw() }
+                    code == 401 -> close()
+                    p != null -> {
+                        page = p; opened = BriefingLogic.open(p, opened)
+                        val t = now()
+                        away.values.removeAll { it <= t }
+                        tab.pageShown(p.key)
+                        draw()
+                    }
                     code in setOf(404, 409) || got != null -> if (page == null) { close(); none() }
                     page == null -> drawEmpty("The laptop didn't answer.")
                     else -> host.snack(view, "The laptop didn't answer. This is the page from before.")
@@ -137,6 +149,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun draw() {
         val p = page ?: return
+        if (!open || scroll.hold()) return      // never under his finger: a second swipe would end halfway
         val y = scroll.scrollY
         body.removeAllViews(); heads.clear()
         body.addView(top(p))
@@ -224,7 +237,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
         heads.add(c.key to head)
         if (c.missing.isNotEmpty()) body.addView(text(c.missing, 15f, TodayLook.tone(TodayLogic.Tier.URGENT, dark).word).apply { setPadding(dp(12), 0, dp(12), 0) }, side(8))
         if (!on || !folds) return
-        rows.forEachIndexed { n, r -> body.addView(swipes(p, r, if (r.group) group(p, c, r) else card(p, c, r, if (c.key == "high") n + 1 else 0)), side(10)) }
+        rows.forEachIndexed { n, r -> body.addView(if (r.group && groupKey(c, r) in groups) group(p, c, r) else swipes(p, r, if (r.group) group(p, c, r) else card(p, c, r, if (c.key == "high") n + 1 else 0)), side(10)) }
         if (c.more.isNotEmpty()) body.addView(TodayLook.button(host, c.more, TodayLook.side(dark), filled = false, sp = 15f * scale) { close() }, side(10))
         if (c.key != "high") body.addView(TodayLook.button(host, "Close ${c.name}", TodayLook.side(dark), filled = false, sp = 15f * scale) { fold(c.key, false) }, side(4))
     }
@@ -257,14 +270,18 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
         val m = r.main?.takeIf { r.since.isEmpty() } ?: return null
         return when {
             m.by == "link" -> BriefingLogic.linkLabel(m).takeIf { it.isNotEmpty() }?.let { says -> TodayLook.button(host, says, t, filled, 15.5f * scale) { host.openLink(m.id) } }
-            m.by == "button" && m.id == BriefingLogic.RUN -> if (p.stale) null else TodayLook.button(host, m.label, t, filled, 15.5f * scale) { v -> v.isEnabled = false; run(r) { v.isEnabled = true } }
+            m.by == "button" && m.id == BriefingLogic.RUN -> if (p.stale) null else TodayLook.button(host, m.label, t, filled, 15.5f * scale) { run(r) }.apply { if (runKey(r) in running) { isEnabled = false; alpha = 0.5f } }
+            p.stale -> null
             r.card != null -> TodayLook.button(host, m.label, t, filled, 15.5f * scale) { openCard(p, c, r) }
             else -> null
         }
     }
 
+    private fun groupKey(c: BriefingLogic.Category, r: BriefingLogic.Row) = "${c.key}|${r.json.optString("group")}"
+
+    /** Open, it has no swipe of its own: the cards in it have theirs, and Android gives a drag to the outer one first. */
     private fun group(p: BriefingLogic.Page, c: BriefingLogic.Category, r: BriefingLogic.Row): View {
-        val id = "${c.key}|${r.json.optString("group")}"
+        val id = groupKey(c, r)
         val on = id in groups
         val t = if (r.bad) TodayLook.tone(TodayLogic.Tier.URGENT, dark) else tone(c.key)
         return Ui.vbox(host).apply {
@@ -347,50 +364,87 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
     /** An item of his list goes the way it goes on Today. */
     private fun listed(r: BriefingLogic.Row): TodayItem? = if (BriefingLogic.own(r.id) || r.group) null else tab.find(r.id) ?: r.card?.let { TodayItem(it) }
 
+    /** The card he sees here is the one it is about: one that changed since is left alone, and the page is asked for again. */
+    private fun same(r: BriefingLogic.Row, i: TodayItem): Boolean {
+        if (!BriefingLogic.moved(r, i.version)) return true
+        host.snack(view, "That one changed. Look again.")
+        draw()
+        ask()
+        return false
+    }
+
     private fun drop(r: BriefingLogic.Row) {
-        val i = listed(r)
-        if (i != null) { gone.add(r.id); draw(); tab.drop(i); soon() } else swipe(r, TodayApi.DROP, "")
+        val i = listed(r) ?: return swipe(r, TodayApi.DROP, "")
+        if (same(r, i)) { if (tab.drop(i)) left(r.id) else draw() }
     }
     private fun later(r: BriefingLogic.Row, date: String) {
-        val i = listed(r)
-        if (i != null) { gone.add(r.id); draw(); tab.later(i); soon() } else swipe(r, TodayApi.LATER, date)
+        val i = listed(r) ?: return swipe(r, TodayApi.LATER, date)
+        if (same(r, i)) { if (tab.later(i, r.laterDay)) left(r.id) else draw() }
     }
-    /** After the list's own Undo has run out, the page says what the laptop has. */
-    private fun soon() { view.postDelayed({ if (open) ask() }, 7_000) }
+
+    /** A card of his list was answered, dropped or put off. The laptop hears of it once Undo has run out, so its page counts from then. */
+    fun left(id: String) {
+        val p = page ?: return
+        if (p.categories.none { c -> c.rows.any { r -> r.cards.any { it.id == id } } }) return
+        away[id] = now() + 6_000
+        draw()
+        view.removeCallbacks(soon)
+        view.postDelayed(soon, 7_000)
+    }
+    fun cameBack(id: String) { if (away.remove(id) != null) draw() }
+    private val soon = Runnable { if (open) { ask(); view.postDelayed(late, 6_000) } }
+    /** Once more, for an Undo tapped at the last moment. */
+    private val late = Runnable { if (open) ask() }
+
+    /** What came of a swipe, on whatever page he is by then. */
+    private fun tell(words: String) { if (open) host.snack(view, words) else LockedActivity.tell(words) }
 
     private fun newId() = java.util.UUID.randomUUID().toString().replace("-", "")
 
     private fun swipe(r: BriefingLogic.Row, path: String, date: String) {
-        gone.add(r.id)
+        away[r.id] = Long.MAX_VALUE
         draw()
         post(path, BriefingLogic.body(r, newId(), date)) { code, json ->
             val said = TodayApi.said(json)
             if (code !in 200..299) {
-                gone.remove(r.id); draw()
-                host.snack(view, said.ifBlank { if (code == 0) "The laptop didn't answer. It is still here." else "That one changed. Look again." })
-                if (code != 0) ask()
+                away.remove(r.id); draw()
+                tell(said.ifBlank { if (code == 0) "The laptop didn't answer. It is still here." else "That one changed. Look again." })
+                if (code != 0 && open) ask()
                 return@post
             }
+            away[r.id] = now()
             val undo = json.optString("undo_label")
             val receipt = TodayApi.receipt(json)
             val words = said.ifBlank { if (path == TodayApi.DROP) "Dropped." else "Saved for later." }
-            if (undo.isEmpty() || receipt.isEmpty()) host.snack(view, words)
-            else host.snackAction(view, words, undo, 8000) {
+            val back = {
                 post(TodayApi.BACK, BriefingLogic.body(r, newId(), receipt = receipt)) { c, j ->
-                    if (c in 200..299) gone.remove(r.id)
-                    host.snack(view, TodayApi.said(j).ifBlank { if (c in 200..299) "It's back." else "Could not undo. Look again." })
-                    ask()
+                    if (c in 200..299) away.remove(r.id)
+                    tell(TodayApi.said(j).ifBlank { if (c in 200..299) "It's back." else "Could not undo. Look again." })
+                    if (open) ask()
                 }
             }
-            ask()
+            when {
+                undo.isEmpty() || receipt.isEmpty() -> tell(words)
+                open -> host.snackAction(view, words, undo, 8000) { back() }
+                else -> LockedActivity.tell(words, undo, 8000) { back() }
+            }
+            if (open) ask()
         }
     }
 
     /** "Run it now" on a scheduled job. Never held for later: it runs while he watches or not at all. */
-    private fun run(r: BriefingLogic.Row, again: () -> Unit) = post(TodayApi.ACTION, BriefingLogic.body(r, newId()).put("action", BriefingLogic.RUN)) { code, json ->
-        host.snack(view, TodayApi.said(json).ifBlank { if (code in 200..299) "It is starting now." else if (code == 0) "The laptop didn't answer. Look again before you try once more." else "That one changed. Look again." })
-        again()
-        ask()
+    private fun runKey(r: BriefingLogic.Row) = "${r.id}|${r.version}"
+    private fun run(r: BriefingLogic.Row) {
+        val k = runKey(r)
+        if (!running.add(k)) { tell("It is starting. One moment."); return }
+        draw()
+        post(TodayApi.ACTION, BriefingLogic.body(r, runs.getOrPut(k) { newId() }).put("action", BriefingLogic.RUN)) { code, json ->
+        running.remove(k)
+        if (code != 0) runs.remove(k)
+        tell(TodayApi.said(json).ifBlank { if (code in 200..299) "It is starting now." else if (code == 0) "The laptop didn't answer. Look again before you try once more." else "That one changed. Look again." })
+        draw()
+        if (open) ask()
+        }
     }
 
     private fun post(path: String, body: JSONObject, then: (Int, JSONObject) -> Unit) {
@@ -398,7 +452,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
         body.put("tapped_at", tap.at)
         Thread {
             val (code, json) = try { host.api.postJson(path, CardAnswers.timed(host, path, body, tap), timeoutS = 20) } catch (e: Exception) { 0 to JSONObject() }
-            host.runOnUiThread { if (open && !host.isDestroyed) then(code, json) }
+            host.runOnUiThread { if (!host.isDestroyed) then(code, json) }
         }.start()
     }
 
@@ -406,7 +460,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
 
     private fun openCard(p: BriefingLogic.Page, c: BriefingLogic.Category, r: BriefingLogic.Row) {
         val i = r.card?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
-        if (i == null) { plain(p, c, r); return }
+        if (i == null || p.stale) { plain(p, c, r); return }     // a page the laptop couldn't check is only read
         // The cards beside it are the ones beside it here.
         tab.openFrom(i, live(c).flatMap { it.cards }.mapNotNull { it.card }.map { TodayItem(it) }.filter { it.key.isNotEmpty() })
     }

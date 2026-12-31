@@ -45,11 +45,20 @@ object CardRules {
         return if (m.by in BY && m.id.isNotBlank() && m.label.isNotEmpty() && (m.by != "clear" || m.id == "clear")) m else null
     }
 
+    /** Where a link ends up: the laptop's page for a web address opens that address (security review, build 40). */
+    fun target(id: String): String {
+        if (!id.startsWith("/view?")) return id
+        val refs = id.substringAfter('?').split('&').filter { it.startsWith("ref=") }
+            .map { try { java.net.URLDecoder.decode(it.substring(4), "UTF-8").trim() } catch (e: Exception) { return "" } }
+        return refs.firstOrNull { it.startsWith("http:", true) || it.startsWith("https:", true) || it.startsWith("//") } ?: id
+    }
+
     /** A link the card doesn't list opens only when it is one of the laptop's own pages, or its label ends with the site it goes to:
      *  "Open return label (chairs.example)". */
     fun saysWhere(m: Main): Boolean {
-        if (m.id.startsWith("/view?")) return true
-        val u = try { java.net.URI(m.id) } catch (e: Exception) { return false }
+        val to = target(m.id)
+        if (to.startsWith("/view?")) return true
+        val u = try { java.net.URI(to) } catch (e: Exception) { return false }
         val host = u.host?.lowercase() ?: return false
         val site = Regex("\\(([^()\\s]+)\\)$").find(m.label)?.groupValues?.get(1)?.lowercase() ?: return false
         return u.scheme == "https" && u.userInfo == null && '.' in site && (host == site || host.endsWith(".$site"))

@@ -69,6 +69,9 @@ object BriefingLogic {
     fun drops(p: Page, r: Row): Boolean = !p.stale && r.canDrop && r.since.isEmpty()
     fun laters(p: Page, r: Row): Boolean = !p.stale && r.canLater && r.since.isEmpty()
 
+    /** The card on his list changed after this page was made, so a swipe here would be about words he hasn't seen. */
+    fun moved(r: Row, now: String): Boolean = r.version.isNotEmpty() && now.isNotEmpty() && r.version != now
+
     /** What a swipe sends. A group names the cards in it as he saw them. */
     fun body(r: Row, clientId: String, date: String = "", receipt: String = ""): JSONObject = JSONObject().put("id", r.id).put("client_id", clientId).apply {
         if (r.group) put("ids", JSONArray(r.ids)) else if (receipt.isEmpty()) put("version", r.version)
@@ -79,10 +82,10 @@ object BriefingLogic {
     /** A link's button says which site it opens, unless its own words do. "" when it isn't one this app opens. */
     fun linkLabel(m: CardRules.Main): String {
         if (CardRules.saysWhere(m)) return m.label
-        val u = try { java.net.URI(m.id) } catch (e: Exception) { return "" }
+        val u = try { java.net.URI(CardRules.target(m.id)) } catch (e: Exception) { return "" }
         val site = u.host.orEmpty().lowercase()
         if (u.scheme != "https" || u.rawUserInfo != null || site.isEmpty()) return ""
-        return if (site == "calendar.google.com") m.label else "${m.label} (${site.removePrefix("www.")})"
+        return if (site == "calendar.google.com" && m.label == "Open in Calendar") m.label else "${m.label} (${site.removePrefix("www.")})"
     }
 
     /** The category the bar marks: the last one whose top is at or above the line, the first before any is. */

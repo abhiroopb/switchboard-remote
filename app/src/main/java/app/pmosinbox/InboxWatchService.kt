@@ -128,7 +128,7 @@ class InboxWatchService : Service() {
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 if (c.importance >= NotificationManager.IMPORTANCE_DEFAULT) enableVibration(true)
                 if (c.buzz.isNotEmpty()) vibrationPattern = c.buzz.toLongArray()
-                if (c == PushChannel.PROMPTS) setSound(android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.prompt}"),
+                if (c == PushChannel.PROMPTS) setSound(android.net.Uri.parse("android.resource://${context.packageName}/raw/${context.resources.getResourceEntryName(R.raw.prompt)}"),
                     android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             })

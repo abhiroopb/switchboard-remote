@@ -92,4 +92,31 @@ class BriefingTest {
         assertTrue(tab.contains("sheet.back() || pageOpen && briefingPage.back()"))
         assertTrue(src("MainActivity.kt").contains("\"Briefings\""))
     }
+
+    // --- the reviews of Thu Dec 31 2026 --------------------------------------------------------------------------------
+
+    @Test fun aLaptopLinkToAnOutsidePageSaysWhere() {
+        fun m(url: String, label: String) = CardRules.Main("link", url, label)
+        val out = "/view?ref=https%3A%2F%2Fshop.example%2Fa"
+        assertEquals("Open the confirmation (shop.example)", BriefingLogic.linkLabel(m(out, "Open the confirmation")))
+        assertFalse(CardRules.saysWhere(m(out, "Open the confirmation")))
+        assertTrue(CardRules.saysWhere(m(out, "Open it (shop.example)")))
+        assertTrue(CardRules.saysWhere(m("/view?ref=notes%2Fshed.md", "Open it")))
+        assertEquals("", BriefingLogic.linkLabel(m("/view?a=1&ref=HTTP%3A%2F%2Fshop.example", "Open it")))
+        assertEquals("only its own words go without the site", "Pay now (calendar.google.com)", BriefingLogic.linkLabel(m("https://calendar.google.com/x", "Pay now")))
+    }
+
+    @Test fun aCardThatChangedIsNotSwipedByItsOldWords() {
+        val r = page.categories[0].rows[0]
+        assertTrue(BriefingLogic.moved(r, "v2")); assertFalse(BriefingLogic.moved(r, "v1")); assertFalse(BriefingLogic.moved(r, ""))
+        assertTrue("the day on the strip is the day saved", src("BriefingPage.kt").contains("tab.later(i, r.laterDay)"))
+    }
+
+    @Test fun anOpenGroupHasNoSwipeOfItsOwn() =
+        assertTrue(src("BriefingPage.kt").contains("if (r.group && groupKey(c, r) in groups) group(p, c, r) else swipes("))
+
+    @Test fun runItNowKeepsItsIdUntilTheLaptopAnswers() {
+        val run = src("BriefingPage.kt").substringAfter("private fun run(").substringBefore("private fun post(")
+        assertTrue(run.contains("runs.getOrPut(k) { newId() }") && run.contains("if (code != 0) runs.remove(k)") && run.contains("if (!running.add(k))"))
+    }
 }

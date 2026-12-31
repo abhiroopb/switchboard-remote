@@ -565,7 +565,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 ?.takeIf { draft || i.options.isEmpty() || it.optString("version") == i.version }
             host.runOnUiThread {
                 val refs = got?.let(TodayApi::draftRefs).orEmpty()
-                if (got != null && refs == i.draftRefs && got.optString("version") == i.version) tab.keeper.put(i, got, ticket)
+                if (got != null && refs == i.draftRefs && got.optString("version") == i.version && tab.besideHere.none { it.key == i.key }) tab.keeper.put(i, got, ticket)   // the briefing's words stay in memory
                 val loaded = if (request != null) {
                     // Draft words must describe the same choices as the still-visible list buttons.
                     if (!draftDetails.finish(request, got, got?.optString("version"), refs)) return@runOnUiThread
