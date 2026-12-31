@@ -41,6 +41,8 @@ class InboxWatchService : Service() {
         private const val ONGOING_ID = 1
         private const val REACH_ID = 3
         private const val TEST_ID = 4
+        /** Every prompt alert has this id and its own tag (PromptAlerts). */
+        private const val PROMPT_ID = 5
         private const val WAIT_S = 50
         /** Guards the reach state in Prefs: the watch thread and app answers both update it (1.5.2). */
         private val REACH_LOCK = Any()
@@ -126,6 +128,9 @@ class InboxWatchService : Service() {
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 if (c.importance >= NotificationManager.IMPORTANCE_DEFAULT) enableVibration(true)
                 if (c.buzz.isNotEmpty()) vibrationPattern = c.buzz.toLongArray()
+                if (c == PushChannel.PROMPTS) setSound(android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.prompt}"),
+                    android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             })
             for (old in PushChannel.OLD) nm.deleteNotificationChannel(old)
             nm.createNotificationChannel(NotificationChannel(CH_WATCH, "Connection", NotificationManager.IMPORTANCE_MIN).apply {
@@ -461,13 +466,18 @@ class InboxWatchService : Service() {
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val events = json.optJSONArray("events")
+            // The prompts up right now, or null when the laptop doesn't know: then no alert is taken down.
+            val prompts = json.optJSONArray("prompts")?.let { a -> (0 until a.length()).map { a.optString(it) } }
             if (events != null && after >= 0) {
                 for (i in 0 until events.length()) {
                     val e = events.getJSONObject(i)
                     keep(e)
-                    show(alert(e), e.optString("priority"), e.optString("channel"))
+                    val tag = PromptAlerts.tag(e.optString("kind"), e.optJSONObject("prompt")?.optString("id").orEmpty())
+                    if (tag == null) show(alert(e), e.optString("priority"), e.optString("channel"))
+                    else if (PromptAlerts.stillUp(tag, prompts)) showPrompt(alert(e), tag)
                 }
             }
+            takeDown(prompts)
             // Written only when they change (rt-001308af7ada): a write per 50 s poll was constant flash wear.
             val latest = json.optLong("latest", after)
             if (latest != after) prefs.lastEventId = latest
@@ -548,6 +558,37 @@ class InboxWatchService : Service() {
         summarize(to, shown)
     }
 
+    /** A permission prompt's alert: one a prompt, and a repeat sounds again. Open is its only button: a prompt is never answered from a
+     *  notification. The lock screen shows the title only, as for every alert. */
+    private fun showPrompt(a: Alert, tag: String) {
+        val channel = PushChannel.PROMPTS.id
+        val shown = a.copy(title = a.title.ifBlank { "Work is stopped on a prompt" })
+        val open = openAlert(this, TapTarget.requestCode(a.id), shown)
+        val b = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_stat_switchboard)
+            .setContentTitle(shown.title)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Open", open).build())
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_stat_switchboard).setContentTitle(shown.title).build())
+            .setGroup(tag)   // its own, so Android never folds two prompts into one
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+        if (a.body.isNotBlank()) b.setContentText(a.body.lineSequence().first()).setStyle(Notification.BigTextStyle().bigText(a.body))
+        post(PROMPT_ID, b.build(), tag)
+    }
+
+    /** Alerts of prompts that were answered or went away. */
+    private fun takeDown(open: List<String>?) {
+        if (open == null) return
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            for (tag in PromptAlerts.closed(nm.activeNotifications.filter { it.id == PROMPT_ID }.mapNotNull { it.tag }, open)) nm.cancel(tag, PROMPT_ID)
+        } catch (e: Exception) { }   // the next answer tries again
+    }
+
     /** Several notifications fold under one summary per group: the ones still up, newest first. A tap opens a list of just
      *  those, or the only one (2.0.0). */
     private fun summarize(to: PushChannel, newest: Alert) {
@@ -592,10 +633,10 @@ class InboxWatchService : Service() {
         post(id, n)
     }
 
-    private fun post(id: Int, n: Notification) {
+    private fun post(id: Int, n: Notification, tag: String? = null) {
         if (!running) return   // a poll finishing after onDestroy posts nothing (rt-001308af7ada)
         try {
-            getSystemService(NotificationManager::class.java).notify(id, n)
+            getSystemService(NotificationManager::class.java).notify(tag, id, n)
         } catch (e: SecurityException) {
             // Notifications not allowed; the app asks for the permission when opened.
         }

@@ -67,7 +67,7 @@ object FirstLogic {
     private const val CHAT = "n=50&activity=1&timeline=1&folds=1"
 
     /** `list`: "today", "inbox", or "" for the chat and the modes alone. */
-    fun path(list: String): String = "/api/first?list=$list&tags=1&${InboxCache.FEED.substringAfter('?')}&$CHAT"
+    fun path(list: String): String = "/api/first?list=$list&tags=1&briefing=page&${InboxCache.FEED.substringAfter('?')}&$CHAT"
 
     /** A list left for this long is a saved one again when he comes back: its buttons wait for the laptop. */
     const val AWAY_MS = 60_000L

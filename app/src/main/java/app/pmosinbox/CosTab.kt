@@ -54,8 +54,14 @@ class CosTab(private val host: MainActivity) : Tab {
         chat.onFeed = { json ->
             modeChip.update(json.optJSONObject("mode"))
             reconcile(json.optJSONArray("turns") ?: JSONArray(), json.optJSONArray("outbox") ?: JSONArray())
+            alreadyHere(json.optJSONArray("turns") ?: JSONArray())
         }
         chat.tailViews = { tail() }
+        chat.strays = { unsent() }
+        chat.ownRow = { turn ->
+            if (turn.optString("pending") !in ChatLogic.RETRYABLE || turn.optString("outbox_id").isEmpty()) null
+            else again({ act("retry", turn.optString("outbox_id"), null) }, { act("delete", turn.optString("outbox_id"), null) })
+        }
         host.onOutbox { chat.refreshTail() }   // 1.8.4: a held message's line follows the queue
         chat.onOwnLongPress = { turn, anchor ->
             ownMenu(anchor, turn.optString("outbox_id"), turn.optString("pending"), turn.optString("text"), null)
@@ -79,7 +85,8 @@ class CosTab(private val host: MainActivity) : Tab {
     private fun tail(): List<View> =
         listOfNotNull(chat.last?.optJSONObject("dialog")?.let { dialogCard(it) }) + locals.map { m ->
             chat.bubble("user", m.text, m.at, label(m.state), local = m.images, sending = m.state == "sending",
-                onLong = { v -> ownMenu(v, m.id.orEmpty(), if (m.id == null) "" else localPending(m.state), m.text, m) })
+                onLong = { v -> ownMenu(v, m.id.orEmpty(), if (m.id == null) "" else localPending(m.state), m.text, m) },
+                below = m.id?.takeIf { localPending(m.state) in ChatLogic.RETRYABLE }?.let { id -> again({ act("retry", id, m) }, { act("delete", id, m) }) })
         } + held()
 
     /** 1.8.4 (rt-24fa529a1991): messages held on the phone while the laptop could not be reached, after everything
@@ -88,13 +95,56 @@ class CosTab(private val host: MainActivity) : Tab {
     private fun held(): List<View> {
         val now = System.currentTimeMillis()
         val inFeed = (chat.last?.optJSONArray("outbox") ?: JSONArray()).let { o -> (0 until o.length()).map { o.getJSONObject(it).optString("id") }.toSet() }
-        return host.outbox.all().filter { it.kind == "cos" && !(it.state == OutboxLogic.SENT && (it.resultId in inFeed || now - it.doneAt > 30_000)) }
+        return host.outbox.all().filter { it.kind == "cos" && !OutboxLogic.atItsTime(it) && !(it.state == OutboxLogic.SENT && (it.resultId in inFeed || now - it.doneAt > 30_000)) }
             .map { item ->
                 chat.bubble("user", item.text.ifBlank { "(image)" }, chat.time(Instant.ofEpochMilli(item.createdAt).toString()),
                     OutboxLogic.stateLine(item, now) { at -> android.text.format.DateFormat.getTimeFormat(host).format(java.util.Date(at)) },
                     sending = item.state == OutboxLogic.SENDING, onLong = { OutboxSheet(host).show() })
             }
     }
+
+    // --- messages that didn't send (build 40, rt-5400e1978211) ------------------------------------------------------
+    // Abhi, Thu Dec 31 2026 ~7:55 AM PT: "This old message is stuck and no way to send it". It sat under every newer message with
+    // no button. Now it sits at its own time with Send again and Delete under it.
+
+    /** Unsent messages, and ones the laptop turned out to have (those until the chat shows them, half a minute at most). */
+    private fun unsent(): List<ChatView.Stray> {
+        val now = System.currentTimeMillis()
+        return host.outbox.all().filter { it.kind == "cos" && OutboxLogic.atItsTime(it) && (it.state == OutboxLogic.NOT_SENT || now - it.doneAt < 30_000) }.map { item ->
+            val failed = item.state == OutboxLogic.NOT_SENT
+            ChatView.Stray(item.createdAt, "${item.id}|${item.state}|${item.note}|${item.text.hashCode()}") {
+                chat.bubble("user", item.text.ifBlank { "(image)" }, chat.time(Instant.ofEpochMilli(item.createdAt).toString()),
+                    OutboxLogic.stateLine(item, now) { at -> android.text.format.DateFormat.getTimeFormat(host).format(java.util.Date(at)) },
+                    onLong = { OutboxSheet(host).show() },
+                    below = if (!failed) null else again(
+                        { host.outbox.sendAgain(host.api, item.id) { why -> host.snack(view, why.ifEmpty { "Sending again." }) } },
+                        { host.snack(view, if (host.outbox.cancel(item.id)) "Deleted from this phone." else "It is sending right now. Look again in a moment.") }))
+            }
+        }
+    }
+
+    /** The two buttons under a message that didn't send. */
+    private fun again(send: () -> Unit, delete: () -> Unit): View = Ui.FlowRow(host, Ui.dp(host, 8), end = true).apply {
+        setPadding(0, Ui.dp(host, 4), 0, 0)
+        for ((name, go) in listOf("Send again" to send, "Delete" to delete)) addView(Ui.button(host, name, "tonal", compact = true) { b ->
+            b.isEnabled = false   // one tap, one try; the bubble is drawn again with what came of it
+            b.postDelayed({ b.isEnabled = true }, 3_000)
+            go()
+        }.apply { isFocusableInTouchMode = false; minHeight = Ui.dp(host, 48); minimumHeight = Ui.dp(host, 48) })
+    }
+
+    /** A laptop that can't be asked by id: the chat itself shows his words, so they arrived. */
+    private fun alreadyHere(turns: JSONArray) {
+        val lost = host.outbox.all().filter { it.kind == "cos" && it.state == OutboxLogic.NOT_SENT }
+        if (lost.isEmpty()) return
+        val his = (0 until turns.length()).map { turns.getJSONObject(it) }
+            .filter { it.optString("role") == "user" && it.optString("pending").isEmpty() }
+            .map { it.optString("text") to OutboxLogic.millis(it.optString("at")) }
+        for (item in lost) OutboxLogic.inChat(item.text, item.createdAt, his)?.let { host.outbox.arrived(item.id, "", it) }
+    }
+
+    /** The header's "2 not sent": the chat at the first of them. */
+    fun showUnsent() = chat.goToStray()
 
     /** Keep a message on the phone until the laptop answers (1.8.4). True when held; false gives it back to the box. */
     private fun hold(text: String, clientId: String, images: List<Attachments.Item>): Boolean {

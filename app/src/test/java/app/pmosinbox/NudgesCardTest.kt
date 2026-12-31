@@ -80,18 +80,19 @@ class NudgesCardTest {
         assertEquals("C:\\Users\\me", Markdown.inline("C:\\Users\\me").text.substringBefore(" "))   // paths keep backslashes
     }
 
-    /** The email shows in Switchboard, and one button goes to the Gmail app (Abhi, Wed Dec 30 2026: "Have "Open in Gmail" just open the
-     *  Gmail app (don't show 2 options)"). */
-    @Test fun oneTapOpensTheEmailItselfAndOneButtonOpensTheGmailApp() {
+    /** The email shows in Switchboard, and one button goes to it on Gmail's website in Brave (his pick, Thu Dec 31 2026, once the Gmail
+     *  app was seen to open only its inbox). */
+    @Test fun oneTapOpensTheEmailItselfAndOneButtonOpensItInBrave() {
         assertEquals("/api/nudges/email?id=done-1a2b3c4d5e6f7081", MailLogic.path("nudge:done-1a2b3c4d5e6f7081"))
         assertEquals("/api/nudges/email?id=x%26id%3Dy", MailLogic.path("nudge:x&id=y"))
         assertEquals("/api/today/message?key=msg%3Agmail%3A1", MailLogic.path("msg:gmail:1"))
         val dir = java.io.File("src/main/java/app/pmosinbox")
         val all = dir.listFiles()!!.filter { it.extension == "kt" }.associate { it.name to it.readText() }
-        // Every way to Gmail is the one in GmailSite: the app by name first, never a list of apps, and the website only without it.
-        assertEquals(listOf("GmailSite.kt"), all.filter { it.value.contains("NudgesLogic.GMAIL_APP") }.keys.toList())
+        // Every way to Gmail is the one in GmailSite: Brave by name first, never a list of apps, never the Gmail app.
+        assertEquals(emptyList<String>(), all.filter { it.value.contains("NudgesLogic.GMAIL_APP") }.keys.toList())
         val site = all.getValue("GmailSite.kt").substringAfter("fun open(")
-        assertTrue(site.indexOf("go(view(NudgesLogic.GMAIL_APP))") in 0 until site.indexOf("go(browser(activity)"))
+        assertTrue(site.contains("return go(BRAVE) || browser(activity)?.let(::go) == true"))
+        assertTrue(site.contains(".setPackage(pkg)"))
         val bar = all.getValue("MailBar.kt").substringAfter("\"Open in Gmail\"").substringBefore("fun moreButton")
         assertFalse("one tap, no menu", bar.contains("PopupMenu"))
         val tab = all.getValue("NudgesTab.kt")

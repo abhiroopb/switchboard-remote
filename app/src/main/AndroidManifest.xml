@@ -30,8 +30,8 @@
         </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
-        <!-- "Open in Gmail" goes to the Gmail app by name (GmailSite). -->
-        <package android:name="com.google.android.gm" />
+        <!-- "Open in Gmail" goes to Gmail's website in Brave by name (GmailSite). -->
+        <package android:name="com.brave.browser" />
         <!-- A web link opens in its own app first (AppLinks). -->
         <package android:name="com.dropbox.android" />
         <package android:name="com.whatsapp" />

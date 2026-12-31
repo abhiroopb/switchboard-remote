@@ -50,7 +50,7 @@ import org.json.JSONObject
  *    Options with what each does, Details folded), the whole email under Details, read on the laptop when he opens
  *    it, and **Answer in your own words** (typed or dictated) at the bottom, sent to a Nudges worker.
  *  - **Open email** shows the whole email here (MailActivity, rt-cf19fb9d5169), because the Gmail app can't open one
- *    email from a link. A card also has Gmail's website, in the phone's browser (GmailSite).
+ *    email from a link. A card also has Gmail's website, in Brave (GmailSite).
  *
  * Rules and wording are in NudgesLogic; the laptop's feed is nudge_tab.py.
  */

@@ -117,12 +117,16 @@ class TodayTab(private val host: MainActivity) : Tab {
     })
 
     private val sheet = TodaySheet(host, this)
+    /** "Evening briefing · 9 highlights", under the title until he has opened it. */
+    private val pageLine = Ui.text(host, "", 15f, quiet, bold = true)
+    private var pageLineKey = ""
 
     init {
         val bar = Ui.hbox(host).apply { setPadding(edge, Ui.dp(host, 12), Ui.dp(host, 8), Ui.dp(host, 12)) }
         val words = Ui.vbox(host)
         words.addView(title.apply { includeFontPadding = false; typeface = TodayLook.face(host, 700) })
         words.addView(sub.apply { setPadding(0, Ui.dp(host, 4), 0, 0) })
+        words.addView(pageLine.apply { visibility = View.GONE })
         bar.gravity = Gravity.TOP
         bar.addView(words, TodayLook.fill())
         bar.addView(Ui.iconButton(host, R.drawable.ic_settings, "Files, refresh and settings") { v -> host.menu(v) }.apply {
@@ -202,7 +206,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         poller.stop()
         if (handledLazy.isInitialized()) handledLazy.value.hidden()
     }
-    override fun textSizeChanged() { if (last != null) draw() else { noList = ""; drawNoList() }; sheet.redraw() }
+    override fun textSizeChanged() { if (last != null) draw() else { noList = ""; drawNoList() }; if (pageOpen) briefingPage.redraw(); sheet.redraw() }
 
     override fun refresh() {
         spin(true)
@@ -219,7 +223,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
     fun reload() = poller.now()
     fun destroy() { answers.destroy(); poller.stop(); sheet.close() }
-    fun back(): Boolean = sheet.back()
+    fun back(): Boolean = sheet.back() || pageOpen && briefingPage.back()
 
     /** A tap on a notification, once the app is unlocked. It acts on the live list, never a saved one. */
     fun fromNotification(n: InboxTab.FromNotification) { wanted = n; poller.now() }
@@ -230,6 +234,8 @@ class TodayTab(private val host: MainActivity) : Tab {
      *  the sheet's buttons wait for the live one. Only the list sent after the tap may say that a card is not there. */
     fun seek(a: Alert): AlertTap.Found {
         if (last == null) return AlertTap.Found.UNKNOWN
+        // Its own page first. With none, this runs again and finds its card, or says it is gone.
+        if (a.key.startsWith(BriefingLogic.ALERT) && a.key !in noPage) { openPage(a.key) { host.alerts.open(a) }; return AlertTap.Found.OPENED }
         briefing?.takeIf { it.key == a.key }?.let { openBriefing(it); return AlertTap.Found.OPENED }
         val key = TapTarget.find(items.map { TapTarget.Card(it.key, it.json.optString("task_id"), it.json.optString("todo_id"),
             it.kind, it.row.covers, AlertScreen.closedAt(it.json)) }, a)
@@ -414,8 +420,52 @@ class TodayTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
+    // --- the briefing's own page (build 40, BriefingPage) ---------------------------------------------------------------------
+
+    private val briefingPage: BriefingPage by lazy { BriefingPage(host, this) }
+    private var pageMade = false
+    private val pageOpen: Boolean get() = pageMade && briefingPage.open
+    /** The cards beside one opened from the briefing. Empty for any other. */
+    var besideHere: List<TodayItem> = emptyList()
+    /** Briefings the laptop has no page for: they open as a card. */
+    private val noPage = HashSet<String>()
+
+    private fun openPage(key: String, none: () -> Unit) {
+        if (!pageMade) {
+            pageMade = true
+            frame.addView(briefingPage.view, frame.indexOfChild(sheet.view), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        sheet.close()
+        briefingPage.show(key) { noPage.add(key); none() }
+    }
+    fun openFrom(i: TodayItem, with: List<TodayItem>) { besideHere = with; sheet.open(i) }
+    /** From More: the newest one. */
+    fun openBriefings() = openPage("") { host.snack(frame, "There is no briefing page yet. The next one comes with its alert.") }
+    /** Another tab, or a tap on this one. */
+    fun leavePage() { if (pageOpen) { sheet.close(); briefingPage.close() } }
+    /** It came or went: the page under it is out of a screen reader's way meanwhile. */
+    fun pageMoved() { page.importantForAccessibility = if (pageOpen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
+
+    private fun drawPageLine() {
+        val said = last?.optJSONObject("briefing_line")
+        pageLineKey = said?.optString("key").orEmpty()
+        val text = said?.optString("text").orEmpty().trim()
+        val up = face == Face.TODAY && text.isNotEmpty() && pageLineKey.startsWith(BriefingLogic.ALERT) && pageLineKey !in opened
+        pageLine.visibility = if (up) View.VISIBLE else View.GONE
+        if (!up) return
+        pageLine.text = "$text ›"
+        pageLine.contentDescription = "$text. Opens the briefing"
+        pageLine.textSize = 15.5f * scale
+        pageLine.setTextColor(TodayLook.brief(dark).word)
+        pageLine.gravity = Gravity.CENTER_VERTICAL
+        pageLine.minHeight = Ui.touch(host)
+        ViewCompat.setAccessibilityDelegate(pageLine, TodayLook.ButtonRole)
+        pageLine.setOnClickListener { val k = pageLineKey; opened.add(k); openPage(k) { opened.remove(k); drawPageLine(); host.snack(frame, "That briefing has no page yet. Try again in a minute.") } }
+    }
+
     /** The cards beside an open one, in the order its page shows them. */
     fun beside(i: TodayItem): List<TodayItem> = when {
+        besideHere.any { it.key == i.key } -> besideHere
         i.briefing -> emptyList()
         i.row.tier == TodayLogic.Tier.HANDLED -> if (handledLazy.isInitialized()) handledLazy.value.order() else emptyList()
         i.row.tier == TodayLogic.Tier.LATER || i.row.tier == TodayLogic.Tier.WORKING ->
@@ -526,6 +576,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** The line beside the title: a problem first, then what waits on the phone, then the next thing in his day. */
     private fun drawState() {
         drawNoList()
+        drawPageLine()
         // What is held shows under Errors once it has waited a minute (faults). Until then the line says it is on its way.
         val held = if (faults().any { it.held.isNotEmpty() }) "" else host.outbox.headerCount()
         val next = last?.optJSONObject("next")
@@ -548,7 +599,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         sub.visibility = if (text.isEmpty() || (event && had == 0 && finished)) View.GONE else View.VISIBLE
         if (sub.text.toString() != text) sub.text = text
         sub.maxLines = if (problem.isNotEmpty()) 4 else 2
-        if (held.isNotEmpty()) sub.setOnClickListener { OutboxSheet(host).show() } else { sub.setOnClickListener(null); sub.isClickable = false }
+        if (held.isNotEmpty()) sub.setOnClickListener { host.openHeld() } else { sub.setOnClickListener(null); sub.isClickable = false }
         sub.minHeight = if (held.isNotEmpty()) Ui.touch(host) else 0
         sub.gravity = Gravity.CENTER_VERTICAL
         if (problem.isNotEmpty()) spin(false)
@@ -1122,7 +1173,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     val away: Boolean get() = problem.isNotEmpty() && problem != Poller.RECONNECTING
     val anchor: View get() = frame
     /** The page under an open item, hidden from a screen reader while one is open. */
-    val pageBehind: View get() = page
+    val pageBehind: View get() = if (pageOpen) briefingPage.view else page
     /** The live list is on its way. Only a tap that can't be taken back waits for it (LiveRule). */
     val refreshing: Boolean get() = savedOnly && !away && !host.outbox.unreachable()
 

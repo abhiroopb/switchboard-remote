@@ -115,8 +115,7 @@ class MailBar(private val host: LockedActivity, private val api: Api, private va
         }.apply { addView(inside); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(Ui.dp(a, 16)); isScrollbarFadingEnabled = false }
         private const val MOST_OF_SCREEN = 0.42f
 
-        /** One button, straight to the Gmail app (Abhi, Wed Dec 30 2026: "Have "Open in Gmail" just open the Gmail app (don't show 2
-         *  options)"). What the app does with it is in GmailSite. */
+        /** One button, straight to the email on Gmail's website, with no menu (GmailSite has his words and why not the app). */
         fun gmailButton(a: LockedActivity, link: String, dark: Boolean, scale: Float, say: (String) -> Unit): View? {
             if (MailLogic.safeLink(link).isEmpty()) return null
             return TodayLook.button(a, "Open in Gmail", TodayLook.side(dark), filled = false, sp = 15f * scale) { if (!GmailSite.open(a, link)) say(GmailSite.NONE) }

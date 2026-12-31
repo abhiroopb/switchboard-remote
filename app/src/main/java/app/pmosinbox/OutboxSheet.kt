@@ -82,7 +82,10 @@ class OutboxSheet(private val host: MainActivity) {
         val actions = Ui.FlowRow(host, Ui.dp(host, 4), end = true)
         if (item.editable) actions.addView(Ui.button(host, "Edit", "text", compact = true) { edit(item) })
         if (item.text.isNotBlank() && !item.waiting) actions.addView(Ui.button(host, "Copy", "text", compact = true) { copy(item.text) })
-        if (item.cancellable) actions.addView(Ui.button(host, if (item.waiting) "Cancel" else "Remove", "text", compact = true) {
+        if (item.state == OutboxLogic.NOT_SENT) actions.addView(Ui.button(host, "Send again", "text", compact = true) {
+            host.outbox.sendAgain(host.api, item.id) { why -> if (sheet.isShowing) host.snack(list, why.ifEmpty { "Sending again." }) }
+        })
+        if (item.cancellable) actions.addView(Ui.button(host, if (item.waiting) "Cancel" else if (item.state == OutboxLogic.NOT_SENT) "Delete" else "Remove", "text", compact = true) {
             if (item.waiting) confirmCancel(item) else host.outbox.cancel(item.id)
         })
         if (actions.childCount > 0) box.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

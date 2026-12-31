@@ -26,14 +26,18 @@ enum class PushChannel(
     URGENT("urgent2", "urgent", "Urgent", "Approvals and things that can't wait.", 4, listOf(0, 400, 200, 400), "urgent"),
     NEEDS("needs2", "needs_you", "Needs you", "A worker or CoS needs your answer.", 4, folded = "need you"),
     BRIEFINGS("briefings2", "briefings", "Briefings", "The morning and evening briefing.", 3, folded = "briefings"),
-    QUIET("quiet2", "quiet", "Quiet", "Finished tasks and news. No sound.", 2, folded = "finished");
+    QUIET("quiet2", "quiet", "Quiet", "Finished tasks and news. No sound.", 2, folded = "finished"),
+    /** Build 40: a worker or CoS stopped on a permission prompt at the laptop. Its own sound (res/raw/prompt.wav) and buzz, and Do Not
+     *  Disturb holds it back like the others. Its alerts never fold: each is taken down when its prompt closes (PromptAlerts). */
+    PROMPTS("prompts1", "prompt", "Permission prompts", "Work has stopped until a prompt at the laptop is answered.", 4,
+        listOf(0, 150, 100, 150, 100, 150), "prompts");
 
     val group: String get() = "app.pmosinbox.$word"
     /** The fold's own notification id. 10 and 11 were the two folds before 2.0.0. */
     val foldId: Int get() = 10 + ordinal
 
     /** An answer may be needed, so a tap with no card opens the Inbox. */
-    val asks: Boolean get() = this == WAKE || this == URGENT || this == NEEDS
+    val asks: Boolean get() = this == WAKE || this == URGENT || this == NEEDS || this == PROMPTS
 
     companion object {
         /** The channels before 2.0.0, removed on update. */

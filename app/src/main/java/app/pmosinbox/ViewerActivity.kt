@@ -39,7 +39,7 @@ object Opener {
     }
 
     /** A web address in its own app when that is installed and takes it (AppLinks), else in the phone's browser, and never a list
-     *  of apps to choose from. An email's goes to the Gmail app through GmailSite, as the button does. */
+     *  of apps to choose from. An email's goes to Gmail's website through GmailSite, as the button does. */
     private fun web(activity: Activity, url: String) {
         fun go(change: Intent.() -> Unit): Boolean = try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply(change)); true

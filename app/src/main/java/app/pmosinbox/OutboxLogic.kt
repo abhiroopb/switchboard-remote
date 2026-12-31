@@ -49,6 +49,7 @@ object OutboxLogic {
         val tries: Int
         val nextTryAt: Long
         val doneAt: Long
+        val tookAt: Long get() = 0L
         val waiting: Boolean get() = state == QUEUED || state == SENDING
     }
 
@@ -74,6 +75,8 @@ object OutboxLogic {
         var uploadedAt: Long = 0L,
         /** When he tapped (2.0.0): never changed by holding, editing or sending again. Null for what carries none. */
         val tap: AnswerLogic.Tap? = null,
+        /** When the laptop took it, for one the phone called unsent until the laptop said it had it (build 40). */
+        override var tookAt: Long = 0L,
     ) : Line {
         val text: String get() = if (textField.isEmpty()) "" else body.optString(textField)
         val editable: Boolean get() = textField.isNotEmpty() && state == QUEUED
@@ -84,7 +87,7 @@ object OutboxLogic {
             .put("tries", tries).put("next_try_at", nextTryAt).put("done_at", doneAt).put("images", JSONArray(images))
             .put("card", card).put("result_id", resultId)
             .put("uploaded", JSONArray(uploaded)).put("uploaded_at", uploadedAt)
-            .put("tap", tap?.text().orEmpty())
+            .put("tap", tap?.text().orEmpty()).put("took_at", tookAt)
 
         companion object {
             /** An item read back from the phone's file; null when it is not one this app wrote. */
@@ -101,7 +104,7 @@ object OutboxLogic {
                     images.take(MAX_IMAGES), j.optString("card"), j.optString("result_id"),
                     strings(j.optJSONArray("uploaded")).filter { UPLOAD_ID.matches(it) }.take(MAX_IMAGES),
                     j.optLong("uploaded_at"),
-                    AnswerLogic.Tap.parse(j.optString("tap")))
+                    AnswerLogic.Tap.parse(j.optString("tap")), j.optLong("took_at"))
             }
         }
     }
@@ -134,7 +137,7 @@ object OutboxLogic {
         /** The laptop took it (or had already taken it: the same client id again). */
         class Sent(val resultId: String) : Outcome()
         /** The laptop said no for good: a card that changed or closed, a refused line. Never tried again. */
-        class NotSent(val why: String) : Outcome()
+        class NotSent(val why: String, /** Only errors came back, so the laptop may still have it: ask before saying so. */ val unsure: Boolean = false) : Outcome()
         /** Try again after `waitMs`, and stop for now: later items wait behind it, in order. */
         class Later(val why: String, val waitMs: Long) : Outcome()
     }
@@ -155,7 +158,7 @@ object OutboxLogic {
             // Answered with a wait or an error MAX_ANSWERED_TRIES times: flagged, so the items behind it go.
             tries + 1 >= MAX_ANSWERED_TRIES && (code == 429 || code == 404 || code == 403 || code >= 500 ||
                 state == "full" || state == "limited") ->
-                Outcome.NotSent(said.ifBlank { "The laptop kept refusing it (HTTP $code), so it was not sent." })
+                Outcome.NotSent(said.ifBlank { gaveUp(code) }, unsure = true)
             // Rate limits and a full CoS outbox clear on their own: wait, then try again.
             code == 429 || state == "full" || state == "limited" -> Outcome.Later(said.ifBlank { "The laptop is busy." }, backoff(tries))
             code == 409 && state == "busy" -> Outcome.NotSent(said.ifBlank { "That ask was already answered. Nothing more was sent." })
@@ -166,6 +169,52 @@ object OutboxLogic {
             else -> Outcome.NotSent(said.ifBlank { "The laptop did not take it (HTTP $code). Nothing was sent." })
         }
     }
+
+    // --- a message that says it didn't send (build 40, rt-5400e1978211) ---------------------------------------------
+    // Abhi, Thu Dec 31 2026 ~7:55 AM PT: "This old message is stuck and no way to send it". CoS had read it hours before: the
+    // laptop took it, only errors came back, and after five of them the phone called it unsent for good.
+
+    fun gaveUp(code: Int): String = "The laptop kept answering with an error (HTTP $code), so the phone can't tell if this arrived. Send again never puts it in twice."
+    /** An ISO time in ms, 0 when it is none. */
+    fun millis(at: String): Long = try { java.time.OffsetDateTime.parse(at).toInstant().toEpochMilli() } catch (e: Exception) { 0L }
+    const val NOT_THERE = "The laptop doesn't have it."
+    const val ALREADY = "The laptop already has this one, so nothing was sent again."
+    const val OUT_OF_DATE = "This is more than 6 days old, so it can't go by itself. Copy it and send it as a new message."
+
+    /** What the laptop says about a client id: it has it (since `at`), it doesn't, or it can't say (no answer, or an older server). */
+    sealed class Known {
+        class Yes(val id: String, val at: Long) : Known()
+        object No : Known()
+        object Unsaid : Known()
+    }
+
+    /** `GET /api/sent?path=&client_id=`: a question only, nothing is sent. A 404 is a laptop without it. */
+    const val SENT_ROUTE = "/api/sent"
+    fun known(code: Int, has: Any?, id: String, at: Long): Known = when {
+        code != 200 || has !is Boolean -> Known.Unsaid
+        has -> Known.Yes(id, at)
+        else -> Known.No
+    }
+
+    /** Ask about it when the laptop is back: it says it didn't send, and the laptop still keeps its id. */
+    fun askAbout(item: Line, now: Long): Boolean = item.state == NOT_SENT && now - item.createdAt < HELD_MAX_MS
+
+    /** Asked once when the laptop answers again, then at most this often. */
+    const val ASK_EVERY_MS = 10 * 60_000L
+
+    /** The time a CoS chat already shows these exact words of his, when a laptop can't be asked: a turn of his since he wrote it.
+     *  Short ones ("yes") are left alone, since he may have typed the same again about something else. */
+    fun inChat(words: String, createdAt: Long, his: List<Pair<String, Long>>): Long? {
+        val w = words.trim()
+        if (w.length < 20) return null
+        return his.firstOrNull { (said, at) -> at >= createdAt - 60_000L && (said.trim() == w || said.trim() == "(phone) $w") }?.second
+    }
+
+    /** Where it sits among the chat's turns (their times, 0 for one without): before the first later one, or after all of them. */
+    fun place(at: Long, turns: List<Long>): Int = turns.indexOfFirst { it > at }.let { if (it < 0) turns.size else it }
+
+    /** The ones the CoS chat shows at their own time: unsent, and any the laptop turned out to have. */
+    fun atItsTime(item: Line): Boolean = item.state == NOT_SENT || item.state == SENT && item.tookAt > 0
 
     const val ANSWER_GONE = "The laptop could not place your words on that nudge. Say them to CoS instead."
     const val NUDGE_GONE = "That email is no longer in the backlog run, so the Wrong mark was not kept. Open Nudges to see the latest run."
@@ -209,7 +258,7 @@ object OutboxLogic {
         QUEUED -> "Held on the phone since ${clock(item.createdAt)}. It sends when the laptop is back." +
             (if (item.tries > 0 && item.note.isNotBlank()) " Last try: ${item.note}" else "")
         SENDING -> "Sending now…"
-        SENT -> "Sent at ${clock(item.doneAt)}."
+        SENT -> "Sent at ${clock(if (item.tookAt > 0) item.tookAt else item.doneAt)}."
         else -> "Not sent: ${item.note.ifBlank { GONE }}"
     }
 

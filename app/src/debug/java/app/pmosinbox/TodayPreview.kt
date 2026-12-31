@@ -82,7 +82,8 @@ object TodayPreview {
         if (v == "forty") out.put("errors", JSONArray(listOf(
             JSONObject().put("key", "e:report").put("title", "The shed report didn't reach CoS").put("what", "The laptop was asleep when it finished. The report is safe and can go again.").put("retry", true).put("drop", true).put("opens", "q:train"),
             JSONObject().put("key", "e:label").put("title", "The return label didn't print").put("what", "The printer was off.").put("retry", true).put("drop", true)).filter { it.optString("key") !in gone }))
-        if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
+        if (v == "briefing") BriefingPreview.line()?.let { out.put("briefing_line", it) }
+        else if (BRIEFING !in gone && v != "clear" && v != "last") out.put("briefing", briefing())
         if (v == "refused") out.put("answers", JSONArray().put(JSONObject().put("id", "j9").put("state", "failed")
             .put("text", "Your yes to the desk lamp came more than 30 minutes after the tap, so nothing was bought.")))
         return out

@@ -59,8 +59,8 @@ object ChatLogic {
         "queued" -> "Waiting, CoS is busy"
         "sending" -> "Typing into CoS…"
         "typed", "checking" -> "Checking CoS got it…"
-        "unconfirmed" -> "Not in CoS. Hold it to send again or delete"
-        "expired" -> "Not delivered, CoS stayed busy. Hold it to send again or delete"
+        "unconfirmed" -> "Not in CoS"
+        "expired" -> "Not delivered, CoS stayed busy"
         else -> ""
     }
 

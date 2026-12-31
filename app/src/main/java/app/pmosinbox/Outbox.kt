@@ -134,6 +134,67 @@ class Outbox private constructor(private val app: Context) {
         return true
     }
 
+    // --- does the laptop have it already? (build 40, rt-5400e1978211) -------------------------------------------------
+
+    /** Asks about one client id. Never sends anything. */
+    private fun ask(item: OutboxLogic.Item): OutboxLogic.Known = try {
+        val j = Api(prefs).getJson("${OutboxLogic.SENT_ROUTE}?path=${enc(item.path)}&client_id=${enc(item.id)}", timeoutS = 15)
+        OutboxLogic.known(200, j.opt("has"), j.optString("id"), OutboxLogic.millis(j.optString("at")))
+    } catch (e: Exception) { OutboxLogic.Known.Unsaid }
+
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    /** The laptop has it: it shows as sent at the time it arrived, and never goes again. */
+    fun arrived(id: String, resultId: String, at: Long): Boolean {
+        synchronized(this) {
+            val item = items.firstOrNull { it.id == id && it.state == OutboxLogic.NOT_SENT } ?: return false
+            took(item, resultId, at)
+            save()
+        }
+        changed()
+        return true
+    }
+
+    private fun took(item: OutboxLogic.Item, resultId: String, at: Long) {
+        item.state = OutboxLogic.SENT; item.doneAt = System.currentTimeMillis(); item.note = ""
+        item.tookAt = if (at > 0) at else item.createdAt
+        if (resultId.isNotEmpty()) item.resultId = resultId
+        item.images.forEach { File(dir, it).delete() }
+        item.images = emptyList()
+    }
+
+    @Volatile private var askedAt = 0L
+
+    /** The laptop answers again: every message that says it didn't send is asked about, once a while. */
+    private fun askUnsent() {
+        val up = android.os.SystemClock.elapsedRealtime()
+        if (askedAt > 0 && up - askedAt < OutboxLogic.ASK_EVERY_MS || !prefs.paired || prefs.base == null || Api.preview != null) return
+        val now = System.currentTimeMillis()
+        if (all().none { OutboxLogic.askAbout(it, now) }) return
+        askedAt = up
+        RUNNER.execute {
+            for (item in all().filter { OutboxLogic.askAbout(it, now) }) when (val k = ask(item)) {
+                is OutboxLogic.Known.Yes -> arrived(item.id, k.id, k.at)
+                OutboxLogic.Known.No -> {}
+                OutboxLogic.Known.Unsaid -> return@execute   // an older laptop, or it left again: no more questions for now
+            }
+        }
+    }
+
+    /** "Send again" under a message that didn't send. The laptop is asked first, and the same client id goes, so a laptop that can't
+     *  be asked still puts it in once. `say` runs on the main thread, with "" when it is on its way. */
+    fun sendAgain(api: Api, id: String, say: (String) -> Unit) {
+        val item = all().firstOrNull { it.id == id && it.state == OutboxLogic.NOT_SENT } ?: return say("It has gone already.")
+        if (!OutboxLogic.canRetry(item, System.currentTimeMillis())) return say(OutboxLogic.OUT_OF_DATE)
+        Thread {
+            val k = if (Api.preview == null) ask(item) else OutboxLogic.Known.No
+            main.post {
+                if (k is OutboxLogic.Known.Yes) { arrived(id, k.id, k.at); say(OutboxLogic.ALREADY) }
+                else retryLive(api, id, say)
+            }
+        }.start()
+    }
+
     /** Try again by his tap, from Errors or Drafts. One that answers a card goes only when the laptop still has that card as he saw it.
      *  `say` runs on the main thread with why nothing went, or "" when it is on its way. */
     fun retryLive(api: Api, id: String, say: (String) -> Unit) {
@@ -170,6 +231,7 @@ class Outbox private constructor(private val app: Context) {
     /** Start a run unless one is going (then it looks again when it ends). `force` (Send now) skips the backoff. */
     fun kick(force: Boolean = false) {
         if (force) againForced = true
+        askUnsent()
         if (waitingCount() == 0) return
         // rt-3394c3667ffb: no network of the phone's own, no try. Everything stays held, and the watch's first answer
         // once a network is back sends it. Send now (force) still tries, since he asked.
@@ -210,17 +272,22 @@ class Outbox private constructor(private val app: Context) {
             val (code, json) = sendOne(item)
             val said = NudgesLogic.outboxSaid(item.path, TodayApi.said(json), json.optString("error"))
             val result = OutboxLogic.outcome(code, json.optString("state"), said, json.optString("id"), item.tries, item.path)
+            // Only errors came back: the laptop is asked before this says "Not sent" (build 40).
+            val known = if (result is OutboxLogic.Outcome.NotSent && result.unsure) ask(item) else null
             val now = System.currentTimeMillis()
             synchronized(this) {
-                when (result) {
+                if (known is OutboxLogic.Known.Yes) { took(item, known.id, known.at); sent.add(item) }
+                else when (result) {
                     is OutboxLogic.Outcome.Sent -> {
+                        // A repeat the laptop had already: it keeps its real place in the chat, not now.
+                        if (json.optBoolean("again") || json.optBoolean("dup")) item.tookAt = OutboxLogic.millis(json.optString("at")).takeIf { it > 0 } ?: item.createdAt
                         item.state = OutboxLogic.SENT; item.doneAt = now; item.resultId = result.resultId; item.note = ""
                         item.images.forEach { File(dir, it).delete() }
                         item.images = emptyList()
                         sent.add(item)
                     }
                     is OutboxLogic.Outcome.NotSent -> {
-                        item.state = OutboxLogic.NOT_SENT; item.doneAt = now; item.note = result.why.take(300)
+                        item.state = OutboxLogic.NOT_SENT; item.doneAt = now; item.note = if (known == OutboxLogic.Known.No) OutboxLogic.NOT_THERE else result.why.take(300)
                         notSent.add(item)
                     }
                     is OutboxLogic.Outcome.Later -> {

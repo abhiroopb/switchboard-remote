@@ -128,6 +128,8 @@ def walk(shot, check) -> None:
     time.sleep(2)
     shot("nudges")
     cards(shot, check)
+    unsent(shot, check)
+    briefing(shot, check)
 
 
 def restart(variant: str) -> Screen | None:
@@ -252,8 +254,67 @@ def cards(shot, check) -> None:
     shot("email-with-a-code")          # a picture at all: the page no longer blocks one
 
 
+def unsent(shot, check) -> None:
+    """Build 40: CoS messages that didn't send, as the last build left them."""
+    restart("unsent")
+    tap("CoS")
+    check("the header counts them", wait("2 not sent", 15) is not None)
+    first = "I left the shed key with Pat this morning"
+    check("a tap goes to the first", tap("2 not sent") and (s := wait(first)) is not None)
+    time.sleep(1)
+    s = Screen()
+    shot("not-sent")
+    check("Send again and Delete are under it", s.find("Send again") is not None and s.find("Delete") is not None)
+    if tap("Message CoS"):
+        time.sleep(1.5)
+        shot("not-sent-keyboard")
+    check("Send again works with the keyboard open", tap("Send again") and wait("1 not sent", 10) is not None)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    check("Delete takes the other off", tap("Delete") and gone("Delete"))
+    shot("not-sent-done")
+    channels = adb("shell", "dumpsys", "notification")
+    mine = next((x for x in channels.splitlines() if "prompts1" in x), "")
+    check("Permission prompts has its own channel and sound", "android.resource://" in mine, mine.strip()[:160])
+
+
+def briefing(shot, check, light: bool = False) -> None:
+    """Build 40: the briefing's own page."""
+    pre = "light-" if light else ""
+    restart("briefing")
+    line = "Evening briefing · 3 highlights"
+    check(pre + "its line is under the title", wait(line, 15) is not None)
+    shot(pre + "briefing-line")
+    check(pre + "the line opens the page", tap(line) and wait("Was this Fern and Kettle sign-in yours?") is not None)
+    time.sleep(1)
+    s = Screen()
+    shot(pre + "briefing")
+    check(pre + "six places, and the app's own bar is away", s.bar() == [] and all(s.find(w) is not None for w in ("Highlights", "Tomorrow", "Work completed today", "Handled", "Queued for later", "Everything else")))
+    check(pre + "a tile opens its category", tap("Handled, 4") and wait("3 newsletters archived") is not None)
+    tap("3 newsletters archived")
+    time.sleep(1)
+    shot(pre + "briefing-handled")
+    if light:
+        return
+    y = row_y("Your parking details for tomorrow")
+    if y is not None:
+        side(y, left=True)
+        check("left drops a card, with Undo", (s := wait("Undo", 6)) is not None and s.find("Your parking details for tomorrow") is None)
+        shot("briefing-dropped")
+        check("Undo brings it back", tap("Undo") and wait("Your parking details for tomorrow", 10) is not None)
+    check("a card opens with its place", tap("Your parking details for tomorrow") and (s := wait("Handled · 1 of 4")) is not None)
+    shot("briefing-card")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    check("Back goes to Today", (adb("shell", "input", "keyevent", "KEYCODE_BACK") or True) and wait("Later") is not None and Screen().bar() == ROW)
+    check("More has Briefings", tap("More") and tap("Briefings") and wait("Evening briefing") is not None)
+    check("Earlier lists the older ones", tap("Earlier") and wait("Earlier briefings") is not None)
+    shot("briefing-earlier")
+
+
 def look(shot, check) -> None:
     """The changed pages once more in the light look."""
+    briefing(shot, check, light=True)
     s = restart("forty")
     check("light: Today", s is not None and wait("Errors, 1") is not None)
     shot("light-today")

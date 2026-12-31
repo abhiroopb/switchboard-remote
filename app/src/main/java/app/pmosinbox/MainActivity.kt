@@ -763,7 +763,9 @@ class MainActivity : LockedActivity() {
                 else -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
             }
         }
-        MoreSheet(this).show(places + MoreSheet.Row(R.drawable.ic_send, "Drafts", "Replies written for you, and what you haven't sent") { DraftsActivity.open(this) } +
+        val briefings = if (!showsToday) emptyList() else listOf(MoreSheet.Row(R.drawable.ic_calendar, "Briefings", "This morning's or evening's, and the last seven days") {
+            select(TAB_INBOX); today.openBriefings() })
+        MoreSheet(this).show(briefings + places + MoreSheet.Row(R.drawable.ic_send, "Drafts", "Replies written for you, and what you haven't sent") { DraftsActivity.open(this) } +
             MoreSheet.Row(R.drawable.ic_folder, MenuPlan.FILES, "Notes and files on the laptop") { openFiles() } +
             MoreSheet.Row(R.drawable.ic_settings, MenuPlan.SETTINGS, "Alerts, the app lock and pairing") { settings() })
     }
@@ -836,9 +838,19 @@ class MainActivity : LockedActivity() {
             batteryOff -> "$text · alerts may stop: tap to keep running"
             else -> text
         }
-        if (held.isNotEmpty()) status.setOnClickListener { OutboxSheet(this).show() }
+        if (held.isNotEmpty()) status.setOnClickListener { openHeld() }
         else if (batteryOff) status.setOnClickListener { askBatteryExemption(force = false) }
         else { status.setOnClickListener(null); status.isClickable = false }
+    }
+
+    /** The header's count: a CoS message that didn't send opens the chat at the first one, where its buttons are. Anything else opens
+     *  the Held list. */
+    fun openHeld() {
+        val items = outbox.all()
+        val lost = items.filter { it.state == OutboxLogic.NOT_SENT }
+        if (lost.isEmpty() || lost.any { it.kind != "cos" } || items.any { it.waiting }) { OutboxSheet(this).show(); return }
+        select(TAB_COS)
+        cos.showUnsent()
     }
 
     private fun batteryExempt(): Boolean = try {
@@ -888,7 +900,7 @@ class MainActivity : LockedActivity() {
 
     private fun applyNav() {
         if (!::nav.isInitialized) return
-        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this)) && (!sheet || Ui.isTablet(this))) View.VISIBLE else View.GONE
+        val want = if (KeyboardNav.visible(navWanted, keyboardUp, Ui.isTablet(this)) && (!(sheet || page) || Ui.isTablet(this))) View.VISIBLE else View.GONE
         if (nav.visibility != want) nav.visibility = want
         val skin = TodayLook.skin(TodayLook.dark(this))
         edges.set(top = if (sheet) androidx.core.graphics.ColorUtils.compositeColors(TodayLook.SCRIM, skin.bg) else skin.bg,
@@ -897,6 +909,9 @@ class MainActivity : LockedActivity() {
 
     /** An item is open over the page: the tab bar steps aside, and the screen's edges take the sheet's colors. */
     fun sheetUp(on: Boolean) { if (sheet != on) { sheet = on; applyNav() } }
+    /** The briefing's own page is up, with its own bar in place of the app's. */
+    fun pageUp(on: Boolean) { if (page != on) { page = on; applyNav() } }
+    private var page = false
     private var sheet = false
     private val edges = TodayLook.Edges()
 
@@ -907,6 +922,7 @@ class MainActivity : LockedActivity() {
         light(n)
         header.visibility = if (tabs[n].fullBleed) View.GONE else View.VISIBLE   // 1.5.7
         nameHeader(n)
+        if (todayLazy.isInitialized()) today.leavePage()
         if (n == current) { tabs[n].shown(); alerts.at(n); return }
         if (current >= 0) tabs[current].hidden()
         current = n

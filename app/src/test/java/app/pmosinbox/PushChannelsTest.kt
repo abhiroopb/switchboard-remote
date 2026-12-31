@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The five notification channels (Switchboard 2.0.0). */
+/** The six notification channels (Switchboard 2.0.0). */
 class PushChannelsTest {
     @Test fun theLaptopsWordPicksTheChannel() {
         assertEquals(PushChannel.WAKE, PushChannel.of("wake", "default"))
@@ -26,9 +26,9 @@ class PushChannelsTest {
     @Test fun idsAreNewAndFoldsAreApart() {
         val all = PushChannel.values().toList()
         assertTrue(all.none { it.id in PushChannel.OLD || it.id == InboxWatchService.CH_WATCH })
-        assertEquals(5, all.map { it.id }.toSet().size)
-        assertEquals(5, all.map { it.group }.toSet().size)
-        assertEquals(5, all.map { it.foldId }.toSet().size)
+        assertEquals(6, all.map { it.id }.toSet().size)
+        assertEquals(6, all.map { it.group }.toSet().size)
+        assertEquals(6, all.map { it.foldId }.toSet().size)
     }
 
     @Test fun aTestSaysWhyItMayBeSilent() {
@@ -47,10 +47,13 @@ class PushChannelsTest {
         assertEquals("", note(PushChannel.QUIET, level = 2, dnd = true))
     }
 
-    @Test fun onlyWakeMeUrgentAndNeedsYouPopUp() {
-        assertEquals(listOf(4, 4, 4, 3, 2), PushChannel.values().map { it.importance })
+    @Test fun onlyWakeMeUrgentNeedsYouAndPromptsPopUp() {
+        assertEquals(listOf(4, 4, 4, 3, 2, 4), PushChannel.values().map { it.importance })
         assertTrue(PushChannel.WAKE.asks)
         assertTrue(PushChannel.NEEDS.asks)
         assertFalse(PushChannel.BRIEFINGS.asks)
+        assertTrue(PushChannel.PROMPTS.asks && PushChannel.PROMPTS.buzz != PushChannel.URGENT.buzz)
+        assertTrue("its own sound", java.io.File("src/main/res/raw/prompt.wav").length() in 1_000..60_000)
+        assertTrue("never through Do Not Disturb", java.io.File("src/main/java/app/pmosinbox").listFiles()!!.none { it.readText().contains("setBypassDnd") })
     }
 }

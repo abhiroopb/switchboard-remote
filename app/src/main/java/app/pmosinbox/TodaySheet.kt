@@ -286,7 +286,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     // --- opening and closing ------------------------------------------------------------------------------------------------
 
-    fun open(i: TodayItem) { walk = null; show(i, rise = item == null) }
+    fun open(i: TodayItem) { walk = null; if (tab.besideHere.none { it.key == i.key }) tab.besideHere = emptyList(); show(i, rise = item == null) }
 
     fun walk(w: TodayLogic.Walk) {
         walk = w

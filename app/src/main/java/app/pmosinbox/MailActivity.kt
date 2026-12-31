@@ -10,8 +10,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * One whole message, from the phone's own copy at once and from the laptop behind it (Switchboard 2.0.0, rt-31cfdc5bba6f). The text is plain: no picture is fetched and no link in it can be tapped. The Gmail
- * app is the only way out (GmailSite). All of it shows and can be pictured (Abhi, Wed Dec 30 2026: "Don't worry about hiding
+ * One whole message, from the phone's own copy at once and from the laptop behind it (Switchboard 2.0.0, rt-31cfdc5bba6f). The text is plain: no picture is fetched and no link in it can be tapped. Gmail's
+ * website is the only way out (GmailSite). All of it shows and can be pictured (Abhi, Wed Dec 30 2026: "Don't worry about hiding
  * anything in Switchboard. It's my personal app so just show everything").
  * Every email button in the app lands here (rt-cf19fb9d5169): the Gmail app can't open one email from a link. So does every
  * "Open the email" link. What he can do about it stays under it, whatever the email is doing (MailBar).

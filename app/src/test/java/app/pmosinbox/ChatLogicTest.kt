@@ -131,8 +131,8 @@ class ChatLogicTest {
         assertEquals(listOf("a1", "a2", "a3", "a4"), ChatLogic.unsentIds(turns))
     }
 
-    @Test fun missingNotesSayHowToDeleteAndStayWarnings() {
-        org.junit.Assert.assertTrue(ChatLogic.pendingNote("unconfirmed").contains("Hold it"))
+    @Test fun missingNotesStayWarnings() {
+        for (w in ChatLogic.RETRYABLE) org.junit.Assert.assertFalse("its buttons say how (build 40)", ChatLogic.pendingNote(w).contains("Hold it"))
         org.junit.Assert.assertTrue(ChatLogic.isWarning(ChatLogic.pendingNote("unconfirmed")))
         org.junit.Assert.assertTrue(ChatLogic.isWarning(ChatLogic.pendingNote("expired")))
     }

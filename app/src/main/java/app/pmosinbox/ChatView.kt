@@ -142,6 +142,15 @@ class ChatView(
     }
     /** Builds the tail views (set by the owner of this view). */
     var tailViews: () -> List<View> = { emptyList() }
+
+    /** Build 40: a message of his that sits among the turns at its own time and is on no feed. `sig` changes when it looks different. */
+    class Stray(val at: Long, val sig: String, val build: () -> View)
+    var strays: () -> List<Stray> = { emptyList() }
+    /** What goes under one of his own turns (Send again and Delete), or null. */
+    var ownRow: (JSONObject) -> View? = { null }
+    private val strayViews = mutableListOf<View>()
+    private var straySig = ""
+    private var wantStray = false
     /** Called with each fresh feed before it is drawn (CoS uses it to move its local messages along). */
     var onFeed: (JSONObject) -> Unit = {}
     /** 1.5.4 (rt-97a6f5354f6b): a long-press on one of your own turns (CoS: Delete, Send again, Copy). Null keeps the
@@ -270,6 +279,7 @@ class ChatView(
 
     fun textSizeChanged() {
         shown.clear()
+        detachStrays()
         list.removeAllViews()
         last?.let { val at = liveAt; render(it, cached = at == 0L); liveAt = at }   // a redraw is no word from the laptop
     }
@@ -329,7 +339,9 @@ class ChatView(
         val fresh = entries(turns)
         val atBottom = atBottom()
         detachDivider()
-        when (val plan = ChatLogic.plan(shown, fresh)) {
+        val plan = ChatLogic.plan(shown, fresh)
+        if (plan != ChatLogic.Plan.Same) detachStrays()
+        when (plan) {
             ChatLogic.Plan.Same -> {}
             ChatLogic.Plan.Rebuild -> {
                 list.removeAllViews()
@@ -474,8 +486,45 @@ class ChatView(
     /** The view of each shown turn, in order, the dashed line skipped (one pass: the code review found a per-turn
      *  search here made scrolling a long chat stutter). */
     private fun viewsOfTurns(): Array<View?> {
-        val d = list.indexOfChild(divider)
-        return Array(shown.size) { i -> list.getChildAt(if (d in 0..i) i + 1 else i) }
+        val turns = (0 until list.childCount).map { list.getChildAt(it) }.filter { it !== divider && it !in strayViews }
+        return Array(shown.size) { i -> turns.getOrNull(i) }
+    }
+
+    private fun detachStrays() {
+        strayViews.forEach { if (it.parent === list) list.removeView(it) }
+        strayViews.clear()
+        straySig = ""
+    }
+
+    /** Each one before the first turn that is later than it. Drawn again only when one changed, so a tap on its button never lands on
+     *  a view that just went. */
+    private fun attachStrays() {
+        val all = strays().sortedBy { it.at }
+        val sig = all.joinToString("\n") { it.sig }
+        if (sig == straySig) return
+        detachStrays()
+        straySig = sig
+        if (all.isEmpty()) return
+        val times = shown.map { OutboxLogic.millis(it.at) }
+        val views = viewsOfTurns()
+        for (s in all) {
+            val v = s.build()
+            val before = views.getOrNull(OutboxLogic.place(s.at, times))
+            list.addView(v, if (before == null) list.childCount else list.indexOfChild(before).let { i -> if (i > 0 && list.getChildAt(i - 1) === divider) i - 1 else i })
+            strayViews.add(v)
+        }
+    }
+
+    /** The first message that didn't send, near the top of the page. */
+    fun goToStray() { wantStray = true; showStray() }
+
+    private fun showStray() {
+        val v = strayViews.firstOrNull() ?: return
+        if (!wantStray || !active) return
+        wantStray = false
+        userMoved = true
+        positioned = true
+        scroll.post { if (v.parent === list) scroll.smoothScrollTo(0, (list.top + v.top - Ui.dp(host, 24)).coerceAtLeast(0)) }
     }
 
     private fun detachDivider() { if (divider.parent === list) list.removeView(divider) }
@@ -492,7 +541,7 @@ class ChatView(
             dividerLabel.text = ReadLogic.label(now)
             divider.contentDescription = ReadLogic.label(now) + " below"
         }
-        if (divider.parent !== list) list.addView(divider, i)
+        if (divider.parent !== list) list.addView(divider, viewsOfTurns().getOrNull(i)?.let { list.indexOfChild(it) } ?: list.childCount)
     }
 
     /** Moves the read point to the newest turn on screen (a turn whose top and first lines show), once the opening
@@ -665,8 +714,10 @@ class ChatView(
         scroll.post { scroll.smoothScrollTo(0, content.height) }
     }
 
-    /** Rebuilds only the tail (messages on their way); never the turns. */
+    /** Rebuilds only the tail (messages on their way) and the unsent ones that changed; never the turns. */
     fun refreshTail() {
+        attachStrays()
+        showStray()
         tail.removeAllViews()
         tailViews().forEach { tail.addView(it) }
         if (list.childCount == 0 && tail.childCount == 0) {
@@ -757,6 +808,7 @@ class ChatView(
                 val add = ChatLogic.olderToAdd(shown.map { it.id }, older.map { it.id })
                 val before = content.height
                 val y = scroll.scrollY
+                detachStrays()
                 add.reversed().forEach { i ->
                     list.addView(turnView(turns.getJSONObject(i)), 0)
                     shown.add(0, older[i])
@@ -765,6 +817,7 @@ class ChatView(
                 if (add.isNotEmpty()) loadedOlder = true
                 atStart = !hasOlder
                 if (divider.parent === list) { detachDivider(); attachDivider() }   // "More than N" no longer, once all loaded
+                attachStrays()
                 showOlderRow()
                 // Keep the message under the finger where it was.
                 scroll.post { scroll.scrollTo(0, y + (content.height - before)) }
@@ -780,7 +833,8 @@ class ChatView(
         // 1.5.3: a phone message CoS has not shown yet, at the time it was sent, with its state.
         else -> bubble(t.optString("role"), t.optString("text"), time(t.optString("at")),
             ChatLogic.pendingNote(t.optString("pending")), ids(t), sending = t.optString("pending") in setOf("queued", "sending"),
-            onLong = onOwnLongPress?.takeIf { t.optString("role") == "user" }?.let { f -> { v: View -> f(t, v) } })
+            onLong = onOwnLongPress?.takeIf { t.optString("role") == "user" }?.let { f -> { v: View -> f(t, v) } },
+            below = if (t.optString("role") == "user") ownRow(t) else null)
     }
 
     fun ids(o: JSONObject): List<String> {
@@ -858,7 +912,7 @@ class ChatView(
 
     fun bubble(role: String, text: String, at: String, note: String, images: List<String> = emptyList(),
                local: List<Attachments.Item> = emptyList(), sending: Boolean = false, caption: String = "",
-               onLong: ((View) -> Unit)? = null): View {
+               onLong: ((View) -> Unit)? = null, below: View? = null): View {
         val mine = role == "user"
         val wrap = Ui.vbox(host).apply {
             gravity = if (mine) Gravity.END else Gravity.START
@@ -903,6 +957,7 @@ class ChatView(
         if (text.isNotBlank() || (images.isEmpty() && local.isEmpty())) wrap.addView(body, lp)
         if (local.isNotEmpty()) wrap.addView(Thumbs.localRow(host, local.map { it.thumb }).apply { if (sending) alpha = 0.75f })
         else if (images.isNotEmpty()) wrap.addView(Thumbs.row(host, images, mine))
+        if (below != null) wrap.addView(below, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return wrap
     }
 
