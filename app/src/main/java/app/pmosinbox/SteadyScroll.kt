@@ -17,6 +17,8 @@ import android.widget.ScrollView
  */
 class SteadyScroll(context: Context, private val draw: () -> Unit) : ScrollView(context) {
     private var touching = false
+    /** Which touch this is, so the end of one never ends the next. */
+    private var touch = 0
     private var movedAt = 0L
     private var owed = false
     /** He moved it himself: by finger, or by a screen reader's scroll. */
@@ -43,13 +45,18 @@ class SteadyScroll(context: Context, private val draw: () -> Unit) : ScrollView(
     /** Goes there by itself, and no drawing cuts it short. */
     fun glideTo(y: Int) { movedAt = SystemClock.uptimeMillis(); smoothScrollTo(0, y) }
 
+    private fun lifted() { touching = false; if (owed) again() }
+
     /** The page left the screen, and its finger with it. */
     fun rest() { touching = false; movedAt = 0L }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> touching = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; if (owed) again() }     // after the tap, which Android posts too
+            MotionEvent.ACTION_DOWN -> { touching = true; touch++ }
+            // Android posts the click while the lift goes down to the button. A refresh already waiting in line would take the button
+            // out before its click ran, and the tap was lost. So the touch ends in that line too: after what waits, before the click.
+            MotionEvent.ACTION_UP -> { val mine = touch; post { if (mine == touch) lifted() } }
+            MotionEvent.ACTION_CANCEL -> lifted()
         }
         return super.dispatchTouchEvent(e)
     }

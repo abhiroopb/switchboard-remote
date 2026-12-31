@@ -125,6 +125,9 @@ class LaterDayTest {
     }
 
     @Test fun aListMovesUntilItHasBeenStillForAMoment() {
+        // A tap ends in the main thread's line before its click and after any refresh that waits there, so none can take the button first.
+        val touch = java.io.File("src/main/java/app/pmosinbox/SteadyScroll.kt").readText().substringAfter("override fun dispatchTouchEvent").substringBefore("override fun onScrollChanged")
+        assertTrue(touch.indexOf("post { if (mine == touch) lifted() }") in 1 until touch.indexOf("return super.dispatchTouchEvent(e)"))
         assertFalse(MoveLogic.gliding(1_000, 0))
         assertTrue(MoveLogic.gliding(1_000, 950))
         assertFalse(MoveLogic.gliding(1_000, 800))

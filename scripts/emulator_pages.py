@@ -115,7 +115,7 @@ def walk(shot, check) -> None:
     shot("handled-end")
     check("Close goes back to its heading", tap("Close") and (s := wait("20 PM OS items closed")) is not None)
     shot("handled-closed")
-    check("Got it takes the day off", got_it())
+    check("Got it takes the day off", got_it(shot))
 
     check("More has no Working on and no Nudges", tap("More") and (s := wait("Workers")) is not None and s.find("Drafts") is not None
           and s.find("Working on") is None and s.find("Nudges") is None)
@@ -377,11 +377,13 @@ def back_to(words: str) -> bool:
 
 def all_here() -> bool:
     """The last ten came: Close is at the end, with nothing more to show beside it."""
-    time.sleep(2)
-    if not scroll_to("Close"):
-        return False
-    s = Screen()
-    return s.find("Close") is not None and s.find("Show 10 more") is None and s.find("Loading…") is None
+    for _ in range(4):                               # a slow machine can still be loading them
+        time.sleep(2)
+        if scroll_to("Close"):
+            s = Screen()
+            if s.find("Close") is not None and s.find("Show 10 more") is None and s.find("Loading…") is None:
+                return True
+    return False
 
 
 def back_leaves() -> bool:
@@ -392,12 +394,14 @@ def back_leaves() -> bool:
     return left and wait("Later", 20) is not None
 
 
-def got_it() -> bool:
+def got_it(shot) -> bool:
     for _ in range(12):
         swipe(up=False)
     time.sleep(3)                                    # the last pull down reads the page again
     if not tap("Got it, all 29"):
         return False
+    time.sleep(1)
+    shot("got-it-tapped")                            # Undo stands at the bottom, or the tap was lost
     end = time.monotonic() + 15                      # four seconds of Undo, then the page is read again
     while time.monotonic() < end:
         s = Screen()
