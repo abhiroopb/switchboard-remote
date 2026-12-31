@@ -166,6 +166,36 @@ class CardRulesTest {
         assertTrue(File("src/main/java/app/pmosinbox/CardKeeper.kt").readText().contains("if (!i.keeps || card.has(\"code\")) return"))
     }
 
+    @Test fun theEmailBehindACodeIsNeverSavedByAnyScreen() = store { s, _ ->
+        s.put(CardStore.Kind.MAIL, "msg:gmail:codecard", "", "{}", 5_000, s.ticket())
+        s.neverMail(listOf("msg:gmail:codecard"))
+        assertNull("off the phone at once", s.get(CardStore.Kind.MAIL, "msg:gmail:codecard", 6_000))
+        s.put(CardStore.Kind.MAIL, "msg:gmail:codecard", "", "{}", 6_000, s.ticket())
+        assertNull(s.get(CardStore.Kind.MAIL, "msg:gmail:codecard", 6_000))
+        s.put(CardStore.Kind.MAIL, "msg:gmail:other", "", "{}", 6_000, s.ticket())
+        assertNotNull(s.get(CardStore.Kind.MAIL, "msg:gmail:other", 6_000))
+    }
+
+    @Test fun theKeptHandledPageHasNoRowWithACode() {
+        fun rows() = org.json.JSONArray().put(card("key" to "plain")).put(card("key" to "secret", "code" to JSONObject().put("value", "4821")))
+        val page = JSONObject().put("total", 2).put("items", rows()).put("groups", org.json.JSONArray().put(JSONObject().put("key", "day:x").put("items", rows())))
+        val kept = CardRules.kept(page)
+        assertFalse("4821" in kept.toString())
+        assertEquals(1, kept.getJSONArray("items").length())
+        assertEquals(1, kept.getJSONArray("groups").getJSONObject(0).getJSONArray("items").length())
+        assertEquals("what is on screen still has it", 2, page.getJSONArray("items").length())
+    }
+
+    @Test fun aPasswordHeTypesNeverWaitsOnThePhone() {
+        for (t in listOf("The door code is 4471", "Password: correct horse", "Your PIN is 9034", "Password:\u00a0sunflower", "x".repeat(60_001))) assertTrue(t.take(40), TypedSecret.says(t))
+        for (t in listOf("Password work for Fern and Kettle, note ab12cd34, 3 of 14 done", "Tell Sam yes, Friday at 12:30", "Use code SAVE20 at checkout")) assertFalse(t, TypedSecret.says(t))
+        val sheet = File("src/main/java/app/pmosinbox/ActionSheet.kt").readText()
+        assertTrue(sheet.contains("TodayLogic.Away.HOLD -> if (!i.keeps || TypedSecret.says(text)) no("))
+        val began = System.nanoTime()
+        for (h in listOf("password ".repeat(6_600), "key: ".repeat(12_000), "\n".repeat(60_000), "password\n".repeat(6_600))) TypedSecret.says(h)
+        assertTrue("it grows with the length alone", (System.nanoTime() - began) / 1_000_000 < 4_000)
+    }
+
     @Test fun nothingKeptGoesIntoAPhoneBackup() {
         val rules = File("src/main/res/xml/data_extraction_rules.xml").readText()
         for (part in listOf("cloud-backup", "device-transfer")) assertTrue(part, "domain=\"file\"" in rules.substringAfter("<$part>").substringBefore("</$part>"))

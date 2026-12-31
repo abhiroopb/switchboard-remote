@@ -9,6 +9,13 @@ import org.json.JSONObject
  * Pure logic, so it is unit-tested without Android.
  */
 object CardRules {
+    /** A Handled page as the phone may keep it: a row that shows or takes a code is left out, and comes with the next answer. */
+    fun kept(page: JSONObject): JSONObject = JSONObject(page.toString()).also { p ->
+        fun strip(o: JSONObject) { o.optJSONArray("items")?.let { a -> o.put("items", org.json.JSONArray((0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { !it.has("code") })) } }
+        strip(p)
+        TodayApi.list(p.optJSONArray("groups")).forEach(::strip)
+    }
+
     /** The one filled button: which of the card's own choices it is, and exactly what it says. */
     data class Main(val by: String, val id: String, val label: String)
     private val BY = setOf("option", "action", "button", "link", "clear")

@@ -187,7 +187,9 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         if (undoing) TodayApi.undoing(body, receipt) else body.put("version", i.version)
         fun away(asked: Boolean) {
             when (TodayLogic.away(typed = text.isNotEmpty(), asked = asked)) {
-                TodayLogic.Away.HOLD -> {
+                // Not a mask: this keeps a password he typed from waiting in a file on the phone.
+                TodayLogic.Away.HOLD -> if (!i.keeps || TypedSecret.says(text)) no(if (asked) "The laptop didn't answer, so it may or may not be done. Look again before you send it."
+                    else "The laptop is out of reach, and words with a code or a password don't wait on the phone.", sure = !asked) else {
                     val why = outbox.hold("today", TodayApi.ACTION, body, "${b.label}: ${i.title.take(80)}", "text", tap = tap)
                     if (why != null) no(why) else { LockedActivity.tell(HELD); TapNow.say(i.json, CardRules.Now(HELD, "queued"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) }
                 }

@@ -24,7 +24,7 @@ class CardStore(private val dir: File) {
     fun put(kind: Kind, key: String, version: String, bytes: ByteArray, now: Long, ticket: Int) {
         if (key.isEmpty() || version.contains('\n') || bytes.size > MOST_ONE) return
         synchronized(LOCK) {
-            if (ticket != cleared) return
+            if (ticket != cleared || kind == Kind.MAIL && key in codeMail) return
             val f = file(kind, key)
             val tmp = File(dir, f.name + ".tmp")
             try {
@@ -50,6 +50,9 @@ class CardStore(private val dir: File) {
     /** Takes one off the phone now: a card that started to ask for a code, a draft he dropped. */
     fun drop(kind: Kind, key: String) { synchronized(LOCK) { file(kind, key).delete() } }
 
+    /** The emails behind cards that show or take a code: off the phone now, and never saved by any screen while the app runs. */
+    fun neverMail(keys: Collection<String>) = synchronized(LOCK) { codeMail.addAll(keys); keys.forEach { file(Kind.MAIL, it).delete() } }
+
     /** Old copies go, and the oldest first while all of it is over [MOST_ALL]. */
     fun prune(now: Long) = synchronized(LOCK) {
         val files = dir.listFiles().orEmpty().filter { it.isFile }.sortedByDescending { it.lastModified() }
@@ -74,6 +77,7 @@ class CardStore(private val dir: File) {
         /** One lock and one count for every store on the phone: the screens each make their own over the same folder. */
         private val LOCK = Any()
         private var cleared = 0
+        private val codeMail = HashSet<String>()
 
         fun at(filesDir: File) = CardStore(File(filesDir, DIR))
     }

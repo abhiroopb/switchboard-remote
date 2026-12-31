@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Walks the bottom row, Later, Handled by day and Working on in the preview build, with its invented data only.
+"""Walks the bottom row, the cards and their swipes, Errors, Later, Handled by day, Drafts and More in the preview build, dark and
+light, with its invented data only.
 
     python3 scripts/emulator_pages.py --apk app/build/outputs/apk/debug/app-debug.apk --out shots [--serial emulator-5554]
 
@@ -45,7 +46,7 @@ class Screen:
         """The places in the bottom row, from left to right."""
         foot = max((box(n)[3] for n in self.nodes), default=0)
         seen = {}
-        for name in [*ROW, "Working on", "Workers", "Nudges"]:
+        for name in [*ROW, "Workers", "Nudges"]:
             n = next((n for n in self.nodes if re.match(re.escape(name) + r"(\W|$)", n.get("content-desc") or "")
                       and "true" in (n.get("clickable"), n.get("selected")) and box(n)[3] > foot * 0.9), None)
             if n is not None:
@@ -116,14 +117,166 @@ def walk(shot, check) -> None:
     shot("handled-closed")
     check("Got it takes the day off", got_it())
 
-    check("Working on is in More", tap("More") and wait("Working on") is not None)
+    check("More has no Working on and no Nudges", tap("More") and (s := wait("Workers")) is not None and s.find("Drafts") is not None
+          and s.find("Working on") is None and s.find("Nudges") is None)
     shot("more")
-    check("Working on opens", tap("Working on") and wait("Jobs running") is not None)
-    shot("working")
-    check("what waits to start is there", scroll_to("Waiting to start") and tap("Waiting to start") and scroll_to("Show 8 more"))
-    shot("working-queue")
+    check("Drafts opens with what is written", tap("Drafts") and wait("Reply to Pat about the shed") is not None)
+    shot("drafts")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    check("Back from Working on goes to Today", on_today())
+    restart("")
+    check("Nudges is one line on Today, and it opens", scroll_to("Nudges handled 6 emails") and shot("nudges-line") is None and tap("Nudges handled 6 emails"))
+    time.sleep(2)
+    shot("nudges")
+    cards(shot, check)
+
+
+def restart(variant: str) -> Screen | None:
+    """The app again from the start, with this set of invented cards."""
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", f"run-as {PKG} sh -c 'mkdir -p files; echo {variant} > files/today-variant'")
+    adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+    return wait("Today", 40)
+
+
+def side(y: int, left: bool, ms: int = 260, mid=None) -> None:
+    """A sideways drag at this height. `mid` takes a picture while the finger is still down."""
+    a, b = (940, 140) if left else (140, 940)
+    if mid is None:
+        adb("shell", "input", "swipe", str(a), str(y), str(b), str(y), str(ms))
+    else:
+        run = subprocess.Popen(["adb", *SERIAL, "shell", "input", "swipe", str(a), str(y), str(b), str(y), "4000"])
+        time.sleep(2.2)
+        mid()
+        run.wait(timeout=30)
+    time.sleep(0.7)
+
+
+def row_y(words: str) -> int | None:
+    n = Screen().find(words)
+    return None if n is None else (box(n)[1] + box(n)[3]) // 2
+
+
+def gone(words: str, seconds: float = 8) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        s = Screen()
+        if s.nodes and s.find(words) is None:
+            return True
+    return False
+
+
+def says(s: Screen | None, words: str) -> bool:
+    return s is not None and any(words in ((n.get("text") or "") + " " + (n.get("content-desc") or "")) for n in s.nodes)
+
+
+def cards(shot, check) -> None:
+    """Build 40: Errors, both swipes on a row, both on an open card, what a tap says, the messy card, and a card with no laptop."""
+    lock, plan = "Lock the shed door controls", "Pick the watering plan for the north beds"
+    s = restart("forty")
+    check("Errors is at the top of To do", s is not None and (s := wait("Errors, 2")) is not None)
+    shot("errors-line")
+    check("it opens to its cards", tap("Errors, 2") and wait("The shed report didn't reach CoS") is not None)
+    shot("errors")
+    check("Try again takes one off", tap("Try again: The shed report didn't reach CoS") and gone("Try again: The shed report didn't reach CoS"))
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+
+    check("the row is there to swipe", scroll_to(lock))
+    y = row_y(lock)
+    if y is not None:
+        side(y, left=True, mid=lambda: shot("swipe-drop"))
+        check("left drops it, with Undo", (s := wait("Undo", 5)) is not None and s.find(lock) is None)
+        shot("dropped")
+        check("Undo brings it back", tap("Undo") and wait(lock) is not None)
+    y = row_y(lock)
+    if y is not None:
+        side(y, left=False, mid=lambda: shot("swipe-later"))
+        s = wait("Change", 5)
+        check("right saves it for later, with Change and Undo", s is not None and s.find("Undo") is not None and s.find(lock) is None)
+        shot("saved-for-later")
+        check("Undo brings that back too", tap("Undo") and wait(lock) is not None)
+
+    check("one by one opens the first card", tap("One by one") and (s := wait("Close")) is not None)
+    s = Screen()
+    place = next((n.get("text") for n in s.nodes if re.fullmatch(r"\d+ of \d+", n.get("text") or "")), None)
+    check("it shows its place", place is not None and place.startswith("1 of"), str(place))
+    shot("card-one")
+    check("no Back to inbox, and nobody waits for an answer", not says(s, "Back to inbox") and not says(s, "Back to the Inbox") and not says(s, "waiting for your answer"))
+    total = place.split(" of ")[1] if place else "0"
+    side(1100, left=True, mid=lambda: shot("card-between"))
+    check("left goes to the next card, and none was finished", wait(f"2 of {total}", 5) is not None)
+    shot("card-two")
+    side(1100, left=False)
+    check("right goes back", wait(f"1 of {total}", 5) is not None)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+
+    check("the step at the home computer opens", scroll_to(lock) and tap(lock) and (s := wait("Do it for me when I approve")) is not None)
+    shot("home-computer")
+    check("both ways are there, and its steps are a list", says(s, "Do it when I'm at my computer") and says(s, "2. "))
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    check("the long card opens", scroll_to(plan) and tap(plan) and (s := wait("Close")) is not None)
+    time.sleep(1.5)
+    shot("messy-top")
+    s = Screen()
+    check("its table is a table", says(s, "Water a week") and not says(s, "--- |") and not says(s, "| Best for"))
+    swipe()
+    shot("messy-middle")
+    check("its main choice is the main button", scroll_to("Pick Soak twice a week") or scroll_to("Soak twice a week"))
+    shot("messy-end")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+
+    label = "Print the return label for the garden chair"
+    check("the return label opens", scroll_to(label) and tap(label) and (s := wait("Try again")) is not None)
+    check("it has Later and Drop", scroll_to("Drop: take it off your list"))
+    shot("return-label")
+    if tap("Try again"):
+        s = wait("Sent to CoS. A worker is next in line.", 10)
+    check("the card says what happens next", s is not None and says(s, "A worker is next in line"))
+    shot("after-a-tap")
+
+    restart("offline")
+    time.sleep(3)
+    shot("offline-list")
+    check("with no laptop a card opens whole", scroll_to(plan) and tap(plan) and wait("Close") is not None and says(Screen(), "Water a week"))
+    shot("offline-card")
+
+    order = "Your order from Fern and Kettle"
+    restart("shown")
+    check("an email with a sign-in code opens", scroll_to(order) and tap(order) and wait("Close") is not None)
+    time.sleep(3)
+    s = Screen()
+    check("its words are all there", says(s, "QWJK-PLMN") and not says(s, "may hold a sign-in code"))
+    shot("email-with-a-code")          # a picture at all: the page no longer blocks one
+
+
+def look(shot, check) -> None:
+    """The changed pages once more in the light look."""
+    s = restart("forty")
+    check("light: Today", s is not None and wait("Errors, 1") is not None)
+    shot("light-today")
+    if tap("Errors, 1") and wait("Try again") is not None:
+        shot("light-errors")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    for words, name in (("Lock the shed door controls", "home-computer"), ("Pick the watering plan for the north beds", "messy"), ("Print the return label for the garden chair", "return-label")):
+        check("light: " + name, scroll_to(words) and tap(words) and wait("Close") is not None)
+        time.sleep(1.5)
+        shot("light-" + name)
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1)
+    y = row_y("Print the return label for the garden chair")
+    if y is not None:
+        side(y, left=False, mid=lambda: shot("light-swipe-later"))
+        tap("Undo", 5)
+    tap("Later")
+    time.sleep(2)
+    shot("light-later")
+    tap("More")
+    if tap("Drafts") and wait("Reply to Pat about the shed") is not None:
+        shot("light-drafts")
 
 
 def on_today() -> bool:
@@ -202,6 +355,8 @@ def main() -> int:
     adb("shell", "cmd", "uimode", "night", "yes")
     try:
         walk(shot, check)
+        adb("shell", "cmd", "uimode", "night", "no")
+        look(shot, check)
     except (subprocess.TimeoutExpired, ElementTree.ParseError, ValueError) as e:
         check("the walk finished", False, str(e)[:200])
     check("no crash", PKG not in adb("logcat", "-d", "-b", "crash"))

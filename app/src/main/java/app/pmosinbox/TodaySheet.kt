@@ -555,6 +555,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
             wholeFace[i.key] = CardAnswers.face(i.json)
             null
         }
+        val ticket = tab.keeper.ticket()
         Thread {
             fun card(path: String) = try { host.api.getJson(path, timeoutS = 20).optJSONObject("card")?.takeIf { it.optString("key") == i.key } } catch (e: Exception) { null }
             // Only Today checks whether a draft can be shown. Other Inbox cards still get their refusal reason first.
@@ -564,7 +565,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
                 ?.takeIf { draft || i.options.isEmpty() || it.optString("version") == i.version }
             host.runOnUiThread {
                 val refs = got?.let(TodayApi::draftRefs).orEmpty()
-                if (got != null && refs == i.draftRefs && got.optString("version") == i.version) tab.keeper.put(i, got)
+                if (got != null && refs == i.draftRefs && got.optString("version") == i.version) tab.keeper.put(i, got, ticket)
                 val loaded = if (request != null) {
                     // Draft words must describe the same choices as the still-visible list buttons.
                     if (!draftDetails.finish(request, got, got?.optString("version"), refs)) return@runOnUiThread

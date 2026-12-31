@@ -30,7 +30,7 @@
         </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
-        <!-- "Open the Gmail app's inbox" shows only when Gmail is installed. An email's web address never goes to it (GmailSite). -->
+        <!-- "Open in Gmail" goes to the Gmail app by name (GmailSite). -->
         <package android:name="com.google.android.gm" />
         <!-- A web link opens in its own app first (AppLinks). -->
         <package android:name="com.dropbox.android" />
@@ -120,7 +120,7 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
-        <!-- 2.0.0: one whole message, and the drafts waiting for him. Both block screenshots while they may hold a code. -->
+        <!-- 2.0.0: one whole message, and the drafts waiting for him. -->
         <activity
             android:name=".MailActivity"
             android:exported="false"

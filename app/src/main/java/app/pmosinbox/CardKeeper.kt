@@ -30,10 +30,13 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
     /** What must still be the same for a kept copy to be this card: what it shows, and which drafts it carries. */
     private fun face(i: TodayItem) = CardAnswers.face(i.json) + "\n" + i.draftRefs.joinToString(",")
 
-    /** One the open card fetched for itself. */
-    fun put(i: TodayItem, card: JSONObject) {
+    /** Taken before the open card asks for itself, and given back with the answer. */
+    fun ticket(): Int = store.ticket()
+
+    /** One the open card fetched for itself. An answer from before a Forget is dropped. */
+    fun put(i: TodayItem, card: JSONObject, ticket: Int) {
         if (!i.keeps || card.has("code")) return
-        val ticket = store.ticket()
+        if (store.ticket() != ticket) return
         val c = Copy(i.version, face(i), card, System.currentTimeMillis())
         here[i.key] = c
         WORK.execute { save(i.key, c, ticket) }
@@ -41,8 +44,11 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
 
     /** A new list. `fresh`: straight from the laptop, so what is missing can be asked for. */
     fun follow(items: List<TodayItem>, fresh: Boolean) {
-        val codes = items.filter { it.json.has("code") }.map { it.key }
-        if (codes.isNotEmpty()) { codes.forEach { here.remove(it) }; WORK.execute { codes.forEach { store.drop(CardStore.Kind.CARD, it) } } }
+        val codes = items.filter { !it.keeps }
+        if (codes.isNotEmpty()) {
+            codes.forEach { here.remove(it.key) }
+            WORK.execute { codes.forEach { store.drop(CardStore.Kind.CARD, it.key) }; store.neverMail(codes.map { it.message }.filter { it.isNotEmpty() }) }
+        }
         if (here.size > MOST) here.keys.retainAll(items.map { it.key }.toSet())
         if (busy) { next = items to fresh; return }
         run(items, fresh)
@@ -51,7 +57,7 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
     private fun run(items: List<TodayItem>, fresh: Boolean) {
         val now = System.currentTimeMillis()
         val want = items.filter { it.lite && it.keeps && card(it) == null && tried[it.key]?.let { (v, at) -> v == it.version && now - at < AGAIN_MS } != true }
-        val mails = items.filter { it.message.isNotEmpty() && it.row.tier != TodayLogic.Tier.HANDLED }.map { it.message }.distinct().take(MAILS)
+        val mails = items.filter { it.keeps && it.message.isNotEmpty() && it.row.tier != TodayLogic.Tier.HANDLED }.map { it.message }.distinct().take(MAILS)
         val pictures = items.flatMap { it.media }.map { it.thumb }.filter { it.isNotEmpty() }.distinct().take(PICTURES)
         if (want.isEmpty() && (!fresh || mails.all { it in seen } && pictures.all { it in seen })) return
         val faces = want.associate { it.key to face(it) }

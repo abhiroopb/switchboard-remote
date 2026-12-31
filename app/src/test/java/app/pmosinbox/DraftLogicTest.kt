@@ -64,9 +64,12 @@ class DraftLogicTest {
         val mail = File(dir, "MailActivity.kt").readText()
         val drafts = File(dir, "DraftsActivity.kt").readText()
         for (text in listOf(mail, drafts)) {
-            for (word in listOf("WebView", "Linkify", "Html.", "BitmapFactory", "ACTION_SEND", "/send", "mailto:", "setDraft(", "openFileOutput"))
+            for (word in listOf("WebView", "Linkify", "Html.", "BitmapFactory", "ACTION_SEND", "/send", "mailto:", "openFileOutput"))
                 assertFalse(word, text.contains(word))
         }
+        assertFalse(mail.contains("setDraft("))
+        assertEquals("only words he typed elsewhere and never sent, dropped and brought back", 2, Regex("setDraft\\(").findAll(drafts).count())
+        assertEquals(2, Regex("prefs\\.setDraft\\(u\\.key,").findAll(drafts).count())
         assertTrue(mail.contains("TextClassifier.NO_OP") && mail.contains("autoLinkMask = 0"))
         val manifest = File("src/main/AndroidManifest.xml").readText()
         for (name in listOf(".MailActivity", ".DraftsActivity"))
