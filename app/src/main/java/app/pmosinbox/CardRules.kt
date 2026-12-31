@@ -79,11 +79,13 @@ object CardRules {
     // --- errors -------------------------------------------------------------------------------------------------------------
 
     /** One thing that didn't go through: the laptop's own, or one the phone still holds (`held`, its Outbox id). */
-    data class Fault(val key: String, val title: String, val what: String, val at: Long, val retry: Boolean, val drop: Boolean, val opens: String = "", val held: String = "")
+    data class Fault(val key: String, val title: String, val what: String, val at: Long, val retry: Boolean, val drop: Boolean, val opens: String = "", val held: String = "",
+                     /** The laptop's row as he saw it, sent back as it is. */
+                     val version: String = "")
 
     fun faults(json: JSONObject): List<Fault> = TodayApi.list(json.optJSONArray("errors")).map { e ->
         Fault(e.optString("key"), e.optString("title").trim().ifBlank { "Something didn't go through" }, e.optString("what").trim(), TodayApi.time(e.optString("at")),
-            e.optBoolean("retry"), e.optBoolean("drop"), e.optString("opens"))
+            e.optBoolean("retry"), e.optBoolean("drop"), e.optString("opens"), version = e.optString("version"))
     }.filter { it.key.isNotEmpty() }.distinctBy { it.key }
 
     /** An answer waiting this long for the laptop counts as held. A tap that is on its way never flashes an error. */

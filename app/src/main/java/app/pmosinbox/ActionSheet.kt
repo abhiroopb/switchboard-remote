@@ -225,6 +225,9 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
                         code !in 200..299 -> no(said.ifBlank { "Not done (HTTP $code)." })
                         undo.id.isNotEmpty() -> LockedActivity.tell(said.ifBlank { "Done: ${b.label}." }, undo.label.take(24), 8000) {
                             (here() ?: this).run(i, undo, "", undoing = true, receipt = TodayApi.receipt(json)) }
+                        // "Do it when I'm at my computer" is a Later, so its Undo is Later's own.
+                        !undoing && json.optString("undo_label").isNotEmpty() && TodayApi.receipt(json).isNotEmpty() ->
+                            LockedActivity.tell(said.ifBlank { "Done: ${b.label}." }, undo.label.take(24), 8000) { (here() ?: this).undoDay(i, TodayApi.receipt(json)) }
                         else -> LockedActivity.tell(said.ifBlank { "Done: ${b.label}." })
                     }
                     if (code in 200..299) {

@@ -710,17 +710,33 @@ class TodayTab(private val host: MainActivity) : Tab {
 
     private fun postError(f: CardRules.Fault, what: String) {
         say(f, if (what == "retry") "Trying again…" else "Dropping it…")
-        val body = JSONObject().put("id", f.key).put("do", what).put("client_id", newId())
+        val tap = CardAnswers.now(host)
+        val body = JSONObject().put("id", f.key).put("do", what).put("version", f.version).put("client_id", newId())
         Thread {
-            val (code, json) = try { host.api.postJson(TodayApi.ERROR, body, timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
+            val (code, json) = try { host.api.postJson(TodayApi.ERROR, CardAnswers.timed(host, TodayApi.ERROR, body, tap), timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
             host.runOnUiThread {
                 if (host.isDestroyed) return@runOnUiThread
                 val now = CardRules.now(json.optJSONObject("now"))?.line ?: TodayApi.said(json)
                 if (code in 200..299) {
-                    if (what == "drop") { errorsGone.add(f.key); errorSays.remove(f.key); redraw(); if (errorsOpen) drawErrors() }
+                    if (what == "drop") {
+                        errorsGone.add(f.key); errorSays.remove(f.key); redraw(); if (errorsOpen) drawErrors()
+                        if (json.optString("undo_label").isNotEmpty() && f.opens.isNotEmpty())
+                            LockedActivity.tell(now.ifBlank { "Dropped." }, json.optString("undo_label").take(24), 8000) { undrop(f) }
+                    }
                     else say(f, now.ifBlank { "Trying again. It leaves this list when it goes through." })
                 } else say(f, if (code == 0) "The laptop didn't answer, so it may or may not be done. Look again in a moment." else now.ifBlank { "Not done (HTTP $code)." })
                 poller.now()
+            }
+        }.start()
+    }
+
+    private fun undrop(f: CardRules.Fault) {
+        Thread {
+            val (code, json) = try { host.api.postJson(TodayApi.BACK, JSONObject().put("id", f.opens).put("client_id", newId()), timeoutS = 30) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread {
+                if (code in 200..299) errorsGone.remove(f.key)
+                LockedActivity.tell(TodayApi.said(json).ifBlank { if (code in 200..299) "It's back." else "Not undone. Look for it in Handled." })
+                if (!host.isDestroyed) { redraw(); poller.now() }
             }
         }.start()
     }

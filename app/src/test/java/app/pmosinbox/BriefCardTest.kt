@@ -18,9 +18,9 @@ class BriefCardTest {
         assertEquals("Tests pass.", b.details)
     }
 
-    @Test fun bulletsTrimmedAndCapped() {
+    @Test fun bulletsTrimmedAndAllShown() {
         val b = BriefCard.of("T", "S", listOf(" a ", "", "b", "c", "d", "e"), " n ", "", "")!!
-        assertEquals(listOf("a", "b", "c", "d"), b.happened)
+        assertEquals(listOf("a", "b", "c", "d", "e"), b.happened)
         assertEquals("n", b.next)
         assertTrue(b.hasTop)
     }

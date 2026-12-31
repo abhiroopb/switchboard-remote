@@ -53,9 +53,6 @@ object BriefCard {
         val hasTop: Boolean get() = summary.isNotBlank() || happened.isNotEmpty() || next.isNotBlank() || verbatim.isNotBlank()
     }
 
-    /** At most this many "What happened" bullets are drawn, whatever arrives (the laptop sends at most four). */
-    const val HAPPENED_SHOWN = 4
-
     /** Section headings (and the Details fold) sit a clear step above the 16sp body (designer review, 1.9.1). */
     const val HEADING_SP = 18f
 
@@ -71,10 +68,10 @@ object BriefCard {
             o.optString("details"), o.optBoolean("shaped"))
     }
 
-    /** The fields tidied (blank bullets dropped, at most HAPPENED_SHOWN), or null when nothing is left. Pure. */
+    /** The fields tidied (blank bullets dropped, all the others kept), or null when nothing is left. Pure. */
     fun of(title: String, summary: String, happened: List<String>, next: String, verbatim: String, details: String,
            shaped: Boolean = false): Brief? {
-        val b = Brief(title.trim(), summary.trim(), happened.map { it.trim() }.filter { it.isNotEmpty() }.take(HAPPENED_SHOWN),
+        val b = Brief(title.trim(), summary.trim(), happened.map { it.trim() }.filter { it.isNotEmpty() },
             next.trim(), verbatim.trimEnd(), details.trim(), shaped)
         return if (b.title.isBlank() && !b.hasTop && b.details.isBlank()) null else b
     }

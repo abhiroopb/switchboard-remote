@@ -202,6 +202,19 @@ class CardRulesTest {
         assertEquals("another app's message keeps its own name", "msg:whatsapp:feed01", CardStore.one("msg:whatsapp:feed01"))
     }
 
+    @Test fun anErrorGoesBackWithTheVersionHeSaw() {
+        val f = CardRules.faults(JSONObject().put("errors", org.json.JSONArray().put(JSONObject().put("key", "e1").put("title", "T").put("version", "v7")))).single()
+        assertEquals("v7", f.version)
+        assertTrue(File("src/main/java/app/pmosinbox/TodayTab.kt").readText().contains(".put(\"version\", f.version)"))
+    }
+
+    @Test fun aCardThatWaitsForTheComputerNeedsNoDay() {
+        val i = TodayItem(card("tier" to "later", "put_off" to true, "waits_there" to true, "why" to "Waits until you're at your computer.", "list_heading" to "When you're at your computer"))
+        assertTrue(i.putOff)
+        assertEquals("When you're at your computer", i.heading)
+        assertEquals("Waits until you're at your computer.", i.row.why)
+    }
+
     @Test fun aLinkButtonSaysTheSiteItOpens() {
         fun shows(url: String, label: String) = TodayItem(card("main" to main("link", url, label))).main != null
         assertTrue(shows("https://www.chairs.example/returns/1", "Open return label (chairs.example)"))
@@ -225,7 +238,7 @@ class CardRulesTest {
     }
 
     @Test fun aDropAndALaterCarryWhenHeTapped() {
-        for (path in listOf(TodayApi.DROP, TodayApi.LATER))
+        for (path in listOf(TodayApi.DROP, TodayApi.LATER, TodayApi.ERROR))
             assertEquals(1_700_000_000_000L, AnswerLogic.times(path, AnswerLogic.Tap(1_700_000_000_000L, 5_000, 3), 6_000, 3)["tapped_at"])
     }
 
