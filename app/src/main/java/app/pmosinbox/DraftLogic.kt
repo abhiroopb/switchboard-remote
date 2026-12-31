@@ -106,8 +106,12 @@ object DraftLogic {
                      val canSend: Boolean = false,
                      /** What he should know before the words: who is left out, or that a newer message came. */
                      val note: String = "",
-                     /** One of his own Gmail drafts. */
-                     val gmail: Boolean = false)
+                     /** One of his own Gmail drafts: read here, changed and sent in Gmail. */
+                     val gmail: Boolean = false,
+                     /** Names of what is attached. */
+                     val files: List<String> = emptyList(),
+                     /** Its address on Gmail, "" when the laptop named no message. */
+                     val link: String = "")
 
     fun parse(j: JSONObject): List<Draft> {
         val a = j.optJSONArray("drafts") ?: return emptyList()
@@ -120,7 +124,11 @@ object DraftLogic {
         MailLogic.plain(d.optString("cc")), MailLogic.plain(d.optString("bcc")), MailLogic.plain(d.optString("subject")),
         MailLogic.plain(d.optString("body")), MailLogic.plain(d.optString("hidden")), d.optBoolean("changed"), d.optBoolean("yours_to_send"),
         MailLogic.strings(d, "missing"), d.optString("fingerprint"), WorkersLogic.instant(d.optString("at").ifBlank { d.optString("parked_at") })?.toEpochMilli() ?: 0L,
-        d.optBoolean("can_send"), MailLogic.plain(d.optString("note")), d.optString("kind") == "gmail")
+        d.optBoolean("can_send"), MailLogic.plain(d.optString("note")), d.optString("kind") == "gmail",
+        MailLogic.strings(d, "files"), link(d.optJSONObject("gmail")?.optString("message").orEmpty()))
+
+    private val GMAIL_ID = Regex("^[0-9a-f]{8,32}$")
+    fun link(message: String): String = if (GMAIL_ID.matches(message)) "https://mail.google.com/mail/u/0/#drafts?compose=$message" else ""
 
     /** Every field a send would use, one per line, so he checks the address before the words. */
     fun fields(d: Draft): List<Pair<String, String>> = listOf(
@@ -134,7 +142,8 @@ object DraftLogic {
         },
         "Cc" to d.cc, "Bcc" to d.bcc,
         "From" to d.account.ifBlank { "Account not named yet" },
-        "Subject" to d.subject).filter { it.second.isNotBlank() }
+        "Subject" to d.subject,
+        "Attached" to d.files.joinToString(", ")).filter { it.second.isNotBlank() }
 
     /** The line under the title on a closed row. */
     fun under(d: Draft): String = listOf(
@@ -145,7 +154,7 @@ object DraftLogic {
     /** Where words he typed and didn't send stand, by the box they are in. */
     fun where(key: String): String = if (key.startsWith("cos")) "To CoS" else "To a worker"
 
-    fun canChange(d: Draft): Boolean = d.hidden.isBlank() && d.fingerprint.isNotBlank()
+    fun canChange(d: Draft): Boolean = !d.gmail && d.hidden.isBlank() && d.fingerprint.isNotBlank()
 
     /** The words of each write. Each carries the fingerprint of the draft he read, so it never lands on a newer one. */
     fun change(d: Draft, text: String) = mapOf("id" to d.id, "do" to "change", "text" to text, "fingerprint" to d.fingerprint)

@@ -236,12 +236,12 @@ class InboxTab(private val host: MainActivity) : Tab {
         if (v.isEmpty() || (v == savedVersion && now - savedAt < 60_000)) return
         savedVersion = v
         savedAt = now
-        val text = InboxCache.encode(now, json.toString())
+        val raw = json.toString()
         val dir = host.filesDir
         SAVER.execute {
             try {
                 val tmp = java.io.File(dir, InboxCache.FILE + ".tmp")
-                tmp.writeText(text)
+                tmp.writeText(InboxCache.encode(now, CardRules.kept(raw)))     // a card with a code is never in a file
                 val file = java.io.File(dir, InboxCache.FILE)
                 if (!host.prefs.paired || !tmp.renameTo(file)) tmp.delete()
                 // A Forget or revoke between the check and the rename: look again (security review, rt-8bb0f835075c).

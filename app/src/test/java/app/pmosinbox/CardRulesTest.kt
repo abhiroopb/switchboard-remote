@@ -56,6 +56,21 @@ class CardRulesTest {
         assertEquals("nothing here can approve or send", setOf("NONE", "DROP", "LATER", "GOT_IT"), CardRules.Swipe.entries.map { it.name }.toSet())
     }
 
+    @Test fun anAlertsLater3hIsThreeHoursAndNotADay() {
+        val tab = File("src/main/java/app/pmosinbox/TodayTab.kt").readText()
+        assertTrue(File("src/main/java/app/pmosinbox/InboxWatchService.kt").readText().contains("\"Later 3h\""))
+        assertTrue(tab.contains("n.action == \"later\" -> threeHours(item)"))
+        assertTrue(tab.substringAfter("private fun threeHours(").substringBefore("\n    }\n").contains("swipePost(item, \"later\")"))
+    }
+
+    @Test fun aCardThatAllowsNothingOnANewLaptopIsNotAnOldLaptopsCard() {
+        val quiet = card("tier" to "read")
+        assertFalse(TodayItem(quiet).knows)
+        assertTrue(TodayItem.says(card("can_drop" to true)))
+        assertTrue(TodayItem(quiet.put(TodayItem.KNOWS, true)).knows)
+        assertEquals(CardRules.Swipe.NONE, CardRules.left(TodayItem(quiet).knows, TodayItem(quiet).canDrop, read = true))
+    }
+
     @Test fun aSwipeShowsTheDayItSaves() {
         assertEquals("Fri Jan 1", CardRules.laterDay(JSONObject().put("label", "Fri Jan 1").put("date", "2027-01-01").put("heading", "Tomorrow"))?.label)
         assertNull(CardRules.laterDay(JSONObject().put("label", "Soon").put("date", "soon")))
@@ -163,7 +178,7 @@ class CardRulesTest {
         assertTrue(plain.keeps)
         assertEquals("t:1:v1", CardRules.known(listOf(plain, code)) { "v1" })
         assertEquals("one that isn't here is asked for without a version", "t:1:", CardRules.known(listOf(plain)) { null })
-        assertTrue(File("src/main/java/app/pmosinbox/CardKeeper.kt").readText().contains("if (!i.keeps || card.has(\"code\")) return"))
+        assertTrue(File("src/main/java/app/pmosinbox/CardKeeper.kt").readText().contains("if (!i.keeps || CardRules.coded(card)) return"))
     }
 
     @Test fun theEmailBehindACodeIsNeverSavedByAnyScreen() = store { s, _ ->
@@ -176,21 +191,81 @@ class CardRulesTest {
         assertNotNull(s.get(CardStore.Kind.MAIL, "msg:gmail:other", 6_000))
     }
 
-    @Test fun theKeptHandledPageHasNoRowWithACode() {
-        fun rows() = org.json.JSONArray().put(card("key" to "plain")).put(card("key" to "secret", "code" to JSONObject().put("value", "4821")))
-        val page = JSONObject().put("total", 2).put("items", rows()).put("groups", org.json.JSONArray().put(JSONObject().put("key", "day:x").put("items", rows())))
-        val kept = CardRules.kept(page)
+    @Test fun anEmailBehindACodeIsNotSavedUnderAnotherOfItsNames() = store { s, _ ->
+        s.put(CardStore.Kind.MAIL, "nudge:done-feed01", "", "{}", 5_000, s.ticket())
+        assertNotNull("one email, one copy", s.get(CardStore.Kind.MAIL, "msg:gmail:feed01", 6_000))
+        s.neverMail(listOf("msg:gmail:feed01"))
+        for (name in listOf("msg:gmail:feed01", "nudge:done-feed01", "nudge:feed01", "mail:feed01")) {
+            s.put(CardStore.Kind.MAIL, name, "", "{}", 6_000, s.ticket())
+            assertNull(name, s.get(CardStore.Kind.MAIL, name, 6_000))
+        }
+        assertEquals("another app's message keeps its own name", "msg:whatsapp:feed01", CardStore.one("msg:whatsapp:feed01"))
+    }
+
+    @Test fun aLinkButtonSaysTheSiteItOpens() {
+        fun shows(url: String, label: String) = TodayItem(card("main" to main("link", url, label))).main != null
+        assertTrue(shows("https://www.frontgate.example/returns/1", "Open return label (frontgate.example)"))
+        assertTrue(shows("/view?ref=plan.md", "Open the plan"))
+        assertFalse("another site", shows("https://evil.example/x", "Open return label (frontgate.example)"))
+        assertFalse(shows("https://frontgate.example.evil.example/x", "Open return label (frontgate.example)"))
+        assertFalse(shows("https://notfrontgate.example/x", "Open return label (frontgate.example)"))
+        assertFalse("not https", shows("http://frontgate.example/x", "Open (frontgate.example)"))
+        assertFalse(shows("https://frontgate.example@evil.example/x", "Open (frontgate.example)"))
+    }
+
+    @Test fun aGmailDraftIsOnlyReadHereAndOpensInGmail() {
+        val d = DraftLogic.one(JSONObject().put("id", "g1").put("kind", "gmail").put("fingerprint", "f").put("body", "Hi").put("files", org.json.JSONArray().put("plan.pdf"))
+            .put("gmail", JSONObject().put("message", "00000000000000d1")))
+        assertFalse(DraftLogic.canChange(d))
+        assertFalse(d.canSend)
+        assertEquals("https://mail.google.com/mail/u/0/#drafts?compose=00000000000000d1", d.link)
+        assertEquals(d.link, MailLogic.safeLink(d.link))
+        assertTrue(("Attached" to "plan.pdf") in DraftLogic.fields(d))
+        assertEquals("an id of another shape makes no address", "", DraftLogic.link("x/../evil"))
+    }
+
+    @Test fun aDropAndALaterCarryWhenHeTapped() {
+        for (path in listOf(TodayApi.DROP, TodayApi.LATER))
+            assertEquals(1_700_000_000_000L, AnswerLogic.times(path, AnswerLogic.Tap(1_700_000_000_000L, 5_000, 3), 6_000, 3)["tapped_at"])
+    }
+
+    @Test fun noKeptListHasACardWithACode() {
+        fun rows() = org.json.JSONArray().put(card("key" to "plain", "code" to JSONObject.NULL)).put(card("key" to "secret", "code" to JSONObject().put("kind", "device"), "body" to "Enter 4821"))
+        val page = JSONObject().put("tag", "t1").put("version", "v1").put("items", rows()).put("sections", JSONObject().put("needs", rows()))
+            .put("groups", org.json.JSONArray().put(JSONObject().put("key", "day:x").put("items", rows())))
+        val kept = JSONObject(CardRules.kept(page.toString()))
         assertFalse("4821" in kept.toString())
         assertEquals(1, kept.getJSONArray("items").length())
+        assertEquals(1, kept.getJSONObject("sections").getJSONArray("needs").length())
         assertEquals(1, kept.getJSONArray("groups").getJSONObject(0).getJSONArray("items").length())
-        assertEquals("what is on screen still has it", 2, page.getJSONArray("items").length())
+        assertFalse("the laptop must send the whole list next time", kept.has("tag") || kept.getString("version") == "v1")
+        val plain = JSONObject().put("tag", "t1").put("items", org.json.JSONArray().put(card("code" to JSONObject.NULL))).toString()
+        assertEquals("nothing left out, nothing changed", plain, CardRules.kept(plain))
+        for (f in listOf("TodayTab.kt", "InboxTab.kt", "HandledScreen.kt")) assertTrue(f, File("src/main/java/app/pmosinbox/$f").readText().contains("CardRules.kept("))
+    }
+
+    @Test fun anOrdinaryInboxCardWithAnEmptyCodeIsKept() {
+        assertTrue("the laptop sends code: null on every one", TodayItem(card("code" to JSONObject.NULL)).keeps)
+        assertFalse(TodayItem(card("code" to JSONObject())).keeps)
+    }
+
+    @Test fun tryAgainKnowsWhichCardItAnswers() {
+        fun held(path: String, card: String, body: JSONObject) = OutboxLogic.Item("abcdefgh1", "x", path, body, "T", "text", 0L, card = card)
+        assertEquals("k1", OutboxLogic.answers(held("/api/inbox/answer", "k1", JSONObject())))
+        assertEquals("k2", OutboxLogic.answers(held(TodayApi.ACTION, "", JSONObject().put("key", "k2").put("id", "k2"))))
+        assertEquals("a message to CoS answers no card", "", OutboxLogic.answers(held("/api/cos/send", "", JSONObject().put("id", "x"))))
+        for (f in listOf("DraftsActivity.kt", "TodayTab.kt")) File("src/main/java/app/pmosinbox/$f").readText().let {
+            assertTrue(f, it.contains("outbox.retryLive(")); assertFalse(f, it.contains("outbox.retry(")) }
     }
 
     @Test fun aPasswordHeTypesNeverWaitsOnThePhone() {
         for (t in listOf("The door code is 4471", "Password: correct horse", "Your PIN is 9034", "Password:\u00a0sunflower", "x".repeat(60_001))) assertTrue(t.take(40), TypedSecret.says(t))
         for (t in listOf("Password work for Fern and Kettle, note ab12cd34, 3 of 14 done", "Tell Sam yes, Friday at 12:30", "Use code SAVE20 at checkout")) assertFalse(t, TypedSecret.says(t))
         val sheet = File("src/main/java/app/pmosinbox/ActionSheet.kt").readText()
-        assertTrue(sheet.contains("TodayLogic.Away.HOLD -> if (!i.keeps || TypedSecret.says(text)) no("))
+        assertTrue(sheet.contains("TodayLogic.Away.HOLD -> if (i.asksCode || CardRules.coded(i.json) || TypedSecret.says(text)) no("))
+        assertEquals(listOf("Your PIN is 9034"), OutboxLogic.words(JSONObject().put("brief", "Your PIN is 9034").put("id", "x")))
+        for ((f, how) in listOf("Outbox.kt" to "OutboxLogic.words(body).any { TypedSecret.says(it) }", "Composer.kt" to "takeUnless(TypedSecret::says)"))
+            assertTrue(f, File("src/main/java/app/pmosinbox/$f").readText().contains(how))
         val began = System.nanoTime()
         for (h in listOf("password ".repeat(6_600), "key: ".repeat(12_000), "\n".repeat(60_000), "password\n".repeat(6_600))) TypedSecret.says(h)
         assertTrue("it grows with the length alone", (System.nanoTime() - began) / 1_000_000 < 4_000)

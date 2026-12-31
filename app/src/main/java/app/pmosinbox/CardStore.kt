@@ -19,12 +19,12 @@ class CardStore(private val dir: File) {
     enum class Kind(val mark: String) { CARD("c"), MAIL("m"), PICTURE("p"), LIST("l") }
 
     /** Taken before a request and given back with its answer: one asked for before a Forget is never saved after it. */
-    fun ticket(): Int = synchronized(LOCK) { cleared }
+    fun ticket(): Int = cleared      // no lock: it is asked for on the main thread, and put looks again inside it
 
     fun put(kind: Kind, key: String, version: String, bytes: ByteArray, now: Long, ticket: Int) {
         if (key.isEmpty() || version.contains('\n') || bytes.size > MOST_ONE) return
         synchronized(LOCK) {
-            if (ticket != cleared || kind == Kind.MAIL && key in codeMail) return
+            if (ticket != cleared || kind == Kind.MAIL && one(key) in codeMail) return
             val f = file(kind, key)
             val tmp = File(dir, f.name + ".tmp")
             try {
@@ -51,7 +51,7 @@ class CardStore(private val dir: File) {
     fun drop(kind: Kind, key: String) { synchronized(LOCK) { file(kind, key).delete() } }
 
     /** The emails behind cards that show or take a code: off the phone now, and never saved by any screen while the app runs. */
-    fun neverMail(keys: Collection<String>) = synchronized(LOCK) { codeMail.addAll(keys); keys.forEach { file(Kind.MAIL, it).delete() } }
+    fun neverMail(keys: Collection<String>) = synchronized(LOCK) { codeMail.addAll(keys.map(::one)); keys.forEach { file(Kind.MAIL, it).delete() } }
 
     /** Old copies go, and the oldest first while all of it is over [MOST_ALL]. */
     fun prune(now: Long) = synchronized(LOCK) {
@@ -66,7 +66,7 @@ class CardStore(private val dir: File) {
     fun clear() = synchronized(LOCK) { cleared++; dir.listFiles()?.forEach { it.delete() }; Unit }
 
     /** A key can hold anything, so its name on disk is a digest and never the key. */
-    private fun file(kind: Kind, key: String) = File(dir, kind.mark + "-" + MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })
+    private fun file(kind: Kind, key: String) = File(dir, kind.mark + "-" + MessageDigest.getInstance("SHA-256").digest((if (kind == Kind.MAIL) one(key) else key).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })
 
     companion object {
         const val DIR = "cards"
@@ -76,8 +76,12 @@ class CardStore(private val dir: File) {
         private const val NL = '\n'.code.toByte()
         /** One lock and one count for every store on the phone: the screens each make their own over the same folder. */
         private val LOCK = Any()
-        private var cleared = 0
+        @Volatile private var cleared = 0
         private val codeMail = HashSet<String>()
+
+        /** One email is one file, whichever page names it: "msg:gmail:1a2b", "nudge:done-1a2b" and "mail:1a2b". */
+        private val NAMES = Regex("^(?:msg:gmail:|nudge:(?:done-)?|mail:)(.+)$")
+        fun one(key: String): String = NAMES.find(key)?.let { "email:" + it.groupValues[1] } ?: key
 
         fun at(filesDir: File) = CardStore(File(filesDir, DIR))
     }

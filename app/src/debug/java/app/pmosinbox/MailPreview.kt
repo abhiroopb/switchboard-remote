@@ -88,7 +88,8 @@ object MailPreview {
             draft("p2", "Ask the library to extend a loan", "Reading List", "", "The library desk", "A longer loan",
                 "Hello,\n\nCould I keep the atlas for two more weeks?\n\nThanks,\nRobin"),
             draft("g1", "Ask about the north bed hose", "Garden Watering", "ines@garden.example", "Ines Invented", "The hose",
-                "Hi Ines,\n\nIs the long hose free this weekend?\n\nRobin").put("can_send", false))
+                "Hi Ines,\n\nIs the long hose free this weekend?\n\nRobin").put("can_send", false)
+                .put("files", JSONArray().put("hose-map.pdf")).put("gmail", JSONObject().put("draft", "r-1").put("message", "00000000000000d1").put("thread", "00000000000000d1")))
         return JSONObject().put("line", "Nothing is sent from this page.").put("drafts", JSONArray(all.filter { it.optString("id") !in dropped }))
     }
 

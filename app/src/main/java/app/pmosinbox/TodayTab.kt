@@ -259,7 +259,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         when {
             pick == AnswerLogic.Pick.WAITING -> host.snack(frame, AnswerLogic.pickLine(pick))
             pick != AnswerLogic.Pick.SEND -> { sheet.open(item); host.snack(frame, AnswerLogic.pickLine(pick)) }
-            n.action == "later" -> later(item)
+            n.action == "later" -> threeHours(item)     // the button on the alert says "Later 3h"
             option == null -> { sheet.open(item); host.snack(frame, "That option changed. Look again.") }
             else -> n.tap?.let { answer(item, option, it) }
         }
@@ -282,7 +282,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             if (still) listAt = TodayApi.time(last?.optString("stale_at").orEmpty()).takeIf { it > 0 } ?: listAt
             if (last != null && (savedOnly != still || was.isNotEmpty())) {
                 savedOnly = still
-                if (!still) { settle(); sweepDrafts() }
+                if (!still) { settle(); sweepDrafts(); keeper.follow(items, fresh = true) }
                 if (still || was.isNotEmpty() || !undim()) draw()
             } else { drawState(); FirstScreen.mark(list, "list saved=$savedOnly") }
             if (face == Face.HANDLED && handledFor.isEmpty()) handledFor = json.optString("version")
@@ -323,10 +323,15 @@ class TodayTab(private val host: MainActivity) : Tab {
         last = json
         DayPicker.again = TodayApi.list(json.optJSONArray("later_days")).map { DateLogic.Day(it.optString("label"), it.optString("date"), it.optString("tier"), it.optString("heading")) }
             .filter { it.label.isNotBlank() }
-        sent = TodayApi.list(json.optJSONArray("items")).map { TodayItem(it) }.filter { it.key.isNotEmpty() }
+        val rows = TodayApi.list(json.optJSONArray("items"))
+        // One card that names its choices means the laptop does so for all: a card without them then allows none.
+        if (rows.any(TodayItem::says)) rows.forEach { it.put(TodayItem.KNOWS, true) }
+        putOff.retainAll(rows.filter { it.optString("tier") != "later" }.map { it.optString("key") }.toSet())
+        sent = rows.map { TodayItem(it) }.filter { it.key.isNotEmpty() }
         items = setDate.placed(sent)
         MailBars.keep(items)
         errors = CardRules.faults(json)
+        if (!savedOnly) errorsGone.retainAll(errors.map { it.key }.toSet())      // the same one again later is a new one
         nudges = CardRules.nudgesLine(json.optJSONObject("nudges_line"))
         keeper.follow(items, fresh = !savedOnly)
         briefing = json.optJSONObject("briefing")?.let { TodayItem(it) }?.takeIf { it.key.isNotEmpty() }
@@ -350,7 +355,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     }
 
     /** Everything answered, held or put off from here, by any key it goes by. */
-    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys +
+    private fun gone(): Set<String> = answers.pending.keys + host.outbox.heldCards().keys + putOff +
         items.filter { ActionSheet.hides(it) }.map { it.key }
 
     /** What a tap just finished and the laptop's own Handled list doesn't have yet. */
@@ -413,17 +418,18 @@ class TodayTab(private val host: MainActivity) : Tab {
     fun beside(i: TodayItem): List<TodayItem> = when {
         i.briefing -> emptyList()
         i.row.tier == TodayLogic.Tier.HANDLED -> if (handledLazy.isInitialized()) handledLazy.value.order() else emptyList()
-        i.row.tier == TodayLogic.Tier.LATER || i.row.tier == TodayLogic.Tier.WORKING -> if (laterLazy.isInitialized()) laterLazy.value.order() else live(i.row.tier)
-        else -> live(i.row.tier)
+        i.row.tier == TodayLogic.Tier.LATER || i.row.tier == TodayLogic.Tier.WORKING ->
+            (if (laterLazy.isInitialized()) laterLazy.value.order() else emptyList()).takeIf { l -> l.any { it.key == i.key } } ?: live(i.row.tier, i.key)
+        else -> live(i.row.tier, i.key)      // while his answer to it is on its way too
     }
 
     /** When the list here was made, "" while it is live. */
     fun age(): String = if (savedOnly || away) CardRules.age(listAt, System.currentTimeMillis()) else ""
 
     /** What a section shows right now. */
-    fun live(tier: TodayLogic.Tier): List<TodayItem> {
+    fun live(tier: TodayLogic.Tier, with: String = ""): List<TodayItem> {
         val by = items.associateBy { it.key }
-        return TodayLogic.section(items.map { it.row }, tier, gone()).mapNotNull { by[it.key] }
+        return TodayLogic.section(items.map { it.row }, tier, gone() - with).mapNotNull { by[it.key] }
     }
 
     /** His steps, in the order One by one goes through them. */
@@ -693,21 +699,8 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Try again. One the phone holds for a card goes only when the laptop still has the card as he saw it: it was an answer to that. */
     private fun retry(f: CardRules.Fault) {
         if (f.held.isEmpty()) { postError(f, "retry"); return }
-        val it = host.outbox.all().firstOrNull { i -> i.id == f.held } ?: return
         say(f, "Trying the laptop…")
-        val version = it.body.optString("version")
-        if (it.card.isEmpty() || version.isEmpty()) { if (!host.outbox.retry(it.id)) say(f, "It is sending right now, or too old to send."); return }
-        Thread {
-            val now: Any = try { host.api.getJson(TodayApi.item(it.card), timeoutS = 20).optJSONObject("card") ?: JSONObject() } catch (e: Api.Failed) { e } catch (e: Exception) { 0 }
-            host.runOnUiThread {
-                if (host.isDestroyed) return@runOnUiThread
-                when {
-                    now is JSONObject && now.optString("version") == version -> if (!host.outbox.retry(it.id)) say(f, "It is sending right now, or too old to send.")
-                    now is JSONObject || now is Api.Failed && now.code in setOf(404, 409, 410) -> say(f, "The card changed or closed since, so nothing was sent. Open the card to answer it as it is now, or drop this.")
-                    else -> say(f, "The laptop didn't answer. Nothing was sent.")
-                }
-            }
-        }.start()
+        host.outbox.retryLive(host.api, f.held) { why -> if (!host.isDestroyed) { if (why.isNotEmpty()) say(f, why) else { errorSays.remove(f.key); if (errorsOpen) drawErrors() } } }
     }
 
     private fun dropError(f: CardRules.Fault) {
@@ -1011,7 +1004,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** One of the card's own actions (Done, Do it for me, Not needed). */
     fun action(item: TodayItem, a: JSONObject, tap: AnswerLogic.Tap) {
         val id = a.optString("id")
-        if (id == "snooze" || id == "later_v7") { sheet.later(item, frame); return }
+        if (id == "snooze" || id == "later_v7") { if (item.canLater) sheet.later(item, frame) else threeHours(item); return }
         answers.send(item.json, JSONObject().put("action", id),
             InboxTabs.sendLine(id, a.optString("label"), item.title.take(90), item.kind, item.json.optString("workstream_name")),
             "/api/inbox/act", tap = tap)
@@ -1051,7 +1044,39 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Left on a row, or Drop on an open card: off his list, with 4 seconds of Undo before anything goes to the laptop. It is never an
      *  answer: a worker that waits hears "dropped, don't do it" from the laptop (contract, "Drop"). */
     fun drop(item: TodayItem) {
-        if (!answers.send(item.json, item.clearBody(), "Dropped: ${item.title.take(80)}", TodayApi.DROP)) draw()
+        if (!answers.send(item.json, item.clearBody(), "Dropped: ${item.title.take(80)}", TodayApi.DROP,
+                // One that was settled already comes back with no Undo, and the laptop says so.
+                said = { if (it.optString("undo_label").isEmpty() && TodayApi.said(it).isNotBlank()) host.snack(frame, TodayApi.said(it)) })) draw()
+    }
+
+    private val putOff = HashSet<String>()
+
+    /** Off the page for 3 hours, as an alert's "Later 3h" says, and a card's own Snooze on a laptop with no days to pick. */
+    private fun threeHours(item: TodayItem) {
+        if (answers.waiting(item.key)) { host.snack(frame, AnswerLogic.pickLine(AnswerLogic.Pick.WAITING)); return }
+        putOff.add(item.key)
+        sheet.answered(item.key)
+        draw()
+        swipePost(item, "later") { code, json ->
+            if (code !in 200..299) {
+                putOff.remove(item.key)
+                draw()
+                host.snack(frame, TodayApi.said(json).ifBlank { if (code == 0) "Could not reach the laptop. It is still here." else "That one changed. Look again." })
+            } else host.snackAction(frame, TodayApi.said(json).ifBlank { "Back in 3 hours, with a new notification." }, "Undo", 6000) {
+                swipePost(item, "undo") { c, _ ->
+                    if (c in 200..299) { putOff.remove(item.key); sheet.undone(item.key); draw() }
+                    else host.snack(frame, if (c == 0) "Could not reach the laptop to undo." else "Could not undo: that one changed.")
+                }
+            }
+        }
+    }
+
+    private fun swipePost(item: TodayItem, action: String, then: (Int, JSONObject) -> Unit) {
+        val body = JSONObject().put("key", item.key).put("version", item.version).put("action", action)
+        Thread {
+            val (code, json) = try { host.api.postJson("/api/inbox/swipe", body, timeoutS = 20) } catch (e: Exception) { 0 to JSONObject() }
+            host.runOnUiThread { then(code, json); poller.now() }
+        }.start()
     }
 
     /** Right on a row: saved for the day the laptop named, and the line that says so has Change and Undo. */
@@ -1104,12 +1129,12 @@ class TodayTab(private val host: MainActivity) : Tab {
         if (v.isEmpty() || (v == savedVersion && now - savedAt < 60_000)) return
         savedVersion = v
         savedAt = now
-        val text = InboxCache.encode(now, json.toString())
+        val raw = json.toString()
         val dir = host.filesDir
         SAVER.execute {
             try {
                 val tmp = java.io.File(dir, TodayApi.FILE + ".tmp")
-                tmp.writeText(text)
+                tmp.writeText(InboxCache.encode(now, CardRules.kept(raw)))     // a card with a code is never in a file
                 val file = java.io.File(dir, TodayApi.FILE)
                 if (!host.prefs.paired || !tmp.renameTo(file)) tmp.delete()
                 if (!host.prefs.paired) file.delete()   // a Forget between the check and the rename

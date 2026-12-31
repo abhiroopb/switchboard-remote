@@ -9,11 +9,31 @@ import org.json.JSONObject
  * Pure logic, so it is unit-tested without Android.
  */
 object CardRules {
-    /** A Handled page as the phone may keep it: a row that shows or takes a code is left out, and comes with the next answer. */
-    fun kept(page: JSONObject): JSONObject = JSONObject(page.toString()).also { p ->
-        fun strip(o: JSONObject) { o.optJSONArray("items")?.let { a -> o.put("items", org.json.JSONArray((0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { !it.has("code") })) } }
-        strip(p)
-        TodayApi.list(p.optJSONArray("groups")).forEach(::strip)
+    /** Whether a card shows or takes a code. The laptop sends `"code": null` on every ordinary Inbox card, so having the name is not enough. */
+    fun coded(card: JSONObject): Boolean = !card.isNull("code")
+
+    /** Any list as the phone may keep it: a card that shows or takes a code is left out, wherever it stands in it. A list with one left
+     *  out loses its tag and its version's match, so the laptop never answers "unchanged" about a list the phone holds only part of. */
+    fun kept(raw: String): String {
+        if ("\"code\"" !in raw) return raw
+        val page = JSONObject(raw)
+        var cut = false
+        fun walk(v: Any?) {
+            when (v) {
+                is JSONObject -> v.keys().asSequence().toList().forEach { walk(v.opt(it)) }
+                is org.json.JSONArray -> {
+                    for (i in v.length() - 1 downTo 0) {
+                        val x = v.opt(i)
+                        if (x is JSONObject && coded(x)) { v.remove(i); cut = true } else walk(x)
+                    }
+                }
+            }
+        }
+        walk(page)
+        if (!cut) return raw
+        page.remove("tag")
+        if (page.optString("version").isNotEmpty()) page.put("version", page.optString("version") + "~")
+        return page.toString()
     }
 
     /** The one filled button: which of the card's own choices it is, and exactly what it says. */
@@ -21,8 +41,18 @@ object CardRules {
     private val BY = setOf("option", "action", "button", "link", "clear")
 
     fun main(o: JSONObject?): Main? {
-        val m = Main(o?.optString("by").orEmpty(), o?.optString("id").orEmpty(), o?.optString("label").orEmpty().trim().take(60))
+        val m = Main(o?.optString("by").orEmpty(), o?.optString("id").orEmpty(), o?.optString("label").orEmpty().trim().take(90))
         return if (m.by in BY && m.id.isNotBlank() && m.label.isNotEmpty() && (m.by != "clear" || m.id == "clear")) m else null
+    }
+
+    /** A link the card doesn't list opens only when it is one of the laptop's own pages, or its label ends with the site it goes to:
+     *  "Open return label (frontgate.example)". */
+    fun saysWhere(m: Main): Boolean {
+        if (m.id.startsWith("/view?")) return true
+        val u = try { java.net.URI(m.id) } catch (e: Exception) { return false }
+        val host = u.host?.lowercase() ?: return false
+        val site = Regex("\\(([^()\\s]+)\\)$").find(m.label)?.groupValues?.get(1)?.lowercase() ?: return false
+        return u.scheme == "https" && u.userInfo == null && '.' in site && (host == site || host.endsWith(".$site"))
     }
 
     /** What a right swipe saves, named before it saves. */

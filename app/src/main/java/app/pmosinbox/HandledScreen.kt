@@ -143,7 +143,7 @@ class HandledScreen(private val host: MainActivity, private val tab: TodayTab) {
             var why = ""
             val again = HashMap<String, HandledDays.Open<TodayItem>>()
             val json: JSONObject? = try { host.api.getJson(path).also { page ->
-                if (whole) store.put(CardStore.Kind.LIST, "handled", "", CardRules.kept(page).toString(), System.currentTimeMillis(), ticket)
+                if (whole) store.put(CardStore.Kind.LIST, "handled", "", CardRules.kept(page.toString()), System.currentTimeMillis(), ticket)
                 val here = HandledDays.groups(page)?.let(HandledDays::keys).orEmpty()
                 val by = page.optInt("step", HandledDays.STEP).coerceIn(1, HandledDays.MOST)
                 for ((key, had) in want) if (key in here) again[key] = rowsOf(key, 0, HandledDays.again(had, by))

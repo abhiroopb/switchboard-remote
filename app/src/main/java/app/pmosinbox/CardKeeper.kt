@@ -35,7 +35,7 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
 
     /** One the open card fetched for itself. An answer from before a Forget is dropped. */
     fun put(i: TodayItem, card: JSONObject, ticket: Int) {
-        if (!i.keeps || card.has("code")) return
+        if (!i.keeps || CardRules.coded(card)) return
         if (store.ticket() != ticket) return
         val c = Copy(i.version, face(i), card, System.currentTimeMillis())
         here[i.key] = c
@@ -50,7 +50,8 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
             WORK.execute { codes.forEach { store.drop(CardStore.Kind.CARD, it.key) }; store.neverMail(codes.map { it.message }.filter { it.isNotEmpty() }) }
         }
         if (here.size > MOST) here.keys.retainAll(items.map { it.key }.toSet())
-        if (busy) { next = items to fresh; return }
+        // Handled's page and Today's list can both wait: neither takes the other's turn.
+        if (busy) { next = (items + next?.first.orEmpty()).distinctBy { it.key } to (fresh || next?.second == true); return }
         run(items, fresh)
     }
 
@@ -66,9 +67,10 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
         busy = true
         WORK.execute {
             val got = HashSet<String>()
+            val read = HashSet<String>()      // emails and pictures that are here, or that the laptop has not got
             fun take(i: TodayItem, card: JSONObject, at: Long, save: Boolean) {
                 // Choices of another version are never shown under this one, where a tap would pass as current.
-                if (card.has("code") || card.optBoolean("lite") || i.options.isNotEmpty() && card.optString("version") != i.version) return
+                if (CardRules.coded(card) || card.optBoolean("lite") || i.options.isNotEmpty() && card.optString("version") != i.version) return
                 val c = Copy(i.version, faces.getValue(i.key), card, at)
                 if (save) save(i.key, c, ticket)
                 got.add(i.key)
@@ -83,14 +85,14 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
                 if (fresh) {
                     val missing = want.filter { it.key !in got }
                     if (missing.isNotEmpty()) fetch(items, missing, have + got.associateWith { k -> want.first { it.key == k }.version }) { i, c -> take(i, c, System.currentTimeMillis(), save = true) }
-                    if (!saver()) { emails(mails, ticket); CardMedia.keepAll(host.api, store, pictures, ticket) }
+                    if (!saver()) { emails(mails, ticket, read); CardMedia.keepAll(host.api, store, pictures, ticket, read) }
                     if (System.currentTimeMillis() - pruned > 3600_000L) { pruned = System.currentTimeMillis(); store.prune(pruned) }
                 }
-            } catch (e: Api.Unpaired) {
+            } catch (e: Exception) {      // a bad answer only means the card is asked for when he opens it
             } finally {
                 host.runOnUiThread {
                     busy = false
-                    if (fresh) { want.filter { it.key !in got }.forEach { tried[it.key] = it.version to now }; seen.addAll(mails + pictures) }
+                    if (fresh) { want.filter { it.key !in got }.forEach { tried[it.key] = it.version to now }; seen.addAll(read) }
                     next?.let { (l, f) -> next = null; if (!host.isDestroyed) run(l, f) }
                 }
             }
@@ -116,11 +118,12 @@ class CardKeeper(private val host: MainActivity, private val came: (String) -> U
     }
 
     /** Emails behind the cards. One read already stays until it is opened, which reads it again. */
-    private fun emails(keys: List<String>, ticket: Int) {
+    private fun emails(keys: List<String>, ticket: Int, read: MutableSet<String>) {
         val now = System.currentTimeMillis()
-        for (k in keys) if (store.get(CardStore.Kind.MAIL, k, now) == null) try {
+        for (k in keys) if (store.get(CardStore.Kind.MAIL, k, now) != null) read.add(k) else try {
             store.put(CardStore.Kind.MAIL, k, "", host.api.getJson(MailLogic.path(k), 40).toString(), System.currentTimeMillis(), ticket)
-        } catch (e: Api.Failed) { } catch (e: java.io.IOException) { return }
+            read.add(k)
+        } catch (e: Api.Failed) { read.add(k) } catch (e: org.json.JSONException) { read.add(k) } catch (e: java.io.IOException) { return }
     }
 
     private fun save(key: String, c: Copy, ticket: Int) =

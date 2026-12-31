@@ -157,10 +157,11 @@ object CardMedia {
     private const val NEW_MS = 24 * 3600_000L
 
     /** Every picture of a new list that isn't on the phone yet (CardKeeper). Off the main thread. */
-    fun keepAll(api: Api, store: CardStore, paths: List<String>, ticket: Int) {
-        for (p in paths) if (store.get(CardStore.Kind.PICTURE, p, System.currentTimeMillis()) == null) try {
+    fun keepAll(api: Api, store: CardStore, paths: List<String>, ticket: Int, read: MutableSet<String>) {
+        for (p in paths) if (store.get(CardStore.Kind.PICTURE, p, System.currentTimeMillis()) != null) read.add(p) else try {
             store.put(CardStore.Kind.PICTURE, p, "", api.getBytes(p, THUMB_BYTES).second, System.currentTimeMillis(), ticket)
-        } catch (e: Api.Failed) { } catch (e: java.io.IOException) { return }
+            read.add(p)
+        } catch (e: Api.Failed) { read.add(p) } catch (e: java.io.IOException) { return }
     }
 
     private fun load(host: MainActivity, file: String, size: Int, into: ImageView) {

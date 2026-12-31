@@ -105,7 +105,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
             LockedActivity.tell(says, "Do it anyway", 10_000, go = yes)
             return
         }
-        a.track(com.google.android.material.dialog.MaterialAlertDialogBuilder(a).setTitle("That's after it's due").setMessage(says)
+        a.track(com.google.android.material.dialog.MaterialAlertDialogBuilder(a).setTitle("Save it for later anyway?").setMessage(says)
             .setPositiveButton("Do it anyway") { _, _ -> yes() }.setNegativeButton("Keep it here", null).create()).show()
     }
 
@@ -188,7 +188,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         fun away(asked: Boolean) {
             when (TodayLogic.away(typed = text.isNotEmpty(), asked = asked)) {
                 // Not a mask: this keeps a password he typed from waiting in a file on the phone.
-                TodayLogic.Away.HOLD -> if (!i.keeps || TypedSecret.says(text)) no(if (asked) "The laptop didn't answer, so it may or may not be done. Look again before you send it."
+                TodayLogic.Away.HOLD -> if (i.asksCode || CardRules.coded(i.json) || TypedSecret.says(text)) no(if (asked) "The laptop didn't answer, so it may or may not be done. Look again before you send it."
                     else "The laptop is out of reach, and words with a code or a password don't wait on the phone.", sure = !asked) else {
                     val why = outbox.hold("today", TodayApi.ACTION, body, "${b.label}: ${i.title.take(80)}", "text", tap = tap)
                     if (why != null) no(why) else { LockedActivity.tell(HELD); TapNow.say(i.json, CardRules.Now(HELD, "queued"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) }

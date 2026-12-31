@@ -63,6 +63,19 @@ class Composer(
     val view: LinearLayout = Ui.vbox(host)
     /** Hears each change of the words. */
     var onText: (() -> Unit)? = null
+    init { if (draftKey != null) boxes[this] = draftKey }
+
+    companion object {
+        private val boxes = java.util.WeakHashMap<Composer, String>()
+        private val dropped = HashSet<String>()
+        /** Drafts dropped the words of this box, or brought them back. A box made before still shows them until [reread]. Main thread. */
+        fun dropped(key: String, back: Boolean = false) { if (back) dropped.remove(key) else dropped.add(key) }
+        fun reread() {
+            boxes.entries.toList().forEach { (box, key) -> if (key in dropped) box.box.setText("") }
+            dropped.clear()
+        }
+    }
+
     private lateinit var sendButton: com.google.android.material.button.MaterialButton
 
     /** Send takes its color once there is something to send (2.0.0). Before that it is a quiet part of the box. */
@@ -91,7 +104,7 @@ class Composer(
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    if (draftKey != null) host.prefs.setDraft(draftKey, s?.toString() ?: "")
+                    if (draftKey != null) host.prefs.setDraft(draftKey, s?.toString().orEmpty().takeUnless(TypedSecret::says).orEmpty())     // a password stays in the box, never in a file
                     lightSend()
                 }
             })

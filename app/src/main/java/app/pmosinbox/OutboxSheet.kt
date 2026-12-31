@@ -117,7 +117,7 @@ class OutboxSheet(private val host: MainActivity) {
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 val ok = host.outbox.edit(item.id, box.text?.toString().orEmpty())
-                if (!ok) host.snack(list, if (box.text.isNullOrBlank()) "Empty: cancel it instead." else "It already went, or is sending now.")
+                if (!ok) host.snack(list, if (box.text.isNullOrBlank()) "Empty: cancel it instead." else if (TypedSecret.says(box.text.toString())) "Not saved. Words with a code or a password don't wait on the phone." else "It already went, or is sending now.")
             }
             .setNegativeButton("Back", null)
             .show())

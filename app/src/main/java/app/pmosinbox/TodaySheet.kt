@@ -834,9 +834,10 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
 
     /** Above any choice: the text here is short, or still on its way. */
     private fun cut(i: TodayItem, box: LinearLayout) {
-        if (!i.lite) return
         val failed = if (hasDraft(i)) draftDetails.failed else i.key in wholeFailed
-        box.addView(Ui.text(host, InboxCache.wholeLine(failed), 15f * scale, if (failed) skin.accent else quiet, bold = failed).apply {
+        if (!i.lite && !(hasDraft(i) && failed)) return
+        // The kept words of a draft stand under this, and never pass as the latest.
+        box.addView(Ui.text(host, if (i.lite) InboxCache.wholeLine(failed) else "The laptop couldn't confirm this draft, so this is the copy saved on the phone. Tap to try again.", 15f * scale, if (failed) skin.accent else quiet, bold = failed).apply {
             setPadding(0, Ui.dp(host, 8), 0, 0)
             if (failed) {
                 minHeight = Ui.touch(host); gravity = Gravity.CENTER_VERTICAL
@@ -851,7 +852,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
         val opts = i.options
         // The laptop names the one filled button. One from before that has the app's own pick.
         val named = i.main
-        val fill = if (i.knows) opts.indexOfFirst { named?.by == "option" && it.optString("letter") == named.id }
+        val fill = if (i.asksWho) -1 else if (i.knows) opts.indexOfFirst { named?.by == "option" && it.optString("letter") == named.id }
             else TodayLogic.filled(opts.map { it.optBoolean("lean") }, opts.map { it.optBoolean("default") })
         val lead0 = leadButton(i, tone)
         if (tab.refreshing && LiveRule.card(i.json)) foot.addView(Ui.text(host, LiveRule.LINE, 15f * scale, quiet), TodayLook.wide())

@@ -410,6 +410,7 @@ class MainActivity : LockedActivity() {
     }
 
     override fun onResume() {
+        Composer.reread()
         super.onResume()
         window.decorView.removeCallbacks(statusTick)
         window.decorView.postDelayed(statusTick, 30_000)

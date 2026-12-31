@@ -112,11 +112,14 @@ class DraftsActivity : LockedActivity() {
     override fun onStart() { super.onStart(); outbox.listen(moved) }
     override fun onStop() { outbox.unlisten(moved); super.onStop() }
 
+    /** The cards' titles from the last list, by key. Read off the main thread. */
+    private var titles: Map<String, String> = emptyMap()
+    private fun readTitles(): Map<String, String> = try { TodayApi.list(JSONObject(java.io.File(filesDir, TodayApi.FILE).readText().substringAfter('\n')).optJSONArray("items")).associate { it.optString("key") to TodayItem(it).title } }
+        catch (e: Exception) { emptyMap() }
+
     /** Read again at every load and every change: both live on this phone. */
     private fun readUnsent() {
         val now = System.currentTimeMillis()
-        val titles = try { TodayApi.list(JSONObject(java.io.File(filesDir, TodayApi.FILE).readText().substringAfter('\n')).optJSONArray("items")).associate { it.optString("key") to TodayItem(it).title } }
-            catch (e: Exception) { emptyMap() }
         val held = outbox.all().filter { it.waiting || it.state == OutboxLogic.NOT_SENT }.map { Unsent(it.title, it.text,
             OutboxLogic.stateLine(it, now) { at -> FilesLogic.shortTime(java.time.Instant.ofEpochMilli(at).toString(), now, java.util.TimeZone.getDefault()) },
             it.card, it.id, OutboxLogic.canRetry(it, now)) }
@@ -137,6 +140,8 @@ class DraftsActivity : LockedActivity() {
         if (unsent.isNotEmpty() && typing.isEmpty()) draw()
         val ticket = store.ticket()
         Thread {
+            val named = readTitles()
+            runOnUiThread { if (!isDestroyed && mine == seq && named != titles) { titles = named; readUnsent(); if (unsent.isNotEmpty() && typing.isEmpty()) draw() } }
             // The list from last time, at once and with no laptop.
             if (first) store.get(CardStore.Kind.LIST, "drafts", System.currentTimeMillis())?.let { k ->
                 val had = try { JSONObject(k.text) } catch (e: org.json.JSONException) { null }
@@ -211,14 +216,15 @@ class DraftsActivity : LockedActivity() {
             if (u.text.isNotBlank()) addView(MailActivity.plainText(this@DraftsActivity, pal, u.text).apply { setPadding(0, dp(12), 0, 0) })
             val row = TodayLook.Grid(context, dp(8))
             if (u.card.isNotEmpty()) row.addView(second("Open the card") { openCard(u.card) })
-            if (u.again) row.addView(second("Try again") { if (!outbox.retry(u.held)) say("It is sending right now, or too old to send.") })
+            if (u.again) row.addView(second("Try again") { outbox.retryLive(api, u.held) { why -> if (why.isNotEmpty() && !isDestroyed) say(why) } })
             row.addView(second("Drop") {
                 if (u.held.isNotEmpty()) { if (!outbox.cancel(u.held)) say("It is sending right now. Look again in a moment.") }
                 else {
                     val words = prefs.draft(u.key)
                     prefs.setDraft(u.key, "")
+                    Composer.dropped(u.key)
                     readUnsent(); draw()
-                    say("Dropped.", "Undo") { prefs.setDraft(u.key, words); readUnsent(); draw() }
+                    say("Dropped.", "Undo") { Composer.dropped(u.key, back = true); prefs.setDraft(u.key, words); readUnsent(); draw() }
                 }
             })
             addView(row, full(12))
@@ -271,8 +277,12 @@ class DraftsActivity : LockedActivity() {
             if (typing != "change") col.addView(MailActivity.plainText(this, pal, d.body).apply { setPadding(0, dp(14), 0, 0) })
         }
         if (typing.isNotEmpty()) { col.addView(editor(d), full(12)); return }
+        val dark = TodayLook.dark(this)
+        if (d.gmail) {
+            MailBar.gmailButton(this, d.link, dark, 1f) { say(it) }?.let { col.addView(it, full(16)) }
+            return
+        }
         if (d.canSend) {
-            val dark = TodayLook.dark(this)
             col.addView(TodayLook.button(this, "Review and send", TodayLook.main(TodayLook.side(dark), dark), filled = true, sp = 16f, minDp = 56) {
                 SendActivity.open(this, d.id)
             }, full(16))

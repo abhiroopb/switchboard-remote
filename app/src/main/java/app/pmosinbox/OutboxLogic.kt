@@ -189,6 +189,12 @@ object OutboxLogic {
      *  nothing runs twice, and the laptop checks the card again. */
     fun canRetry(item: Line, now: Long): Boolean = item.state == QUEUED || item.state == NOT_SENT && now - item.createdAt < HELD_MAX_MS
 
+    /** The words he typed that a body carries, whichever screen made it. */
+    fun words(body: org.json.JSONObject): List<String> = listOf("text", "brief", "note", "comment").map { body.optString(it) }.filter { it.isNotBlank() }
+
+    /** The card a held item answers, "" for a message that answers none. A typed ask on a card names it only in its body. */
+    fun answers(item: Item): String = item.card.ifEmpty { if (item.path.startsWith("/api/today/") || item.path in setOf("/api/inbox/answer", "/api/inbox/act")) item.body.optString("key").ifEmpty { item.body.optString("id") } else "" }
+
     /** Drops sent items after SENT_SHOWN_MS and "Not sent" ones after FLAGGED_KEPT_MS. */
     fun <T : Line> prune(items: List<T>, now: Long): List<T> = items.filter {
         when (it.state) {

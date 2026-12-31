@@ -89,13 +89,13 @@ class TodayItem(val json: JSONObject) {
      *  say, so a card without them has neither. */
     val laterDay: CardRules.LaterDay? = CardRules.laterDay(json.optJSONObject("later_day"))
     val canDrop: Boolean = json.optBoolean("can_drop")
-    val knows: Boolean = json.has("can_drop") || json.has("main") || json.has("later_day")
+    val knows: Boolean = json.optBoolean(KNOWS) || says(json)
     /** What is happening with it after his last tap. */
     val now: CardRules.Now? = CardRules.now(json.optJSONObject("now"))
     /** Why a step waits for the laptop's own keyboard, "" when an agent can do it or it isn't one. */
     val atComputer: String = json.optJSONObject("at_computer")?.optString("why").orEmpty().trim()
     /** It may be kept on the phone. One that shows or takes a code never is (security review). */
-    val keeps: Boolean = key.isNotEmpty() && version.isNotEmpty() && !json.has("code")
+    val keeps: Boolean = key.isNotEmpty() && version.isNotEmpty() && !CardRules.coded(json)
     /** He put it off, so its line says when he sees it again and not when it is due. */
     val putOff: Boolean = json.optBoolean("put_off")
     /** What the briefing may do comes from the laptop: without buttons of its own it has none. */
@@ -168,7 +168,7 @@ class TodayItem(val json: JSONObject) {
             "option" -> options.any { it.optString("letter") == m.id }
             "action" -> actions.any { it.optString("id") == m.id }
             "button" -> (buttons + bar).any { it.id == m.id && it.id != TodayLogic.ELSE }
-            "link" -> m.id == link || links.any { it.optString("url") == m.id }
+            "link" -> m.id == link || links.any { it.optString("url") == m.id } || CardRules.saysWhere(m)
             else -> row.tier == TodayLogic.Tier.READ
         }
     }
@@ -177,6 +177,9 @@ class TodayItem(val json: JSONObject) {
     val emoji: String = json.optString("emoji").ifBlank { EMOJI[json.optString("type")] ?: EMOJI[kind] ?: row.tier.emoji }
 
     companion object {
+        /** Set by the page on every card of a list in which one says what it allows. */
+        const val KNOWS = "_knows"
+        fun says(json: JSONObject): Boolean = json.has("can_drop") || json.has("main") || json.has("later_day")
         private val EMOJI = mapOf("shipping" to "📦", "order" to "🛍️", "receipt" to "🧾", "bill" to "🧾", "newsletter" to "🗞️",
             "calendar" to "📅", "travel" to "🧳", "trip" to "🧳", "message" to "✉️", "todo" to "☑️", "report" to "📄",
             "nudges-did" to "📬", "purchase" to "🛒", "question" to "💬", "alert" to "🔔")

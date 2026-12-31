@@ -68,6 +68,7 @@ class Outbox private constructor(private val app: Context) {
     fun hold(kind: String, path: String, body: JSONObject, title: String, field: String, jpegs: List<ByteArray> = emptyList(),
              card: String = "", tap: AnswerLogic.Tap? = null): String? {
         val id = body.optString("client_id")
+        if (OutboxLogic.words(body).any { TypedSecret.says(it) }) return SECRET
         if (path !in OutboxLogic.PATHS || !Regex("^[A-Za-z0-9_-]{8,64}$").matches(id)) return "This cannot wait for the laptop."
         if (jpegs.size > OutboxLogic.MAX_IMAGES) return "At most ${OutboxLogic.MAX_IMAGES} images can wait with one item."
         synchronized(this) {
@@ -99,7 +100,7 @@ class Outbox private constructor(private val app: Context) {
         synchronized(this) {
             val item = items.firstOrNull { it.id == id } ?: return false
             if (!item.editable) return false
-            val t = OutboxLogic.edited(item.textField, text) ?: return false
+            val t = OutboxLogic.edited(item.textField, text)?.takeIf { !TypedSecret.says(it) } ?: return false
             item.body.put(item.textField, t)
             save()
         }
@@ -131,6 +132,26 @@ class Outbox private constructor(private val app: Context) {
         changed()
         kick(force = true)
         return true
+    }
+
+    /** Try again by his tap, from Errors or Drafts. One that answers a card goes only when the laptop still has that card as he saw it.
+     *  `say` runs on the main thread with why nothing went, or "" when it is on its way. */
+    fun retryLive(api: Api, id: String, say: (String) -> Unit) {
+        val item = all().firstOrNull { it.id == id } ?: return say("It has gone already.")
+        fun go() = say(if (retry(id)) "" else "It is sending right now, or too old to send.")
+        val card = OutboxLogic.answers(item)
+        val version = item.body.optString("version")
+        if (card.isEmpty() || version.isEmpty()) return go()
+        Thread {
+            val now: Any = try { api.getJson(TodayApi.item(card), timeoutS = 20).optJSONObject("card") ?: JSONObject() } catch (e: Api.Failed) { e } catch (e: Exception) { 0 }
+            main.post {
+                when {
+                    now is JSONObject && now.optString("version") == version -> go()
+                    now is JSONObject || now is Api.Failed && now.code in setOf(404, 409, 410) -> say("The card changed or closed since, so nothing was sent. Open the card to answer it as it is now, or drop this.")
+                    else -> say("The laptop didn't answer. Nothing was sent.")
+                }
+            }
+        }.start()
     }
 
     /** Forget, a revoke from the laptop, and a pairing with another one: nothing held may go to a laptop this phone is no
@@ -327,6 +348,8 @@ class Outbox private constructor(private val app: Context) {
 
     companion object {
         private const val NOTIFY_ID = 4
+        /** True whether the laptop was never asked or its answer was lost. */
+        const val SECRET = "Not confirmed as sent. Words with a code or a password don't wait on the phone, so look again before you send them."
         private val RUNNER = Executors.newSingleThreadExecutor()
         @Volatile private var one: Outbox? = null
 
