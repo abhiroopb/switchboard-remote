@@ -66,19 +66,19 @@ object ListGroups {
 /**
  * The bottom bar. Abhi, Tue Dec 22 2026 3:05 PM MYT: "there was no longer a workers or Wmux tab. I use these least so that
  * is fine. I do not need them to be tabs, but perhaps they can live in a more menu". With New Today page off, the five
- * tabs of 1.9.x stand as they were. Later has a place of its own again, beside Working on (Abhi, Thu Dec 24 2026: "[Put]
- * later next to working on in the tabs list"), so the bar holds six (BottomBar).
+ * tabs of 1.9.x stand as they were. Later has Working on's place, and Working on is first in More (Abhi, Wed Dec 30 2026:
+ * "replace it with the later tab").
  */
 object BarPlan {
     const val MORE = 100   // a place in the bar that opens a sheet, never a tab
 
     fun ids(today: Boolean): List<Int> = with(MainActivity) {
-        if (today) listOf(TAB_INBOX, TAB_WORKING, TAB_LATER, TAB_HANDLED, TAB_COS, MORE)
+        if (today) listOf(TAB_INBOX, TAB_LATER, TAB_HANDLED, TAB_COS, MORE)
         else listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX)
     }
 
     /** What More opens, in order. Files and Settings are its last two rows. */
-    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_WORKERS, TAB_WMUX, TAB_NUDGES) }
+    val MORE_TABS: List<Int> = with(MainActivity) { listOf(TAB_WORKING, TAB_WORKERS, TAB_WMUX, TAB_NUDGES) }
 
     /** The size the labels take so the longest fits its place, in the unit `usual` and `longest` were measured in. One size
      *  for all of them, and never under `least`. */

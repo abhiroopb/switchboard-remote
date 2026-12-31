@@ -8,13 +8,11 @@ import android.widget.TextView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 
 /**
- * The bottom bar with room for six places (BarPlan). Material's own stops at five and throws on the next. Six are narrower,
- * so where the longest label doesn't fit its place, all of them take the same smaller size: no label is cut or wrapped, and
- * no place is dropped. Each is as wide as its share of the bar and as tall as the bar, so it stays over 48 dp to tap.
+ * The bottom bar (BarPlan). Where the longest label doesn't fit its place, all of them take the same smaller size: no label is
+ * cut or wrapped, and no place is dropped. Each is as wide as its share of the bar and as tall as the bar, so it stays over
+ * 48 dp to tap.
  */
 class BottomBar(context: Context) : BottomNavigationView(context) {
-
-    override fun getMaxItemCount(): Int = PLACES      // called while the parent is built, so it reads nothing of this class
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         fit(View.MeasureSpec.getSize(widthMeasureSpec))
@@ -37,7 +35,6 @@ class BottomBar(context: Context) : BottomNavigationView(context) {
     }
 
     companion object {
-        const val PLACES = 6
         /** Material draws these labels at 12 dp whatever the phone's text size, as the bar's height is fixed. */
         private const val USUAL_DP = 12f
         private const val LEAST_DP = 9f

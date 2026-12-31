@@ -8,11 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Working on, the second place in the bar (Switchboard 2.0.0, rt-cf19fb9d5169). Abhi, Thu Dec 24 2026: "Why is working on it
- * in the middle here? Can you add a tab (in more) for what's being worked on", then "Put working on in place of later".
- * First what he answered or asked for on an item, from the same live list as Today, then the bigger jobs running for him
- * (/api/workers, by plain name). Nothing here buzzes or counts in the badge. An item that finishes goes to Handled, and one
- * that stops goes back to To do and says why: the laptop moves both (item_work.py). Workers stays the technical view.
+ * Working on, first in More (Abhi, Wed Dec 30 2026: "replace it with the later tab"). First what he answered or asked for on an
+ * item, from the same live list as Today, then every job on the laptop's worker list by where it stands (WorkingLogic). Nothing
+ * here buzzes or counts in the badge. An item that finishes goes to Handled, and one that stops goes back to To do and says
+ * why: the laptop moves both (item_work.py). Workers stays the technical view.
  */
 class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
 
@@ -21,7 +20,9 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
     val view = SwipeRefreshLayout(host).apply { addView(scroller); setColorSchemeColors(Palette(host).accent); setOnRefreshListener { tab.refresh() } }
 
     /** The jobs running now, in memory only and only for the laptop they came from. Null until the first answer. */
-    private var jobs: List<JSONObject>? = null
+    private var jobs: List<WorkingLogic.Group>? = null
+    /** How many rows of a long group he has asked for, by its name. */
+    private val shown = HashMap<String, Int>()
     private var from: String? = null
     private var problem = false
     private var asked = 0
@@ -52,7 +53,7 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
                 if (mine != asked || host.isFinishing || host.isDestroyed) return@runOnUiThread
                 val running = got?.optJSONArray("running")   // missing while the laptop hasn't made its list, so it isn't "none" (code review)
                 problem = running == null
-                if (running != null) jobs = TodayApi.list(running).filter { !it.optBoolean("dismissed") }
+                if (running != null) jobs = WorkingLogic.groups(got)
                 draw()
                 view.postDelayed(again, EVERY)
             }
@@ -65,29 +66,34 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
         val tone = TodayLook.tone(TodayLogic.Tier.WORKING, TodayLook.dark(host))
         val now = System.currentTimeMillis()
         val items = tab.live(TodayLogic.Tier.WORKING)
-        val (upkeep, mine) = jobs.orEmpty().partition { TodayLogic.upkeep(it.optString("workstream"), it.optString("name")) }
-        holds = SecretLook.says((items.flatMap { it.left + it.doing + it.title } + mine.flatMap { listOf(it.optString("name"), it.optString("description")) }).joinToString("\n"))
+        val groups = jobs.orEmpty()
+        holds = SecretLook.says((items.flatMap { it.left + it.doing + it.title } + groups.flatMap { g -> g.jobs.flatMap { j -> WORDS.map { j.optString(it) } } }).joinToString("\n"))
         guard()
         list.removeAllViews()
         for (v in tab.notes()) list.addView(v, TodayLook.wide())
         if (items.isNotEmpty()) list.addView(tab.group("What you answered", items.size, tone, items) { i, on ->
             tab.rowView(i, tone, on, TodayLogic.working(i.left, i.doing, TodayLogic.since(i.askedAt, now, tab.zone, tab.h24)), lines = 3) }, tab.gap())
         else if (!tab.loaded) list.addView(if (tab.noListYet.isNotEmpty()) tab.trouble(tab.noListYet) { tab.refresh() } else tab.plain("Loading…"), TodayLook.wide())
-        else if (jobs != null && mine.isEmpty())
+        else if (jobs != null && groups.isEmpty())
             list.addView(tab.middle("⏳", "Nothing in hand", "What you answer or ask for shows here until it's done."), TodayLook.wide())
-        if (mine.isNotEmpty()) {
-            val rows = mine.map { it to asItem(it) }
-            list.addView(tab.group("Bigger jobs", rows.size, tone, rows.map { it.second }) { i, on ->
+        for (g in groups) {
+            val rows = g.jobs.take(maxOf(WorkingLogic.STEP, shown[g.name] ?: 0)).map { it to asItem(it) }
+            val part = ListGroups.Part(g.name, rows.map { it.second }, named = true, collapsed = g.closed)
+            val more = if (tab.isOpen("working", part)) HandledDays.more(rows.size, g.jobs.size, WorkingLogic.STEP) else ""
+            list.addView(tab.part("working", part, g.jobs.size, tone, ::draw) { i, on ->
                 val job = rows.first { it.second === i }.first
-                val waits = if (job.optString("state") == "blocked") "Waiting on an answer from you" else "Running"
-                val since = TodayLogic.since(TodayApi.time(job.optString("started_at")), now, tab.zone, tab.h24)
-                val under = listOf(job.optString("description").trim(), if (since.isEmpty()) waits else "$waits, $since").filter { it.isNotEmpty() }.joinToString("\n")
-                tab.rowView(i, tone, on, under, lines = 3).apply { contentDescription = "${i.title}. $under"; setOnClickListener { host.openJob(job, view) } }
-            }, tab.gap())
+                val under = WorkingLogic.under(g.kind, job, TodayLogic.since(TodayApi.time(WorkingLogic.at(g.kind, job)), now, tab.zone, tab.h24))
+                tab.rowView(i, tone, on, under, lines = 3).apply {
+                    contentDescription = "${i.title}. $under"
+                    setOnClickListener { if (g.kind == WorkingLogic.Kind.QUEUED) host.openQueued(job) else host.openJob(job, view) }
+                }
+            }, if (more.isEmpty()) tab.gap() else TodayLook.wide().apply { bottomMargin = Ui.dp(host, 8) })
+            if (more.isNotEmpty()) list.addView(TodayLook.button(host, more, TodayLook.side(TodayLook.dark(host)), filled = false, sp = 16f * host.prefs.textPercent / 100f) {
+                shown[g.name] = rows.size + WorkingLogic.STEP; draw() }.apply { contentDescription = "$more, ${g.name}" },
+                tab.gap().apply { marginStart = Ui.dp(host, 16); marginEnd = Ui.dp(host, 16) })
         }
-        if (jobs == null) list.addView(tab.plain(if (problem) "The laptop couldn't list the bigger jobs. Pull down to try again." else "Loading the bigger jobs…"), TodayLook.wide())
-        else if (problem) list.addView(tab.plain("The laptop is out of reach, so the bigger jobs may have moved on."), TodayLook.wide())
-        if (upkeep.isNotEmpty()) list.addView(tab.plain("PM OS upkeep jobs running: ${upkeep.size}. They are in More, Workers."), TodayLook.wide())
+        if (jobs == null) list.addView(tab.plain(if (problem) "The laptop couldn't list the jobs. Pull down to try again." else "Loading the jobs…"), TodayLook.wide())
+        else if (problem) list.addView(tab.plain("The laptop is out of reach, so these jobs may have moved on."), TodayLook.wide())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
     }
@@ -97,5 +103,9 @@ class WorkingScreen(private val host: MainActivity, private val tab: TodayTab) {
         .put("title", job.optString("name")).put("emoji", job.optString("emoji").ifBlank { "🛠️" }).put("needs_you", false)
         .put("work", JSONObject().put("state", "working").put("left", JSONArray())))
 
-    private companion object { const val EVERY = 60_000L }
+    private companion object {
+        const val EVERY = 60_000L
+        /** What a job's row can show. */
+        val WORDS = listOf("name", "description", "why", "outcome", "state_label")
+    }
 }

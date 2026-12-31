@@ -432,6 +432,9 @@ class TodayTab(private val host: MainActivity) : Tab {
     val h24 get() = DateFormat.is24HourFormat(host)
     fun line(item: TodayItem): String = if (item.putOff && item.row.tier == TodayLogic.Tier.LATER) item.row.why.trim().trimEnd('.') else TodayLogic.line(item.row, System.currentTimeMillis(), zone, h24)
 
+    /** One he put off says when he sees it again. Every other row on Later says its date, or that it has none. */
+    fun laterLine(item: TodayItem): String = if (item.putOff) line(item) else TodayLogic.laterLine(item.row, System.currentTimeMillis(), zone, h24)
+
     /** What the page was last drawn with, beyond the list itself: an answer's line that ran out, or a held card that went,
      *  shows an item again with no new list (code review). */
     private var drawn = ""
@@ -556,11 +559,14 @@ class TodayTab(private val host: MainActivity) : Tab {
     /** Groups he opened or closed himself, by page and name. In memory, until the app starts again. */
     private val groupsOpen = HashMap<String, Boolean>()
 
+    /** Whether a group with a name is open now. */
+    fun isOpen(page: String, p: ListGroups.Part<TodayItem>): Boolean = !p.named || (groupsOpen["$page ${p.name}"] ?: !p.collapsed)
+
     /** A group on Later or Handled. One the laptop named opens and closes with a tap on its heading. */
-    fun part(page: String, p: ListGroups.Part<TodayItem>, count: Int, tone: TodayLook.Tone,
+    fun part(page: String, p: ListGroups.Part<TodayItem>, count: Int, tone: TodayLook.Tone, again: () -> Unit = { redraw() },
              row: (TodayItem, android.graphics.drawable.GradientDrawable) -> View): View {
         val key = "$page ${p.name}"
-        val open = !p.named || (groupsOpen[key] ?: !p.collapsed)
+        val open = isOpen(page, p)
         val v = group(p.name, count, tone, if (open) p.rows else emptyList(), row) as LinearLayout
         if (p.named) (v.getChildAt(0) as LinearLayout).apply {
             addView(View(host), LinearLayout.LayoutParams(0, 1, 1f))
@@ -568,7 +574,7 @@ class TodayTab(private val host: MainActivity) : Tab {
             contentDescription = p.name + (if (count > 0) ", $count. " else ". ") + if (open) "Open. Tap to close" else "Closed. Tap to open"
             isClickable = true
             TodayLook.ripple(this)
-            setOnClickListener { groupsOpen[key] = !open; redraw() }
+            setOnClickListener { groupsOpen[key] = !open; again() }
         }
         return v
     }
@@ -974,7 +980,7 @@ class TodayTab(private val host: MainActivity) : Tab {
         }
     }
 
-    /** Working on, Later and Handled in the bottom bar. They stand on the one Today page, which is made only when one is opened. */
+    /** Later and Handled in the bottom bar, and Working on in More. They stand on the one Today page, which is made only when one is opened. */
     class FaceTab(private val today: () -> TodayTab, private val face: Face) : Tab {
         override val view: View get() = today().view
         override val fullBleed get() = true

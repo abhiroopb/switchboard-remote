@@ -712,7 +712,7 @@ class MainActivity : LockedActivity() {
     private var navIds: List<Int> = emptyList()
     private val badges = HashMap<Int, Int>()
 
-    /** The bar's places (BarPlan): Today, Working on, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today
+    /** The bar's places (BarPlan): Today, Later, Handled, CoS and More, or the five tabs of 1.9.x with New Today
      *  page off. */
     private fun fillNav() {
         val ids = BarPlan.ids(showsToday)
@@ -725,7 +725,6 @@ class MainActivity : LockedActivity() {
             ids.forEachIndexed { n, id ->
                 val (label, icon) = when (id) {
                     TAB_INBOX -> if (showsToday) "Today" to R.drawable.ic_bolt else "Inbox" to R.drawable.ic_inbox
-                    TAB_WORKING -> "Working on" to R.drawable.ic_working
                     TAB_LATER -> "Later" to R.drawable.ic_schedule
                     TAB_HANDLED -> "Handled" to R.drawable.ic_done_all
                     TAB_NUDGES -> "Nudges" to R.drawable.ic_nudges
@@ -759,6 +758,7 @@ class MainActivity : LockedActivity() {
     private fun openMore() {
         val places = BarPlan.MORE_TABS.map { id ->
             when (id) {
+                TAB_WORKING -> MoreSheet.Row(R.drawable.ic_working, "Working on", "What you asked for, and every job running or waiting") { select(id) }
                 TAB_WORKERS -> MoreSheet.Row(R.drawable.ic_workers, "Workers", "What each worker is doing, and new ones") { select(id) }
                 TAB_WMUX -> MoreSheet.Row(R.drawable.ic_terminal, "wmux", "The laptop's terminal") { select(id) }
                 else -> MoreSheet.Row(R.drawable.ic_nudges, "Nudges", "Your email and the rules for it") { select(id) }
@@ -853,7 +853,7 @@ class MainActivity : LockedActivity() {
         if (noToday && prefs.paired && TodayLogic.askAgain(noTodayAt, android.os.SystemClock.elapsedRealtime())) askForToday()
         if (prefs.paired && prefs.base != null) {
             fillNav()
-            if (tabs.isEmpty() && showsToday && reopen == TAB_INBOX) today.askEarly()   // before the other tabs are built
+            if (tabs.isEmpty() && showsToday && (reopen == TAB_INBOX || reopen == TAB_LATER)) today.askEarly()   // before the other tabs are built
             if (tabs.isEmpty()) tabs.addAll(listOf(first, nudges, cos, workers, wmux,   // in TAB_ order
                 TodayTab.FaceTab({ today }, TodayTab.Face.LATER), TodayTab.FaceTab({ today }, TodayTab.Face.HANDLED),
                 TodayTab.FaceTab({ today }, TodayTab.Face.WORKING)))
@@ -904,6 +904,7 @@ class MainActivity : LockedActivity() {
 
     /** One running job's sheet, from Working on. */
     fun openJob(job: org.json.JSONObject, over: View) = workers.jobSheet(job, over)
+    fun openQueued(job: org.json.JSONObject) = workers.queueSheet(job)
 
     fun openWmux() = select(TAB_WMUX)   // from CoS, after a slash command that may open a menu (1.9.5)
 

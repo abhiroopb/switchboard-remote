@@ -15,7 +15,9 @@ object TodayApi {
     const val BACK = "/api/today/back"
     /** Do later and Save for later, with the day he sees it again (see_again.py on the laptop). */
     const val LATER = "/api/today/later"
-    fun handled(offset: Int, n: Int, search: String): String = "/api/today/handled?offset=$offset&n=$n&search=" + enc(search)
+    /** `group`: the rows of one key of the page by day (HandledDays), "" for the page itself. */
+    fun handled(offset: Int, n: Int, search: String, group: String = ""): String = "/api/today/handled?stacked=1&offset=$offset&n=$n&search=" + enc(search) +
+        if (group.isEmpty()) "" else "&group=" + enc(group)
     /** The last list, on the phone, for the next open. */
     const val FILE = "today-cache.json"
 

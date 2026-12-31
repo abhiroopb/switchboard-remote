@@ -51,6 +51,7 @@ object TodayPreview {
             val words = q("search").lowercase().split(" ").filter { it.isNotBlank() }
             val rows = handled().filter { r -> words.all { it in r.toString().lowercase() } }
             val from = q("offset").toIntOrNull() ?: 0
+            if (path.contains("stacked=1") && v != "oldhandled") return byDay(q("group"), from, (q("n").toIntOrNull() ?: 10), words)
             return JSONObject().put("total", rows.size).put("items", JSONArray(rows.map { barred(it) }.drop(from).take((q("n").toIntOrNull() ?: 50).coerceAtMost(20))))
         }
         val many = if (v == "many") (1..12).map { card("t:shelf$it", "later", "todo", "📚", "Pick shelf $it for the hallway", "You set this aside.", "It fits the wall.") } else emptyList()
@@ -170,6 +171,49 @@ object TodayPreview {
         .put("covers", JSONArray().put(key)).put("lite", true)
         .put("brief", JSONObject().put("title", title).put("summary", summary).put("happened", JSONArray(happened.toList())).put("next", next))
         .put("composer", JSONObject().put("enabled", kind == "question").put("hint", "Say or type what to do"))
+
+    // --- the Handled page by day ------------------------------------------------------------------------------------------------
+
+    private fun stacked(key: String, state: String, icon: String, who: String, app: String, time: String, said: String, did: String) = JSONObject()
+        .put("key", "s:$key").put("id", "s:$key").put("version", "v1").put("tier", "handled").put("answer_with", "today").put("title", said).put("source", app)
+        .put("buttons", list(btn("else", "Something else", "What should happen with this?"))).put("closed", JSONObject().put("why", did))
+        .put("stack", JSONObject().put("key", "s:$key").put("state", state).put("icon", icon).put("who", who).put("app", app).put("time", time).put("said", said).put("did", did).put("link", ""))
+
+    /** Every key of the page and its rows, as handled_rows.py names them. */
+    private fun dayRows(): Map<String, List<JSONObject>> {
+        val today = java.time.LocalDate.now()
+        val (a, b) = "day:$today" to "day:${today.minusDays(1)}"
+        fun routine(d: String, n: Int) = (1..n).map { stacked("$d r$it", "done", "archive", listOf("Port Alder Weekly", "Quill Notes", "Lamp Outlet")[it % 3], "Email", "${it % 11 + 1}:05 AM", "Issue $it: local news", "Archived under Newsletters") }
+        fun upkeep(d: String, n: Int) = (1..n).map { stacked("$d p$it", if (it % 4 == 0) "left" else "done", if (it % 4 == 0) "left" else "done", "CoS question", "CoS", "${it % 11 + 1}:40 PM", "Which folder should warranty card $it go in?", "Closed. Its task was dropped") }
+        return linkedMapOf(
+            a to listOf(
+                stacked("desk", "done", "save", "Fernhill Desks", "Email", "2:40 PM", "Your standing desk ships Monday", "Saved the receipt to Receipts"),
+                stacked("late", "left", "left", "Dana Whitfield", "Messages", "10:52 AM", "Running ten minutes late, order without me", "Left it. You had already read it on your phone"),
+                stacked("fake", "done", "trash", "parcel-desk.example", "Email", "9:12 AM", "May be fake: Your parcel is held, pay a small fee to release it", "Moved to Trash"),
+                stacked("shed", "none", "none", "CoS", "CoS", "8:19 AM", "Which green for the garden shed?", "Not recorded. It was settled. No record says who did it.")),
+            "$a:routine" to routine(a, 5), "$a:pmos" to upkeep(a, 20),
+            b to (1..25).map { stacked("b$it", "done", "done", if (it == 1) "Harbor Kayaks" else "Garden Watering", if (it == 1) "Email" else "Task", "${it % 11 + 1}:31 PM", if (it == 1) "Booking confirmed, one kayak, May 18" else "Rename garden photo set $it and file it", if (it == 1) "Saved it to the Weekends folder" else "Finished. They are in Home, Garden") },
+            "$b:routine" to routine(b, 6), "$b:pmos" to upkeep(b, 48),
+            "older" to routine("old", 49), "reviewed" to upkeep("rev", 69), "yours" to upkeep("own", 12))
+    }
+
+    private fun byDay(group: String, from: Int, n: Int, words: List<String>): JSONObject {
+        val parts = dayRows()
+        if (words.isNotEmpty()) return parts.values.flatten().filter { r -> words.all { it in r.toString().lowercase() } }.let { JSONObject().put("items", JSONArray(it.take(50))).put("total", it.size) }
+        if (group.isNotEmpty()) return parts[group].orEmpty().let { all -> JSONObject().put("total", all.size).put("items", JSONArray(all.drop(maxOf(0, from - 25)).take(n + minOf(from, 25)))) }
+        val day = java.time.format.DateTimeFormatter.ofPattern("EEE MMM d", java.util.Locale.US)
+        val days = parts.keys.filter { it.startsWith("day:") && it.count { c -> c == ':' } == 1 && "handled:$it" !in gone }.map { key ->
+            val at = java.time.LocalDate.parse(key.substring(4))
+            val folds = listOf("$key:routine" to "archive", "$key:pmos" to "done").map { (k, icon) -> parts.getValue(k).size.let { c -> JSONObject().put("key", k).put("icon", icon).put("count", c)
+                .put("name", if (icon == "archive") "$c routine emails archived" else "$c PM OS items closed").put("said", if (icon == "archive") "Quill Notes (quill.example) and ${c - 1} more" else "Approvals, questions, keys and summaries") } }
+            val mine = parts.getValue(key)
+            val all = mine.size + folds.sumOf { it.optInt("count") }
+            JSONObject().put("key", key).put("kind", "day").put("name", (if (at == java.time.LocalDate.now()) "Today, " else "") + day.format(at)).put("count", all).put("rows", mine.size)
+                .put("items", JSONArray(mine.take(6))).put("folds", JSONArray(folds)).put("got", JSONObject().put("id", "handled:$key").put("action", "seen").put("label", "Got it, all $all").put("version", "v1")) }
+        val ends = listOf("older" to "Older than 7 days", "reviewed" to "Reviewed", "yours" to "Done by you").map { (key, name) -> JSONObject().put("key", key).put("kind", "end").put("name", name)
+            .put("count", parts.getValue(key).size).put("rows", parts.getValue(key).size).put("items", JSONArray()).put("folds", JSONArray()) }
+        return JSONObject().put("items", JSONArray()).put("total", parts.values.sumOf { it.size }).put("step", 10).put("groups", JSONArray(days + ends))
+    }
 
     private fun briefing() = card(BRIEFING, "read", "briefing", "", "Morning briefing", "", "3 things today, and rain after 5 PM.",
         "Call with Ana Ribeiro this afternoon", "The parcel with the desk lamp is due", "Rain from 5 PM, so take the umbrella").put("lite", false)

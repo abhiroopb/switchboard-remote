@@ -431,4 +431,16 @@ class TodayLogicTest {
         assertTrue("before the first look, the last day counts", TodayLogic.isNew(done, now - day / 2, looked = 0L, now = now))
         assertFalse(TodayLogic.isNew(done, now - 2 * day, looked = 0L, now = now))
     }
+
+    @Test fun everyRowOnLaterSaysItsDayFirst() {
+        val utc = java.time.ZoneId.of("UTC")
+        val now = java.time.Instant.parse("2030-05-02T09:00:00Z").toEpochMilli()
+        fun line(due: String, why: String, step: Boolean = false) = TodayLogic.laterLine(TodayLogic.Row("k", TodayLogic.Tier.LATER, "Order mulch", why, needsYou = step,
+            dueAt = if (due.isEmpty()) 0L else java.time.Instant.parse(due).toEpochMilli()), now, utc)
+        assertEquals("Due May 20. It moves to Today that day", line("2030-05-20T23:59:59Z", "It moves to Today that day."))
+        assertEquals("Due Sunday", line("2030-05-05T23:59:59Z", "It moves to Today that day.", step = true))
+        assertEquals("No date", line("", "No date on this one."))
+        assertEquals("No date. Waits on Ana", line("", "Waits on Ana.", step = true))
+        assertEquals("No date", line("", ""))
+    }
 }

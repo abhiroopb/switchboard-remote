@@ -83,7 +83,9 @@ class SetDate(private val host: MainActivity, private val tab: TodayTab) {
                 if (code in 200..299) done(json)
                 else {
                     // An Undo's own move is dropped at once while the list still shows the row there, so "no move" is this tap's too.
-                    if (mine != null && moved[i.key].let { it == null || it === mine }) { if (before == null) moved.remove(i.key) else moved[i.key] = before }
+                    if (mine != null && moved[i.key].let { it == null || it === mine }) {
+                        // An Undo with no answer may have been done, so it holds no day against the list that comes next.
+                        if (before == null || undoing && code == 0) moved.remove(i.key) else moved[i.key] = before }
                     // With no answer it may have been saved: the list that comes next says which.
                     if (undoing) host.snack(tab.anchor, if (code == 0) "The laptop didn't answer, so it may or may not be undone. Look at it again." else
                         TodayApi.said(json).ifBlank { "Not undone. Try again." })

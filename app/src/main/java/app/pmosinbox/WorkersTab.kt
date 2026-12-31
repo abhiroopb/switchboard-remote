@@ -694,7 +694,7 @@ class WorkersTab(private val host: MainActivity) : Tab {
         }.start()
     }
 
-    private fun queueSheet(q: JSONObject) {
+    fun queueSheet(q: JSONObject) {
         if (!host.canShowDialog()) return
         val body = Ui.vbox(host, 20, 16)
         body.addView(Ui.text(host, who(q), 18f, pal.ink, bold = true, maxLines = 2))

@@ -33,16 +33,20 @@ class ListGroupsTest {
         assertEquals("no labels yet", 12f, BarPlan.labelSize(12f, 0f, 0f, 9f), 0f)
     }
 
-    @Test fun theBarHoldsSixAndMoreHoldsTheRest() {
-        for (today in listOf(true, false)) assertTrue(BarPlan.ids(today).distinct().size.let { it == BarPlan.ids(today).size && it <= BottomBar.PLACES })
+    @Test fun theBarHoldsFiveAndMoreHoldsTheRest() {
+        for (today in listOf(true, false)) assertTrue(BarPlan.ids(today).distinct().size.let { it == BarPlan.ids(today).size && it <= 5 })
         val every = with(MainActivity) { listOf(TAB_INBOX, TAB_NUDGES, TAB_COS, TAB_WORKERS, TAB_WMUX, TAB_LATER, TAB_HANDLED, TAB_WORKING) }
-        // Abhi, Thu Dec 24 2026: "[Put] later next to working on in the tabs list".
-        assertEquals(with(MainActivity) { listOf(TAB_INBOX, TAB_WORKING, TAB_LATER, TAB_HANDLED, TAB_COS, BarPlan.MORE) }, BarPlan.ids(true))
+        // Later has the place Working on had. Material's bar throws on a sixth.
+        assertEquals(with(MainActivity) { listOf(TAB_INBOX, TAB_LATER, TAB_HANDLED, TAB_COS, BarPlan.MORE) }, BarPlan.ids(true))
         assertTrue("nothing is in both places", BarPlan.MORE_TABS.none { it in BarPlan.ids(true) })
         assertEquals("a link or a kept last tab lights Later's own place", MainActivity.TAB_LATER, BarPlan.lit(MainActivity.TAB_LATER, today = true))
         assertEquals("a last tab kept by the version before still opens Later", 5, MainActivity.TAB_LATER)
         assertEquals("no other tab changed its number", listOf(0, 1, 2, 3, 4, 5, 6, 7), every.sorted())
         assertFalse(BarPlan.reachable(MainActivity.TAB_WORKING, today = false))
+        assertEquals("Working on is first in More, and lights it", MainActivity.TAB_WORKING, BarPlan.MORE_TABS.first())
+        assertEquals(BarPlan.MORE, BarPlan.lit(MainActivity.TAB_WORKING, today = true))
+        assertEquals("a last tab kept by the version before still opens Working on", 7, MainActivity.TAB_WORKING)
+        assertTrue(BarPlan.reachable(MainActivity.TAB_WORKING, today = true))
         for (t in every) assertTrue("$t has a way in", t in BarPlan.ids(true) || t in BarPlan.MORE_TABS)
         assertEquals(BarPlan.MORE, BarPlan.lit(MainActivity.TAB_WMUX, today = true))
         assertEquals(MainActivity.TAB_WMUX, BarPlan.lit(MainActivity.TAB_WMUX, today = false))
@@ -56,7 +60,7 @@ class ListGroupsTest {
     }
 
     @Test fun theHandledRequestCarriesHisWordsSafely() {
-        assertEquals("/api/today/handled?offset=50&n=50&search=fern+%26+kettle", TodayApi.handled(50, 50, "fern & kettle"))
+        assertEquals("/api/today/handled?stacked=1&offset=50&n=50&search=fern+%26+kettle", TodayApi.handled(50, 50, "fern & kettle"))
     }
 
     @Test fun aHeadingCountsWhatTheLaptopSaysAndNewSinceYouLookedNeverShowsTwice() {

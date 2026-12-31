@@ -29,7 +29,7 @@ class LaterScreen(private val host: MainActivity, private val tab: TodayTab) {
             else -> tab.plain("Loading…")
         }, TodayLook.wide())
         for (p in ListGroups.parts(items, { it.heading }, { it.headingClosed }) { ListGroups.months(it, System.currentTimeMillis(), tab.zone) { i -> i.row.dueAt } })
-            list.addView(tab.part("later", p, p.rows.size, tone) { it, on -> tab.rowView(it, tone, on, own = tab.setDate.button(it, host.prefs.textPercent / 100f)) }, tab.gap())
+            list.addView(tab.part("later", p, p.rows.size, tone) { it, on -> tab.rowView(it, tone, on, tab.laterLine(it), own = tab.setDate.button(it, host.prefs.textPercent / 100f)) }, tab.gap())
         list.addView(View(host), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 24)))
         scroller.post { scroller.scrollTo(0, y) }
     }

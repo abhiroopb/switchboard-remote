@@ -19,7 +19,7 @@ android {
         applicationId = "app.pmosinbox"
         minSdk = 29
         targetSdk = 36
-        versionCode = 38
+        versionCode = 39
         versionName = "2.0.0"
         buildConfigField("boolean", "TEST_NO_LOCK", sbTestBuild.toString())
     }
@@ -69,4 +69,6 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     testImplementation("junit:junit:4.13.2")
+    // Unit tests only: Android's own JSON classes are empty there. Never part of the app.
+    testImplementation("org.json:json:20250517")
 }

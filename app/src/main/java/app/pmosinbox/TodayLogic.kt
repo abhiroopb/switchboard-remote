@@ -189,6 +189,14 @@ object TodayLogic {
         return due.ifEmpty { if (r.step && r.pictures > 1) "${r.pictures} pictures" else r.why.trim().trimEnd('.') }
     }
 
+    /** The line under a row on Later. It always says the day first, or that there is none, then why it is there when it isn't his step. */
+    fun laterLine(r: Row, now: Long, zone: ZoneId, h24: Boolean = false): String {
+        val why = r.why.trim().trimEnd('.')
+        val day = dueWords(r.dueAt, now, zone, h24).ifEmpty { NO_DATE }
+        return if (why.isEmpty() || why.startsWith(NO_DATE) || r.step && r.dueAt > 0) day else "$day. $why"
+    }
+    private const val NO_DATE = "No date"
+
     /** "By 4 PM", "Due today", "Due Thursday", "Due Jan 12", "Overdue". A due time at the end of a day is that day. */
     fun dueWords(due: Long, now: Long, zone: ZoneId, h24: Boolean = false): String {
         if (due <= 0L) return ""
