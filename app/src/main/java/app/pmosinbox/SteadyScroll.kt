@@ -54,7 +54,8 @@ class SteadyScroll(context: Context, private val draw: () -> Unit) : ScrollView(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { touching = true; touch++ }
             // Android posts the click while the lift goes down to the button. A refresh already waiting in line would take the button
-            // out before its click ran, and the tap was lost. So the touch ends in that line too: after what waits, before the click.
+            // out before its click ran, and the tap was lost. So the touch ends in that line too: after what waits, before the click. Only a
+            // refresh that joins the line during this one call can still come between. After the call, the click's own drawing would wait.
             MotionEvent.ACTION_UP -> { val mine = touch; post { if (mine == touch) lifted() } }
             MotionEvent.ACTION_CANCEL -> lifted()
         }

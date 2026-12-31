@@ -115,7 +115,7 @@ def walk(shot, check) -> None:
     shot("handled-end")
     check("Close goes back to its heading", tap("Close") and (s := wait("20 PM OS items closed")) is not None)
     shot("handled-closed")
-    check("Got it takes the day off", got_it(shot))
+    check("Got it takes the day off", got_it(shot, check))
 
     check("More has no Working on and no Nudges", tap("More") and (s := wait("Workers")) is not None and s.find("Drafts") is not None
           and s.find("Working on") is None and s.find("Nudges") is None)
@@ -377,9 +377,9 @@ def back_to(words: str) -> bool:
 
 def all_here() -> bool:
     """The last ten came: Close is at the end, with nothing more to show beside it."""
-    for _ in range(4):                               # a slow machine can still be loading them
+    for n in range(4):                               # a slow machine can still be loading them
         time.sleep(2)
-        if scroll_to("Close"):
+        if scroll_to("Close", 14 if n == 0 else 3):
             s = Screen()
             if s.find("Close") is not None and s.find("Show 10 more") is None and s.find("Loading…") is None:
                 return True
@@ -394,18 +394,18 @@ def back_leaves() -> bool:
     return left and wait("Later", 20) is not None
 
 
-def got_it(shot) -> bool:
+def got_it(shot, check) -> bool:
     for _ in range(12):
         swipe(up=False)
     time.sleep(3)                                    # the last pull down reads the page again
     if not tap("Got it, all 29"):
         return False
-    time.sleep(1)
-    shot("got-it-tapped")                            # Undo stands at the bottom, or the tap was lost
+    check("the tap on Got it is taken, with Undo", wait("Undo", 3) is not None)     # apart from the save, so a lost tap has its own line
+    shot("got-it-tapped")
     end = time.monotonic() + 15                      # four seconds of Undo, then the page is read again
     while time.monotonic() < end:
         s = Screen()
-        if s.nodes and s.find("Got it, all 29") is None:
+        if s.nodes and s.find("Got it, all 29") is None and s.find("Search handled") is not None:
             return True
     return False
 
