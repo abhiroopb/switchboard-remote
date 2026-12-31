@@ -204,13 +204,13 @@ class CardRulesTest {
 
     @Test fun aLinkButtonSaysTheSiteItOpens() {
         fun shows(url: String, label: String) = TodayItem(card("main" to main("link", url, label))).main != null
-        assertTrue(shows("https://www.frontgate.example/returns/1", "Open return label (frontgate.example)"))
+        assertTrue(shows("https://www.chairs.example/returns/1", "Open return label (chairs.example)"))
         assertTrue(shows("/view?ref=plan.md", "Open the plan"))
-        assertFalse("another site", shows("https://evil.example/x", "Open return label (frontgate.example)"))
-        assertFalse(shows("https://frontgate.example.evil.example/x", "Open return label (frontgate.example)"))
-        assertFalse(shows("https://notfrontgate.example/x", "Open return label (frontgate.example)"))
-        assertFalse("not https", shows("http://frontgate.example/x", "Open (frontgate.example)"))
-        assertFalse(shows("https://frontgate.example@evil.example/x", "Open (frontgate.example)"))
+        assertFalse("another site", shows("https://evil.example/x", "Open return label (chairs.example)"))
+        assertFalse(shows("https://chairs.example.evil.example/x", "Open return label (chairs.example)"))
+        assertFalse(shows("https://notchairs.example/x", "Open return label (chairs.example)"))
+        assertFalse("not https", shows("http://chairs.example/x", "Open (chairs.example)"))
+        assertFalse(shows("https://chairs.example@evil.example/x", "Open (chairs.example)"))
     }
 
     @Test fun aGmailDraftIsOnlyReadHereAndOpensInGmail() {

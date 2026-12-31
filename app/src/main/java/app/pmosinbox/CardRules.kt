@@ -46,7 +46,7 @@ object CardRules {
     }
 
     /** A link the card doesn't list opens only when it is one of the laptop's own pages, or its label ends with the site it goes to:
-     *  "Open return label (frontgate.example)". */
+     *  "Open return label (chairs.example)". */
     fun saysWhere(m: Main): Boolean {
         if (m.id.startsWith("/view?")) return true
         val u = try { java.net.URI(m.id) } catch (e: Exception) { return false }
