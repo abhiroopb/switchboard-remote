@@ -202,7 +202,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         if (unreachable()) { away(asked = false); return }
         busy.add(tag)
         // The card answers the tap now, and the saving goes on behind it.
-        if (leaves) { mine = Gone(i.version, i.row.tier == TodayLogic.Tier.HANDLED, TodayLogic.retries(b.id)).also { gone[i.key] = it }; where.left(i) }
+        if (leaves) { mine = Gone(i.version, i.row.tier == TodayLogic.Tier.HANDLED, i.row.tier.takeIf { TodayLogic.retries(b.id) }).also { gone[i.key] = it }; where.left(i) }
         else { doing[i.key] = "${b.label}: on its way"; TapNow.say(i.json, CardRules.Now("${b.label}: on its way", "sent"), SystemClock.elapsedRealtime()); if (closes) where.closed(i) else where.changed() }
         everyone()
         fun over() { busy.remove(tag); doing.remove(i.key) }
@@ -271,7 +271,7 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         private val LATER = android.os.Handler(android.os.Looper.getMainLooper())
         private val live = ArrayList<java.lang.ref.WeakReference<ActionSheet>>()
         /** `handled`: it left Handled, so it is hidden there and nowhere else, and the other way round. */
-        private class Gone(val version: String, val handled: Boolean, val handed: Boolean = false) { var takenAt = 0L }
+        private class Gone(val version: String, val handled: Boolean, /** The page it was handed over from (Try again), null for one that is done. */ val from: TodayLogic.Tier? = null) { var takenAt = 0L }
         /** Items a tap finished, until the laptop's list says so too. In memory, for the whole app. Main thread. */
         private val gone = HashMap<String, Gone>()
         /** What a tap is doing to an item that stays, by its key. */
@@ -280,8 +280,8 @@ class ActionSheet(private val host: LockedActivity, private val api: Api, privat
         /** The laptop has not said yet that it saved it. */
         fun saving(key: String): Boolean = gone[key]?.takenAt == 0L
         /** Off its page because the work goes on, and not because it is done: Handled never shows it. */
-        fun handed(i: TodayItem): Boolean = gone[i.key]?.handed == true
+        fun handed(i: TodayItem): Boolean = gone[i.key]?.from != null
         fun hides(i: TodayItem): Boolean = gone[i.key]?.let { g ->
-            TodayLogic.hides(g.version, i.version, g.handled == (i.row.tier == TodayLogic.Tier.HANDLED), if (g.takenAt == 0L) null else SystemClock.elapsedRealtime() - g.takenAt) } ?: false
+            TodayLogic.hides(g.version, i.version, TodayLogic.there(g.from, g.handled, i.row.tier), if (g.takenAt == 0L) null else SystemClock.elapsedRealtime() - g.takenAt) } ?: false
     }
 }

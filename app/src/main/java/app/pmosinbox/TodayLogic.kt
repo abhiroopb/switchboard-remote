@@ -300,6 +300,9 @@ object TodayLogic {
      *  Handled or back, so a row on the other side is the news itself (code review). */
     fun hides(tapped: String, now: String, there: Boolean, takenAgo: Long?): Boolean = there && tapped == now && (takenAgo == null || takenAgo < AnswerLogic.TAKEN_MS)
 
+    /** Whether a row is still where the tap took it from. One handed over that the laptop has moved shows in its new place at once. */
+    fun there(from: Tier?, handled: Boolean, now: Tier): Boolean = if (from != null) now == from else handled == (now == Tier.HANDLED)
+
     /** An answer after which the item is done with, so Handled can show it at once. `label` is the option's: a reminder's
      *  Snooze and Not yet keep it on. */
     fun closes(path: String, action: String, letter: String, label: String = ""): Boolean =
@@ -410,6 +413,8 @@ object TodayLogic {
         val place: String get() = at?.let { "${order.indexOf(it) + 1} of ${order.size}" }.orEmpty()
         /** What comes after this one, or null when it is the last. */
         val following: String? get() = at?.let { next(it) }
+        /** Another one he has not seen to in any way. Without one, handing a card over ends the round. */
+        val more: Boolean get() = order.any { it != at && it !in done && it !in skipped }
         val finished: Int get() = done.size
         val left: Int get() = order.count { it !in done }
 

@@ -140,7 +140,7 @@ def restart(variant: str) -> Screen | None:
     return wait("Today", 40)
 
 
-def side(y: int, left: bool, ms: int = 260, mid=None) -> None:
+def side(y: int, left: bool, ms: int = 260, mid=None, still: float = 0.7) -> None:
     """A sideways drag at this height. `mid` takes a picture while the finger is still down."""
     a, b = (940, 140) if left else (140, 940)
     if mid is None:
@@ -150,7 +150,7 @@ def side(y: int, left: bool, ms: int = 260, mid=None) -> None:
         time.sleep(2.2)
         mid()
         run.wait(timeout=30)
-    time.sleep(0.7)
+    time.sleep(still)
 
 
 def row_y(words: str) -> int | None:
@@ -204,18 +204,24 @@ def cards(shot, check) -> None:
     check("the row is there to swipe", scroll_to(lock))
     y = row_y(lock)
     if y is not None:
-        side(y, left=True, mid=lambda: shot("swipe-drop"))
+        side(y, left=True, mid=lambda: shot("swipe-drop"), still=0)
         s = wait("Undo", 5)
         undone = s is not None and press(s, "Undo")         # it stands for 4 seconds, so nothing comes before this tap
         check("left drops it, with Undo", s is not None and s.find(lock) is None)
-        check("Undo brings it back", undone and wait(lock) is not None)
+        ok = undone and wait(lock) is not None
+        check("Undo brings it back", ok)
+        if not ok:
+            restart("forty")        # one missed Undo costs one step, never the ones after it
+            scroll_to(lock)
     y = row_y(lock)
     if y is not None:
-        side(y, left=False, mid=lambda: shot("swipe-later"))
+        side(y, left=False, mid=lambda: shot("swipe-later"), still=0)
         s = wait("Change", 5)
         check("right saves it for later, with Change and Undo", s is not None and s.find("Undo") is not None and s.find(lock) is None)
-        shot("saved-for-later")
-        check("Undo brings that back too", tap("Undo") and wait(lock) is not None)
+        ok = s is not None and press(s, "Undo") and wait(lock) is not None
+        check("Undo brings that back too", ok)
+        if not ok:
+            restart("forty")
 
     check("one by one opens the first card", tap("One by one") and (s := wait("Close")) is not None)
     s = Screen()

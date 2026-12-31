@@ -72,7 +72,7 @@ object MdView {
     @SuppressLint("AppCompatCustomView", "ViewConstructor", "ClickableViewAccessibility")
     private class Cell(ctx: Context) : TextView(ctx) {
         private var held = false
-        override fun performLongClick(): Boolean { held = true; return super.performLongClick() }
+        override fun performLongClick(): Boolean { held = true; parent?.requestDisallowInterceptTouchEvent(true); return super.performLongClick() }
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) held = false
             if (!held) return super.onTouchEvent(event)
@@ -124,8 +124,9 @@ object MdView {
         /** A sideways drag on a wide table is the table's, not a card's swipe, while the table can still go that way. An up or down
          *  one goes to the page. */
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) passed = false
             if (canScrollHorizontally(1) || canScrollHorizontally(-1)) when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { held = false; passed = false; from = scrollX; x0 = ev.x; y0 = ev.y; parent?.requestDisallowInterceptTouchEvent(true) }
+                MotionEvent.ACTION_DOWN -> { held = false; from = scrollX; x0 = ev.x; y0 = ev.y; parent?.requestDisallowInterceptTouchEvent(true) }
                 MotionEvent.ACTION_MOVE -> if (!held && !passed && scrollX == from && MoveLogic.passes(ev.x - x0, ev.y - y0, slop, canScrollHorizontally(if (ev.x < x0) 1 else -1))) {
                     passed = true
                     MotionEvent.obtain(ev).let { it.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(it); it.recycle() }

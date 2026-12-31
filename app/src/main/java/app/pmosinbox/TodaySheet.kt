@@ -405,7 +405,7 @@ class TodaySheet(private val host: MainActivity, private val tab: TodayTab) {
     private fun putAway(key: String) {
         if (item?.key != key) return
         val w = walk
-        if (w?.following != null) { w.skip(); advance() } else close()
+        if (w?.more == true) { w.skip(); advance() } else close()
     }
 
     private fun advance() {
