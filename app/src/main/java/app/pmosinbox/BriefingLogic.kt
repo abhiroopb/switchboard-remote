@@ -72,6 +72,9 @@ object BriefingLogic {
     /** The card on his list changed after this page was made, so a swipe here would be about words he hasn't seen. */
     fun moved(r: Row, now: String): Boolean = r.version.isNotEmpty() && now.isNotEmpty() && r.version != now
 
+    /** The laptop itself said yes or no. Anything else (no answer, a 502 on the way) may still have reached it. */
+    fun settled(code: Int): Boolean = code in 200..499 && code != 408 && code != 429
+
     /** What a swipe sends. A group names the cards in it as he saw them. */
     fun body(r: Row, clientId: String, date: String = "", receipt: String = ""): JSONObject = JSONObject().put("id", r.id).put("client_id", clientId).apply {
         if (r.group) put("ids", JSONArray(r.ids)) else if (receipt.isEmpty()) put("version", r.version)

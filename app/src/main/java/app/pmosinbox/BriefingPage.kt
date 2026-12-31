@@ -408,7 +408,7 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
             val said = TodayApi.said(json)
             if (code !in 200..299) {
                 away.remove(r.id); draw()
-                tell(said.ifBlank { if (code == 0) "The laptop didn't answer. It is still here." else "That one changed. Look again." })
+                tell(said.ifBlank { if (!BriefingLogic.settled(code)) "The laptop didn't answer. Look again in a moment." else "That one changed. Look again." })
                 if (code != 0 && open) ask()
                 return@post
             }
@@ -440,8 +440,8 @@ class BriefingPage(private val host: MainActivity, private val tab: TodayTab) {
         draw()
         post(TodayApi.ACTION, BriefingLogic.body(r, runs.getOrPut(k) { newId() }).put("action", BriefingLogic.RUN)) { code, json ->
         running.remove(k)
-        if (code != 0) runs.remove(k)
-        tell(TodayApi.said(json).ifBlank { if (code in 200..299) "It is starting now." else if (code == 0) "The laptop didn't answer. Look again before you try once more." else "That one changed. Look again." })
+        if (BriefingLogic.settled(code)) runs.remove(k)
+        tell(TodayApi.said(json).ifBlank { if (code in 200..299) "It is starting now." else if (!BriefingLogic.settled(code)) "The laptop didn't answer. Look again before you try once more." else "That one changed. Look again." })
         draw()
         if (open) ask()
         }

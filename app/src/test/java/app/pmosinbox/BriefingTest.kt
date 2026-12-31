@@ -116,7 +116,9 @@ class BriefingTest {
         assertTrue(src("BriefingPage.kt").contains("if (r.group && groupKey(c, r) in groups) group(p, c, r) else swipes("))
 
     @Test fun runItNowKeepsItsIdUntilTheLaptopAnswers() {
+        for (code in listOf(0, 408, 429, 502, 503, 504)) assertFalse("$code may have reached it", BriefingLogic.settled(code))
+        for (code in listOf(200, 202, 400, 404, 409)) assertTrue("$code", BriefingLogic.settled(code))
         val run = src("BriefingPage.kt").substringAfter("private fun run(").substringBefore("private fun post(")
-        assertTrue(run.contains("runs.getOrPut(k) { newId() }") && run.contains("if (code != 0) runs.remove(k)") && run.contains("if (!running.add(k))"))
+        assertTrue(run.contains("runs.getOrPut(k) { newId() }") && run.contains("if (BriefingLogic.settled(code)) runs.remove(k)") && run.contains("if (!running.add(k))"))
     }
 }
