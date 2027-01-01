@@ -2,10 +2,10 @@
 """Walks the bottom row, the cards and their swipes, Errors, Later, Handled by day, Drafts and More in the preview build, dark and
 light, with its invented data only.
 
-    python3 scripts/emulator_pages.py --apk app/build/outputs/apk/debug/app-debug.apk --out shots [--serial emulator-5554]
+    python3 scripts/emulator_pages.py --apk app/build/outputs/apk/debug/app-debug.apk --out shots [--serial emulator-5554] [--short]
 
 Each step reads the screen as Android describes it, and fails on what isn't there. It refuses anything but an emulator, so it
-can never install over or tap on a real phone. Screenshots and results.json go to --out. Standard library only.
+can never install over or tap on a real phone. --short only proves that the app can be seen and that three cards open. Screenshots and results.json go to --out. Standard library only.
 """
 from __future__ import annotations
 
@@ -33,8 +33,10 @@ class Screen:
         adb("shell", "rm", "-f", "/sdcard/ui.xml")
         adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
         xml = adb("shell", "cat", "/sdcard/ui.xml")
-        self.nodes = [n for n in ElementTree.fromstring(xml[xml.index("<"):]).iter("node") if n.get("package") == PKG] \
+        every = list(ElementTree.fromstring(xml[xml.index("<"):]).iter("node")) \
             if "<hierarchy" in xml and "<!" not in xml else []     # a real dump declares no document type: one that does is not read
+        self.nodes = [n for n in every if n.get("package") == PKG]
+        self.box_buttons = [n for n in every if n.get("resource-id") in ("android:id/aerr_wait", "android:id/aerr_close")]
 
     def find(self, words: str):
         """The last thing on screen whose text or description starts with these words."""
@@ -410,7 +412,7 @@ def got_it(shot, check) -> bool:
     return False
 
 
-def settled(most: int = 240) -> None:
+def settled(most: int = 150) -> None:
     """Waits until Android has finished starting. Before that a tap can be lost and any app can stop responding."""
     end = time.monotonic() + most
     while time.monotonic() < end:
@@ -421,15 +423,51 @@ def settled(most: int = 240) -> None:
     print("load", adb("shell", "cat", "/proc/loadavg").strip(), flush=True)
 
 
+def boxes() -> list[str]:
+    """The apps that Android has an "isn't responding" or "keeps stopping" box up about."""
+    return sorted(set(re.findall(r"Application (?:Not Responding|Error): ([\w.:]+)", adb("shell", "dumpsys", "window", "windows"))))
+
+
+def hide_boxes() -> None:
+    """One of those boxes covered a whole run. Android reads the setting only when its look changes, so the look changes after it."""
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
+    for night in ("no", "yes"):
+        adb("shell", "cmd", "uimode", "night", night)
+
+
+def close_boxes() -> None:
+    """Closes a box that was up before they were hidden, with its own button: Back does nothing on one."""
+    for _ in range(4):
+        if not boxes():
+            return
+        for n in Screen().box_buttons[:1]:
+            x1, y1, x2, y2 = box(n)
+            adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+        time.sleep(2)
+
+
 def in_front(shot) -> bool:
-    """The app can be read. A box from Android over it is closed first: Back does that, and the app is opened again."""
+    """The app can be read."""
     for _ in range(3):
-        adb("shell", "am", "start", "-W", "-n", ACTIVITY)
-        if wait("Today", 30) is not None:
-            return True
+        try:
+            close_boxes()
+            adb("shell", "am", "start", "-n", ACTIVITY, timeout=30)
+            if wait("Today", 30) is not None:
+                return True
+        except subprocess.TimeoutExpired:
+            print("a slow start, tried again", flush=True)
         shot("not-in-front")
-        adb("shell", "input", "keyevent", "KEYCODE_BACK")
     return False
+
+
+def short(shot, check) -> None:
+    """Three cards on To do, each opened by one tap right after the one before it closed."""
+    check("Today is there", restart("forty") is not None)
+    for k, words in enumerate(("Lock the shed door controls", "Pick the watering plan for the north beds", "Print the return label for the garden chair"), 1):
+        check(f"tap {k} opens its card", scroll_to(words) and tap(words) and wait("Close") is not None)
+        shot(f"tap-{k}")
+        back()
+    check("no box from Android is up", not boxes(), ", ".join(boxes()))
 
 
 def main() -> int:
@@ -437,6 +475,8 @@ def main() -> int:
     ap.add_argument("--apk", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--serial", default="")
+    ap.add_argument("--short", action="store_true")
+    ap.add_argument("--minutes", type=float, default=0, help="stop by itself after this long, with its results written")
     a = ap.parse_args()
     serial = a.serial or adb("get-serialno").strip()
     if not re.fullmatch(r"emulator-\d+", serial):
@@ -445,33 +485,52 @@ def main() -> int:
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
         raise SystemExit("not an emulator: refusing to touch a real device")
     a.out.mkdir(parents=True, exist_ok=True)
+    began = time.monotonic()
     results: list[dict[str, object]] = []
 
     def shot(name: str) -> None:
-        (a.out / f"{len(list(a.out.glob('*.png'))) + 1:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        try:
+            png = adb("exec-out", "screencap", "-p", binary=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            return print("no picture of", name, flush=True)
+        (a.out / f"{len(list(a.out.glob('*.png'))) + 1:02d}-{name}.png").write_bytes(png)
 
     def check(name: str, ok: bool, note: str = "") -> None:
         results.append({"step": name, "ok": bool(ok), "note": note})
+        (a.out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")     # now, so a run that is cut off keeps what it saw
         print("ok    " if ok else "FAILED", name, note, flush=True)
         if not ok:
             shot("failed")
 
-    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")   # Android's "isn't responding" box covered a whole run
-    adb("uninstall", PKG)
-    adb("install", "-r", "-g", str(a.apk), timeout=300)
-    adb("logcat", "-c")
-    adb("shell", "cmd", "uimode", "night", "yes")
-    settled()
+    def step(name: str, ok: bool, note: str = "") -> None:
+        check(name, ok, note)
+        if not ok and (up := boxes()):
+            raise ValueError("Android's own box is over the app, about " + ", ".join(up))
+        if a.minutes and time.monotonic() - began > a.minutes * 60:
+            raise ValueError(f"stopped after {a.minutes:g} minutes, before the job's own limit")
+
     try:
+        hide_boxes()
+        adb("uninstall", PKG)
+        adb("install", "-r", "-g", str(a.apk), timeout=300)
+        adb("logcat", "-c")
+        settled()
         if not in_front(shot):
             raise ValueError("the app isn't what the screen shows, so nothing after this would be about the app")
-        walk(shot, check)
-        adb("shell", "cmd", "uimode", "night", "no")
-        look(shot, check)
+        if a.short:
+            short(shot, step)
+        else:
+            walk(shot, step)
+            adb("shell", "cmd", "uimode", "night", "no")
+            look(shot, step)
     except (subprocess.TimeoutExpired, ElementTree.ParseError, ValueError) as e:
         check("the walk finished", False, str(e)[:200])
-    check("no crash", PKG not in adb("logcat", "-d", "-b", "crash"))
-    (a.out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    try:
+        check("no crash", PKG not in adb("logcat", "-d", "-b", "crash"))
+        ended = adb("shell", "dumpsys", "activity", "exit-info", PKG)     # with its boxes hidden, Android ends an app that hangs and says nothing
+        check("it never stopped responding", PKG in ended and not re.search(r"reason=6\b|\(ANR\)", ended), "" if PKG in ended else "Android gave no record")
+    except subprocess.TimeoutExpired:
+        check("the crash record was read", False)
     return 0 if all(r["ok"] for r in results) else 1
 
 
