@@ -12,6 +12,7 @@
 #   scripts/device.sh check <serial>           list Switchboard copies per user; exit 1 unless exactly one, in user 0
 #
 # ADB defaults to %LOCALAPPDATA%\pm-os\tools\platform-tools\adb.exe on Windows, else `adb`.
+# SWITCHBOARD_SERVER_ROOT can point to the laptop checkout when it is outside the app repo's parent directory.
 set -euo pipefail
 
 cmd="${1:-}"; serial="${2:-}"; apk="${3:-}"
@@ -30,6 +31,7 @@ users() { a shell pm list users | tr -d '\r' | sed -n 's/.*UserInfo{\([0-9]*\):.
 case "$cmd" in
   install)
     apk="${apk:-$here/app/build/outputs/apk/release/app-release.apk}"
+    "${PYTHON:-python3}" "$here/scripts/release_switches.py" --install
     a install -r --user 0 "$apk"
     bash "$0" check "$serial"
     ;;

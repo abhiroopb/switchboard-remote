@@ -11,6 +11,7 @@
 #   scripts/release-check.sh [apk]   default app/build/outputs/apk/release/app-release.apk
 # A planned certificate change sets SB_RELEASE_CERT to the new certificate's SHA-256 (colon form) for that build.
 set -euo pipefail
+"${PYTHON:-python3}" "$(dirname "$0")/release_switches.py" --if-present
 apk="${1:-app/build/outputs/apk/release/app-release.apk}"
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$sdk" ] && [ -n "${LOCALAPPDATA:-}" ]; then sdk="$LOCALAPPDATA/pm-os/tools/android/sdk"; fi
