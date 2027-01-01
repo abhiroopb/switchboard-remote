@@ -112,7 +112,7 @@ class Followed(private val cap: Int = 300) {
     private val marks = recent<String>()
     /** The mark of the last row handed to the laptop for what is up. The next row names it, so a lost row shows. */
     private val handed = recent<String>()
-    /** The message times already handed over. Kept after a chat goes away, since the app may put the same ones up again. */
+    /** The message times already handed over. Kept when he dealt with a chat, since the app may put the same ones up again. */
     private val times = recent<List<Long>>()
     private val unsure = HashSet<String>()
 
@@ -121,15 +121,24 @@ class Followed(private val cap: Int = 300) {
     /** One row goes to the laptop. Returns the mark of the row before it on this notification, "" for the first. */
     @Synchronized fun hand(key: String, mark: String): String = (handed[key] ?: "").also { handed[key] = mark }
     @Synchronized fun started(key: String): Boolean = key in handed
+    /** The laptop already has this very row, also after the app was started again. */
+    @Synchronized fun has(key: String, mark: String): Boolean = handed[key] == mark
 
     /** True when everything on this chat is either recorded or the one message being recorded now. */
     @Synchronized fun whole(key: String, now: List<Long>): Boolean {
-        val fresh = now - times[key].orEmpty().toSet()
+        // Counted one by one: two messages can carry the same time.
+        val known = times[key].orEmpty().toMutableList()
+        val fresh = now.filterNot { known.remove(it) }
         return fresh.isEmpty() || (fresh.size == 1 && fresh.single() == now.max())
     }
     @Synchronized fun learn(key: String, now: List<Long>) { times[key] = now.takeLast(TIMES) }
 
-    @Synchronized fun removed(key: String) { marks.remove(key); handed.remove(key); unsure.remove(key) }
+    /** `settled`: he tapped or swiped it, or Nudges cleared it. Gone any other way, say in a restart, its messages may come
+     *  back with a new one, and nobody has dealt with them: they count as new again. */
+    @Synchronized fun removed(key: String, settled: Boolean) {
+        marks.remove(key); handed.remove(key); unsure.remove(key)
+        if (!settled) times.remove(key)
+    }
     /** Not to be cleared from here on, until it has gone away. */
     @Synchronized fun doubt(key: String) { unsure.add(key) }
     @Synchronized fun isUnsure(key: String): Boolean = key in unsure
@@ -141,8 +150,10 @@ class Followed(private val cap: Int = 300) {
         // Gone while the reader was away: what it knew goes too, so the same key later starts with nothing known.
         marks.keys.retainAll(up.keys)
         handed.keys.retainAll(up.keys)
+        times.keys.retainAll(up.keys)
         unsure.retainAll(up.keys)
-        up.forEach { (key, mark) -> if (marks[key] != mark) unsure.add(key) }
+        // Known only when the last row handed over is what is up: the app may have died between the two.
+        up.forEach { (key, mark) -> if (marks[key] != mark || handed[key] != mark) unsure.add(key) }
     }
 
     /** Everything but what is unsure, which comes back unsure. */

@@ -289,7 +289,9 @@ object PhoneFeed {
     private const val CHECK_ID = 7301
     private const val CHECK_HOUR = 9
     private const val CHECK_LASTS_MS = 2 * 60 * 60_000L
+    private const val CHECKS_A_DAY = 3
     @Volatile private var lastCheck = 0L
+    private var checksOn = "" to 0
 
     /** Once a day, a silent notification of Switchboard's own, so a reader that has gone deaf shows. The laptop records it
      *  and names it, and the reader clears it: the whole route, on nothing of his. It goes by itself after two hours, and
@@ -297,7 +299,9 @@ object PhoneFeed {
     private fun dailyCheck(app: Context, prefs: Prefs) {
         val now = java.time.LocalDateTime.now()
         val today = now.toLocalDate().toString()
-        if (!connected || now.hour < CHECK_HOUR || prefs.feedCheckDay == today) return
+        if (!connected || now.hour < CHECK_HOUR || prefs.feedCheckDay == today || prefs.feedClearStopped) return
+        if (checksOn.first != today) checksOn = today to 0
+        if (checksOn.second >= CHECKS_A_DAY) return
         if (lastCheck != 0L && SystemClock.elapsedRealtime() - lastCheck < CHECK_LASTS_MS) return
         try {
             val nm = app.getSystemService(NotificationManager::class.java)
@@ -309,6 +313,7 @@ object PhoneFeed {
                 .setContentTitle("Daily check of the phone feed").setContentText("It clears itself in a few minutes.")
                 .setTimeoutAfter(CHECK_LASTS_MS).build())
             lastCheck = SystemClock.elapsedRealtime()
+            checksOn = today to checksOn.second + 1
         } catch (e: Exception) { }
     }
 

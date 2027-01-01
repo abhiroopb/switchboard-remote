@@ -74,13 +74,13 @@ class PhoneFeedClearTest {
 
     @Test fun whatWasUpBeforeTheReaderIsNeverSure() {
         val f = Followed()
-        f.posted("known", "m1")
+        f.posted("known", "m1"); f.hand("known", "m1")
         f.look(mapOf("known" to "m1", "old" to "m2"))
         assertFalse(f.isUnsure("known"))
         assertTrue(f.isUnsure("old"))
         f.posted("old", "m3")
         assertTrue("a new message on an old chat doesn't make the old one known", f.isUnsure("old"))
-        f.removed("old")
+        f.removed("old", settled = true)
         f.posted("old", "m4")
         assertFalse("it went away, so this one is new", f.isUnsure("old"))
     }
@@ -108,10 +108,11 @@ class PhoneFeedClearTest {
     }
 
     @Test fun aChangeWhileTheReaderWasAwayIsNotSure() {
-        val before = Followed().apply { posted("a", "m1"); posted("b", "m1") }
-        val after = Followed().apply { load(before.save()); look(mapOf("a" to "m1", "b" to "m2")) }
+        val before = Followed().apply { for (k in listOf("a", "b", "c")) { posted(k, "m1"); hand(k, "m1") }; posted("c", "m2") }
+        val after = Followed().apply { load(before.save()); look(mapOf("a" to "m1", "b" to "m2", "c" to "m2")) }
         assertFalse(after.isUnsure("a"))
         assertTrue(after.isUnsure("b"))
+        assertTrue("the app died before its row was handed over", after.isUnsure("c"))
         assertFalse("an unsure one isn't saved as known", after.save().getJSONObject("marks").has("b"))
     }
 
@@ -124,9 +125,14 @@ class PhoneFeedClearTest {
         assertFalse("two more", f.whole("a", listOf(10L, 20L, 30L)))
         assertFalse("one that came late, under the newest", f.whole("a", listOf(5L, 10L)))
         assertFalse("a chat it never saw", f.whole("b", listOf(10L, 20L)))
-        f.removed("a")
-        assertTrue("the app puts the old one up again with a new one", f.whole("a", listOf(10L, 20L)))
+        assertTrue("another in the same moment", f.whole("a", listOf(10L, 10L)))
+        assertFalse("two more in one moment", f.whole("a", listOf(10L, 20L, 20L)))
+        f.removed("a", settled = true)
+        assertTrue("the app puts the one he dealt with up again with a new one", f.whole("a", listOf(10L, 20L)))
         assertTrue(Followed().apply { load(f.save()) }.whole("a", listOf(10L, 20L)))
+        assertFalse("gone in a restart and back", Followed().apply { load(f.save()); look(emptyMap()) }.whole("a", listOf(10L, 20L)))
+        f.removed("a", settled = false)
+        assertFalse("it went without him, so the old one is still his to see", f.whole("a", listOf(10L, 20L)))
     }
 
     @Test fun eachRowNamesTheOneBeforeIt() {
@@ -135,7 +141,9 @@ class PhoneFeedClearTest {
         assertEquals("", f.hand("a", "m1"))
         assertEquals("m1", f.hand("a", "m2"))
         assertEquals("m2", Followed().apply { load(f.save()) }.hand("a", "m3"))
-        f.removed("a")
+        assertTrue("the same one after a restart needs no second row", Followed().apply { load(f.save()) }.has("a", "m2"))
+        f.removed("a", settled = true)
+        assertFalse(f.has("a", "m2"))
         assertEquals("", f.hand("a", "m4"))
     }
 
@@ -167,7 +175,7 @@ class PhoneFeedClearTest {
         assertEquals(listOf(2, 1, 1), listOf(music.getInt("n"), music.getInt("him"), music.getInt("self")))
         val wa = apps.getJSONObject(FeedRules.WHATSAPP)
         assertEquals("one came and was never accounted for", 1, wa.getInt("all") - wa.getInt("same") - wa.getInt("sent"))
-        assertEquals(listOf("com.invented.music" to 2), c.today("2027-01-02"))
+        assertEquals(listOf("com.invented.music" to 2, FeedRules.WHATSAPP to 1), c.today("2027-01-02"))
         assertFalse("no key is saved", c.save().toString().contains("k1"))
     }
 

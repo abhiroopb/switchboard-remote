@@ -145,31 +145,31 @@ class PhoneFeedListener : NotificationListenerService() {
         val item = JSONObject().put("key", key).put("pkg", pkg).put("at", sbn.postTime).put("mark", got.mark)
         if (got.withheld) {
             // Its words stay here. The row says only that this app has something up that the laptop did not read.
-            val again = PhoneFeed.repeats.posted(key, got.mark.hashCode()) == FeedRules.Seen.Verdict.SAME
+            val again = PhoneFeed.repeats.posted(key, got.mark.hashCode()) == FeedRules.Seen.Verdict.SAME || PhoneFeed.followed.has(key, got.mark)
             PhoneFeed.followed.posted(key, got.mark)
             PhoneFeed.followed.doubt(key)
-            PhoneFeed.read(this, sbn, sent = !again)
-            if (again) return
+            if (again) return PhoneFeed.read(this, sbn, sent = false)
             PhoneFeed.dropped.incrementAndGet()
-            return PhoneFeed.enqueue(this, item.put("kind", "held").put("prev", PhoneFeed.followed.hand(key, got.mark)))
+            PhoneFeed.enqueue(this, item.put("kind", "held").put("prev", PhoneFeed.followed.hand(key, got.mark)))
+            return PhoneFeed.read(this, sbn, sent = true)
         }
         val title = got.facts.title
         val text = got.facts.text
-        // In a chat the newest message's time counts too, so the same words sent again are a new message.
-        val verdict = PhoneFeed.repeats.posted(key, (title + "\u0000" + text + "\u0000" + (got.times?.max() ?: 0L)).hashCode())
+        // By the mark, so the laptop always has a row for what is up now, and the same words sent again are a new message.
+        val seen = PhoneFeed.repeats.posted(key, got.mark.hashCode())
         // Why it could never be cleared, in one fixed word (2.0.1). The phone checks again before it clears anything.
         val followed = PhoneFeed.followed
+        val verdict = if (followed.has(key, got.mark)) FeedRules.Seen.Verdict.SAME else seen
         val hold = when {
             followed.isUnsure(key) -> "before"
             got.times != null && !followed.whole(key, got.times) -> "unread"   // more came than this one row can say
-            // The same words went up again with no row of their own, so the laptop has no record of this one.
-            got.times == null && verdict == FeedRules.Seen.Verdict.SAME && !followed.started(key) -> "unread"
+            // It went up again with no row of its own, so the laptop has no record of this one.
+            verdict == FeedRules.Seen.Verdict.SAME && !followed.started(key) -> "unread"
             else -> ClearRules.hold(got.facts)
         }
         followed.posted(key, got.mark)
         if (hold != null) followed.doubt(key) else got.times?.let { followed.learn(key, it) }
-        PhoneFeed.read(this, sbn, sent = verdict != FeedRules.Seen.Verdict.SAME)
-        if (verdict == FeedRules.Seen.Verdict.SAME) return
+        if (verdict == FeedRules.Seen.Verdict.SAME) return PhoneFeed.read(this, sbn, sent = false)
         PhoneFeed.kept.incrementAndGet()
         item.put("kind", "posted")
             .put("channel", FeedRules.safeChannel(FeedRules.clean(n.channelId, FeedRules.CHANNEL_MAX)))
@@ -185,6 +185,7 @@ class PhoneFeedListener : NotificationListenerService() {
             item.put("group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
         }
         PhoneFeed.enqueue(this, item, PhoneFeedContact.clues(this, pkg, title, extras))
+        PhoneFeed.read(this, sbn, sent = true)   // last, since it saves what the reader knows: never more than it handed over
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
@@ -196,8 +197,8 @@ class PhoneFeedListener : NotificationListenerService() {
         val key = PhoneFeed.keyHash(this, sbn!!.key)
         val n = sbn.notification
         if (n != null && skipped(n)) return
-        PhoneFeed.followed.removed(key)
         val mine = ours.remove(key)?.takeIf { byReader && System.currentTimeMillis() - it.first < 60_000L }
+        PhoneFeed.followed.removed(key, settled = mine != null || how != "other")
         PhoneFeed.enqueue(this, JSONObject()
             .put("kind", "removed")
             .put("key", key)

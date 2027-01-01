@@ -9,10 +9,10 @@ import android.os.Bundle
  * are read here: never who sent a message or what it says.
  */
 object PhoneFeedMessages {
-    /** The time of each message, or null when the app lists none or Android gave no answer. */
+    /** The time of each message, or null when the app lists none, leaves a time out, or Android gave no answer. */
     fun times(extras: Bundle?): List<Long>? = try {
         @Suppress("DEPRECATION")
         extras?.getParcelableArray(Notification.EXTRA_MESSAGES)?.filterIsInstance<Bundle>()?.map { it.getLong("time") }
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { all -> all.isNotEmpty() && all.all { it > 0L } }
     } catch (e: Exception) { null }
 }
