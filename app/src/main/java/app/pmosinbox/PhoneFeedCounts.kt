@@ -20,6 +20,9 @@ object CountRules {
 
     private val HEALTH_ANY = listOf("health", "medic", "pharma", "clinic", "doctor", "patient", "therap", "hospital", "fitbit",
         "mychart", "walgreens", "zocdoc", "goodrx", "teladoc", "betterhelp", "headspace", "kaiser")
+    /** Money apps whose names FeedRules.bankPackage doesn't catch. "bank" and "pay" count anywhere, so a game may go in too. */
+    private val MONEY_ANY = listOf("bank", "pay", "capone", "capitalone", "wallet", "finance", "money", "invest", "broker",
+        "credit", "crypto", "coinbase", "robinhood", "wealth", "insur", "tax", "etrade", "revolut", "tiller", "splitwise")
     private val HEALTH_PART = setOf("cvs", "flo", "clue", "kp", "calm", "epic", "glow", "noom", "ovia")
     private val SIGN_IN_ANY = listOf("authenticator", "authy", "duosecurity", "duomobile", "dashlane", "onepassword", "lastpass",
         "bitwarden", "okta", "password", "keepass", "yubico")
@@ -31,7 +34,10 @@ object CountRules {
 
     fun signInPackage(pkg: String): Boolean = SIGN_IN_ANY.any { pkg.lowercase().contains(it) }
 
-    fun privatePackage(pkg: String): Boolean = FeedRules.bankPackage(pkg) || healthPackage(pkg) || signInPackage(pkg)
+    private fun moneyPackage(pkg: String): Boolean = MONEY_ANY.any { pkg.lowercase().contains(it) }
+
+    fun privatePackage(pkg: String): Boolean =
+        FeedRules.bankPackage(pkg) || moneyPackage(pkg) || healthPackage(pkg) || signInPackage(pkg)
 
     private val NAME = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+")
 
@@ -92,6 +98,9 @@ class DayCounts {
         if (up.remove(key) == null) return
         cell(day, app)[if (his) 5 else 4]++
     }
+
+    /** Counting every app was switched off: only these apps' counts stay, here and in the file. */
+    @Synchronized fun keepOnly(apps: Set<String>) { days.values.forEach { it.keys.retainAll(apps) } }
 
     @Synchronized fun changedDays(): List<String> = changed.filter { it in days }
     /** The laptop took this body. A count that came while it was on its way keeps the day changed. */

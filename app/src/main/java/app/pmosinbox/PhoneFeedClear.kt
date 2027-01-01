@@ -92,8 +92,9 @@ object ClearRules {
 
 /**
  * Which notifications of the switched-on apps Nudges has followed from the start. A chat keeps one notification and adds to
- * it, so one that was up before the reader began, or that changed while it was away, may hold a message with no record. It
- * stays until he deals with it. Keys here are the hashed ones.
+ * it, so one that was up before the reader began, or that changed while it was away, may hold a message with no record. So
+ * may one that ever said something withheld, cut, or never to be cleared. Each stays until it goes away, whatever comes on
+ * it later. Keys here are the hashed ones.
  */
 class Followed(private val cap: Int = 300) {
     private val marks = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -103,12 +104,16 @@ class Followed(private val cap: Int = 300) {
 
     @Synchronized fun posted(key: String, mark: String) { marks[key] = mark }
     @Synchronized fun removed(key: String) { marks.remove(key); unsure.remove(key) }
+    /** Not to be cleared from here on, until it has gone away. */
+    @Synchronized fun doubt(key: String) { unsure.add(key) }
     @Synchronized fun isUnsure(key: String): Boolean = key in unsure
     /** How many notifications of switched-on apps are up, as far as the reader knows. */
     @Synchronized fun size(): Int = marks.size
 
     /** What is up right now, by key and mark, when the reader connects or an app is switched on. */
     @Synchronized fun look(up: Map<String, String>) {
+        // Gone while the reader was away: what it knew goes too, so the same key later starts with nothing known.
+        marks.keys.retainAll(up.keys)
         unsure.retainAll(up.keys)
         up.forEach { (key, mark) -> if (marks[key] != mark) unsure.add(key) }
     }

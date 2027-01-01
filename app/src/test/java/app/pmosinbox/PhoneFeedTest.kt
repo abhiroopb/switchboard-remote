@@ -63,7 +63,9 @@ class PhoneFeedTest {
             assertFalse(pkg, FeedRules.allowed(pkg, setOf(pkg), dec27, true))
         }
         assertTrue(FeedRules.OFFERED.none { FeedRules.bankPackage(it.pkg) })
-        assertEquals(listOf(home, FeedRules.NEST, FeedRules.WHATSAPP, FeedRules.MESSAGES), FeedRules.OFFERED.map { it.pkg })
+        assertEquals(listOf(home, FeedRules.NEST, FeedRules.WHATSAPP, FeedRules.MESSAGES, FeedRules.DISCORD, FeedRules.TELEGRAM,
+            FeedRules.SIGNAL, FeedRules.INSTAGRAM, FeedRules.MESSENGER, FeedRules.LINKEDIN), FeedRules.OFFERED.map { it.pkg })
+        assertTrue(FeedRules.OFFERED.none { CountRules.privatePackage(it.pkg) })
     }
 
     // --- drops on the phone ----------------------------------------------------------------------------------------
@@ -99,6 +101,16 @@ class PhoneFeedTest {
         assertEquals("bank", FeedRules.dropReason(FeedRules.MESSAGES, "Alerts", "Acct x1234: available balance is low"))
         assertEquals("bank", FeedRules.dropReason("com.example.bank", "Anything", "Anything"))
         assertNull(FeedRules.dropReason(home, "Driveway", "Vehicle seen"))
+    }
+
+    @Test fun healthTextIsWithheld() {
+        for (text in listOf("Your lab results are ready", "Your prescription is ready for pickup", "Refill due for your medication",
+                "Appointment with Dr. Invented on Monday")) {
+            assertEquals(text, "health", FeedRules.dropReason(FeedRules.MESSAGES, "Invented Sender", text))
+        }
+        assertEquals("private", FeedRules.dropReason("com.inventedhealth.app", "Anything", "Anything"))
+        assertNull(FeedRules.dropReason(FeedRules.WHATSAPP, "Invented Friend", "The results of the match are in"))
+        assertNull(FeedRules.dropReason(FeedRules.WHATSAPP, "Invented Friend", "Dinner at the new place?"))
     }
 
     // --- fields ----------------------------------------------------------------------------------------------------
@@ -200,6 +212,20 @@ class PhoneFeedTest {
         assertTrue(FeedRules.shouldSend(3, FeedRules.Moment.WATCH, 10 * gap, 9 * gap, false))
     }
 
+    @Test fun itAsksWhatIsSettledOnlyWhileClearingIsOn() {
+        val gap = FeedRules.WATCH_GAP_MS
+        for (m in FeedRules.Moment.values()) {
+            assertFalse(FeedRules.shouldAsk(m, clearing = false, up = 3, now = 10 * gap, lastTry = 0))
+            assertFalse(FeedRules.shouldAsk(m, clearing = true, up = 0, now = 10 * gap, lastTry = 0))
+        }
+        assertTrue(FeedRules.shouldAsk(FeedRules.Moment.ANSWER, true, 1, 10 * gap, 10 * gap))
+        assertFalse(FeedRules.shouldAsk(FeedRules.Moment.WATCH, true, 1, 10 * gap, 10 * gap - 1))
+        assertTrue(FeedRules.shouldAsk(FeedRules.Moment.WATCH, true, 1, 10 * gap, 9 * gap))
+        assertFalse(FeedRules.shouldAsk(FeedRules.Moment.FULL, true, 1, 10 * gap, 0))
+        assertTrue(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap, false))
+        assertFalse(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap, true))
+    }
+
     @Test fun healthOnlyPostsAtMostOncePerOpenAndHalfHour() {
 
         assertTrue(FeedRules.shouldSendHealth(FeedRules.Moment.OPEN, 1_000, 0))
@@ -209,13 +235,13 @@ class PhoneFeedTest {
 }
 
 /**
- * The reader never replies, dismisses, cancels, snoozes, taps or lists what is on screen: none of those calls may
- * appear in the phone feed code, comments included.
+ * The reader never replies, snoozes or taps, and it clears in one place only (2.0.1): one notification, by its key, after
+ * ClearRules allows it. None of the calls below may appear in the phone feed code, comments included.
  */
 class PhoneFeedSourceTest {
-    private val forbidden = listOf("cancelNotification", "cancelAllNotifications", "snoozeNotification", "actions",
-        "Notification.Action", "RemoteInput", "contentIntent", "deleteIntent", "fullScreenIntent",
-        "getActiveNotifications", "activeNotifications", "getSnoozedNotifications", "EXTRA_PICTURE", "EXTRA_LARGE_ICON",
+    private val forbidden = listOf("cancelNotifications", "cancelAllNotifications", "cancelAll", "snoozeNotification",
+        "Notification.Action", "RemoteInput", "contentIntent", "deleteIntent", "PendingIntent", "actionIntent",
+        "getActiveNotifications", "getSnoozedNotifications", "EXTRA_PICTURE", "EXTRA_LARGE_ICON",
         "getNotificationChannels", "migrateNotificationFilter")
 
     private fun feedFiles(): List<File> {
@@ -240,7 +266,7 @@ class PhoneFeedSourceTest {
      *  screen, and the reader itself stays private to its own file. */
     @Test fun noFileInTheAppActsOnNotifications() {
         val dir = feedFiles().first().parentFile!!
-        val anywhere = listOf("cancelNotification", "cancelAllNotifications", "snoozeNotification", "getActiveNotifications",
+        val anywhere = listOf("cancelNotifications", "cancelAllNotifications", "snoozeNotification", "getActiveNotifications",
             "getSnoozedNotifications", "PhoneFeedListener.live")
         for (f in dir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }) {
             val text = f.readText()
@@ -248,6 +274,41 @@ class PhoneFeedSourceTest {
         }
         val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
         assertTrue(listener.contains("@Volatile private var live"))
+    }
+
+    /** 2.0.1: one clear call in the whole app, by key, after every check, and one place that lists what is up. */
+    @Test fun oneClearCallBehindEveryCheck() {
+        val dir = feedFiles().first().parentFile!!
+        val all = dir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.associate { it.name to it.readText() }
+        for (word in listOf("cancelNotification", "activeNotifications")) {
+            val at = all.filterValues { it.contains(word) }
+            assertEquals(word, setOf("PhoneFeedListener.kt"), at.keys)
+            assertEquals(word, 1, Regex(word).findAll(at.values.single()).count())
+        }
+        val listener = all.getValue("PhoneFeedListener.kt")
+        val clear = listener.substringAfter("private fun clearOne(").substringBefore("\n    }")
+        val call = clear.indexOf("cancelNotification(sbn.key)")
+        assertTrue(call > 0)
+        for (check in listOf("prefs.feedPaused", "prefs.feedClearStopped", "ask.pkg", "ask.key", "listed(sbn)", "ClearRules.hold(",
+                "ask.mark", "isUnsure(")) {
+            assertTrue(check, clear.indexOf(check) in 0 until call)
+        }
+        // Buttons are counted and a full screen alert is noticed. Neither is ever opened or pressed.
+        assertEquals(1, Regex("\\bactions\\b").findAll(listener).count())
+        assertTrue(listener.contains("n.actions?.size"))
+        assertEquals(1, Regex("fullScreenIntent").findAll(listener).count())
+        assertTrue(listener.contains("n.fullScreenIntent != null"))
+    }
+
+    /** An app that is only counted gives its name, its user and its flags, and nothing it says. */
+    @Test fun countingReadsNoWords() {
+        val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
+        val counted = listener.substringAfter("private fun counted(").substringBefore("\n    }")
+        val feed = feedFiles().first { it.name == "PhoneFeed.kt" }.readText()
+        val count = feed.substringAfter("fun count(ctx: Context, sbn").substringBefore("\n    }")
+        for (text in listOf(counted, count)) for (word in listOf("extras", "EXTRA_", "channelId", "title", "text", "tickerText")) {
+            assertFalse(word, text.contains(word))
+        }
     }
 
     /** 1.7.1: the listener reads these notification extras and no others (the group flag is the only new one). */
@@ -270,7 +331,9 @@ class PhoneFeedSourceTest {
     @Test fun theListenerReadsOnlyTheseExtras() {
         val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
         val read = Regex("Notification\\.(EXTRA_[A-Z_]+)").findAll(listener).map { it.groupValues[1] }.toSet()
-        assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION"), read)
+        // 2.0.1 added the last three: what kind of notification it is, never what it says.
+        assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION", "EXTRA_TEMPLATE",
+            "EXTRA_MEDIA_SESSION", "EXTRA_SHOW_CHRONOMETER"), read)
         // No extra by its raw name, no walk over every key, no parcel (the message history carries other senders).
         assertTrue(listener.contains(".put(\"group\""))   // the payload carries the flag when Android sets it
         assertFalse(listener.contains("NotificationCompat"))

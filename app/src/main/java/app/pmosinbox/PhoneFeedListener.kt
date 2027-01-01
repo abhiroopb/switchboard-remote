@@ -16,8 +16,10 @@ import java.time.LocalDate
  *
  * For a listed app it reads the title, the text (at most 500 characters), the channel, the post time, the key, whether
  * Android marks it a group conversation (1.7.1), the facts ClearRules needs (flags, category, how many buttons), and later
- * how the notification went away. Never pictures or any other extra. One whose words are withheld (bank, code, health)
- * sends a row with no words, so the laptop knows something is there that it did not read.
+ * how the notification went away. For a one-to-one WhatsApp or Messages chat, and only once he allowed Contacts,
+ * PhoneFeedContact also reads who sent it, to say whether that person is saved. Never pictures or any other extra. One
+ * whose words are withheld (bank, code, health) sends a row with no words, so the laptop knows something is there that
+ * it did not read.
  *
  * Clearing (2.0.1) is one call in one place, clearOne(): one notification, by its key, after the laptop says its record is
  * settled, and only if ClearRules allows it and its words and time are still the ones the laptop recorded. It never
@@ -135,16 +137,20 @@ class PhoneFeedListener : NotificationListenerService() {
         if (got.withheld) {
             // Its words stay here. The row says only that this app has something up that the laptop did not read.
             val again = PhoneFeed.repeats.posted(key, got.mark.hashCode()) == FeedRules.Seen.Verdict.SAME
+            PhoneFeed.followed.posted(key, got.mark)
+            PhoneFeed.followed.doubt(key)
             PhoneFeed.read(this, sbn, sent = !again)
             if (again) return
             PhoneFeed.dropped.incrementAndGet()
-            PhoneFeed.followed.posted(key, got.mark)
             return PhoneFeed.enqueue(this, item.put("kind", "held"))
         }
         val title = got.facts.title
         val text = got.facts.text
         val verdict = PhoneFeed.repeats.posted(key, (title + "\u0000" + text).hashCode())
+        // Why it could never be cleared, in one fixed word (2.0.1). The phone checks again before it clears anything.
+        val hold = if (PhoneFeed.followed.isUnsure(key)) "before" else ClearRules.hold(got.facts)
         PhoneFeed.followed.posted(key, got.mark)
+        if (hold != null) PhoneFeed.followed.doubt(key)
         PhoneFeed.read(this, sbn, sent = verdict != FeedRules.Seen.Verdict.SAME)
         if (verdict == FeedRules.Seen.Verdict.SAME) return
         PhoneFeed.kept.incrementAndGet()
@@ -153,15 +159,14 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("title", FeedRules.safeTitle(title))
             .put("text", text)
             .put("update", verdict == FeedRules.Seen.Verdict.UPDATE)
-        // Why it could never be cleared, in one fixed word (2.0.1). The phone checks again before it clears anything.
-        (if (PhoneFeed.followed.isUnsure(key)) "before" else ClearRules.hold(got.facts))?.let { item.put("hold", it) }
+        hold?.let { item.put("hold", it) }
         // Android's own flag for a group conversation (1.7.1), sent only when the notification sets it: a missing flag
         // stays unknown, and the laptop never turns group chatter, or an unknown chat, into a nudge.
         val extras = n.extras
         if (extras?.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION) == true) {
             item.put("group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
         }
-        PhoneFeed.enqueue(this, item)
+        PhoneFeed.enqueue(this, item, PhoneFeedContact.clues(this, pkg, title, extras))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
@@ -185,14 +190,14 @@ class PhoneFeedListener : NotificationListenerService() {
     // --- clearing (2.0.1) -------------------------------------------------------------------------------------------
 
     /** What is up now. The only place the reader lists notifications, and it uses only the two below. */
-    private fun up(): List<StatusBarNotification> =
-        try { activeNotifications?.filterNotNull() } catch (e: Exception) { null } ?: emptyList()
+    private fun up(): List<StatusBarNotification>? =
+        try { activeNotifications?.filterNotNull() } catch (e: Exception) { null }   // null: Android gave no answer
 
     /** Marks what a listed app has up that the record does not know from its start: it is never cleared. */
     private fun look() {
         PhoneFeed.today(this)   // what the reader had followed before it was last stopped is loaded first
         val found = HashMap<String, String>()
-        for (sbn in up()) {
+        for (sbn in up() ?: return) {
             listed(sbn) ?: continue
             val n = sbn.notification ?: continue
             if (!skipped(n)) found[PhoneFeed.keyHash(this, sbn.key)] = read(sbn, n).mark
@@ -203,7 +208,7 @@ class PhoneFeedListener : NotificationListenerService() {
     /** One notification, or one fixed word on why it stays. */
     private fun clearOne(ask: ClearRules.Ask): String {
         if (prefs.feedPaused || prefs.feedClearStopped) return "stopped"
-        val sbn = up().firstOrNull { it.packageName == ask.pkg && PhoneFeed.keyHash(this, it.key) == ask.key } ?: return "gone"
+        val sbn = (up() ?: return "failed").firstOrNull { it.packageName == ask.pkg && PhoneFeed.keyHash(this, it.key) == ask.key } ?: return "gone"
         if (ownCheck(sbn)) {
             if (PhoneFeed.mark(this, sbn.key, sbn.postTime, null) != ask.mark) return "changed"
         } else {

@@ -187,6 +187,18 @@ object FeedRules {
     private val PHONE_TITLE = Regex("^[+()\\d\\s.-]{7,}(\\(\\d+ (new )?messages?\\))?$")
     const val UNKNOWN_NUMBER = "Unknown number"
 
+    /** The Contacts part of the Phone feed page (rt-5822c93ad981). The first line is the reason he sees before Android asks. */
+    const val CONTACTS_WHY = "Lets the laptop draft WhatsApp and text replies only to people you've saved."
+    const val CONTACTS_HOW = "The check runs on this phone, with the contact link or number that came with the message, and adds " +
+        "only yes or no. The name on the notification goes to the laptop as before. A business you saved counts as saved."
+    const val CONTACTS_OFF = "Not allowed yet. Everything else works without it."
+    /** Counts since the app started. All "nothing to look up" means the chat app attaches no link, so drafts never come. */
+    fun contactsLine(app: String, byLink: Int, byNumber: Int, no: Int, unlinked: Int, failed: Int): String =
+        if (byLink + byNumber + no + unlinked + failed == 0) "$app: no message checked yet." else
+            "$app: ${byLink + byNumber} saved ($byLink by contact link, $byNumber by number), $no not saved, $unlinked with nothing to look up" +
+                (if (failed > 0) ", $failed failed." else ".")
+    const val CONTACTS_SETTINGS = "If Android didn't show its question, allow it in App info: tap Permissions, Contacts, then Allow."
+
     /** The title as it leaves the phone: a bare phone number becomes "Unknown number". */
     fun safeTitle(title: String): String =
         if (PHONE_TITLE.matches(title.trim()) && title.count { it.isDigit() } >= 7) UNKNOWN_NUMBER else title

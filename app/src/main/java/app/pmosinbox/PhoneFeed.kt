@@ -157,10 +157,12 @@ object PhoneFeed {
         }
     }
 
-    /** From the listener: one item, queued off the main thread. A full queue sends at once. */
-    fun enqueue(ctx: Context, item: JSONObject) {
+    /** From the listener: one item, queued off the main thread. A full queue sends at once. With `who`, the sender is
+     *  looked up in Contacts first, on this thread, and only true or false joins the item (rt-5822c93ad981). */
+    fun enqueue(ctx: Context, item: JSONObject, who: PhoneFeedContact.Clues? = null) {
         val app = ctx.applicationContext
         exec.execute {
+            who?.let { PhoneFeedContact.saved(app, it) }?.let { item.put("saved", it) }
             val size = synchronized(lock) {
                 val q = items(app) ?: return@execute
                 q.add(item.toString())
@@ -229,7 +231,9 @@ object PhoneFeed {
     /** Sends the totals of each day that changed. Executor thread only. */
     private fun sendCounts(app: Context, prefs: Prefs) {
         for (day in counts.changedDays()) {
-            if (!collecting(Prefs(app))) return   // paused mid-send
+            val now = Prefs(app)
+            if (!collecting(now)) return   // paused mid-send
+            if (!now.feedCounts) counts.keepOnly(now.feedApps)   // switched off: nothing of any other app goes, from now
             val body = counts.body(day)
             val (code, answer) = post(app, JSONArray(), body)
             if (code !in 200..299) { hold(code); return }
@@ -424,7 +428,11 @@ object PhoneFeed {
                 NotificationListenerService.requestRebind(ComponentName(ctx, PhoneFeedListener::class.java))
             } catch (e: Exception) { }
             val app = ctx.applicationContext
-            exec.execute { loadCounts(app); PhoneFeedListener.look() }   // an app just switched on may have older ones up
+            exec.execute {
+                loadCounts(app)
+                Prefs(app).let { if (!it.feedCounts) { counts.keepOnly(it.feedApps); saveCounts(app) } }
+                PhoneFeedListener.look()   // an app just switched on may have older ones up
+            }
         } else {
             PhoneFeedListener.unbind()
         }

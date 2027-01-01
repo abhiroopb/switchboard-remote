@@ -16,6 +16,9 @@
     <!-- 1.9.x text reading for Nudges (rt-28475dbb799d): read only, asked from the Nudges tab on his tap. Never
          SEND_SMS, RECEIVE_SMS or any write: scripts/release-check.sh and SmsReaderTest refuse those. -->
     <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- 2.0.1 saved contacts (rt-5822c93ad981): read only, asked from the Phone feed page on his tap, to say true or false
+         for a chat's sender. Contacts never leave the phone. Never WRITE_CONTACTS: release-check.sh and SmsReaderTest refuse it. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- READ_SMS would mark telephony as required; the Tab has none and installs all the same. -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
