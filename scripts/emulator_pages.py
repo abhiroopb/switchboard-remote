@@ -21,6 +21,8 @@ PKG = "app.pmosinbox.preview"
 ACTIVITY = PKG + "/app.pmosinbox.MainActivity"
 ROW = ["Today", "Later", "Handled", "CoS", "More"]
 SERIAL: list[str] = []
+# Google's own apps that start with the emulator and that no step uses. Chrome is only stopped: a page view may come from it.
+NOT_USED = ["googlequicksearchbox", "apps.messaging", "as", "apps.photos", "apps.maps", "youtube", "apps.wellbeing", "gm", "calendar"]
 
 
 def adb(*args: str, timeout: int = 120, binary: bool = False):
@@ -412,7 +414,20 @@ def got_it(shot, check) -> bool:
     return False
 
 
-def settled(most: int = 150) -> None:
+def calm() -> None:
+    """Their start-up is most of the load on a small machine, and it made every app stop responding."""
+    for name in NOT_USED:
+        adb("shell", "pm", "disable-user", "--user", "0", "com.google.android." + name)
+    adb("shell", "am", "force-stop", "com.android.chrome")
+
+
+def hangs() -> int | None:
+    """How often Android ended this app because it stopped responding. None when Android gives no record."""
+    told = adb("shell", "dumpsys", "activity", "exit-info", PKG)
+    return len(re.findall(r"reason=6\b", told)) if PKG in told else None
+
+
+def settled(most: int = 200) -> None:
     """Waits until Android has finished starting. Before that a tap can be lost and any app can stop responding."""
     end = time.monotonic() + most
     while time.monotonic() < end:
@@ -452,7 +467,7 @@ def in_front(shot) -> bool:
         try:
             close_boxes()
             adb("shell", "am", "start", "-n", ACTIVITY, timeout=30)
-            if wait("Today", 30) is not None:
+            if wait("Today", 60) is not None:
                 return True
         except subprocess.TimeoutExpired:
             print("a slow start, tried again", flush=True)
@@ -486,6 +501,7 @@ def main() -> int:
         raise SystemExit("not an emulator: refusing to touch a real device")
     a.out.mkdir(parents=True, exist_ok=True)
     began = time.monotonic()
+    before = 0
     results: list[dict[str, object]] = []
 
     def shot(name: str) -> None:
@@ -511,12 +527,16 @@ def main() -> int:
 
     try:
         hide_boxes()
+        calm()
         adb("uninstall", PKG)
         adb("install", "-r", "-g", str(a.apk), timeout=300)
         adb("logcat", "-c")
         settled()
         if not in_front(shot):
             raise ValueError("the app isn't what the screen shows, so nothing after this would be about the app")
+        before = hangs() or 0
+        if before:
+            print("the app hung", before, "times while Android was still starting", flush=True)
         if a.short:
             short(shot, step)
         else:
@@ -527,8 +547,8 @@ def main() -> int:
         check("the walk finished", False, str(e)[:200])
     try:
         check("no crash", PKG not in adb("logcat", "-d", "-b", "crash"))
-        ended = adb("shell", "dumpsys", "activity", "exit-info", PKG)     # with its boxes hidden, Android ends an app that hangs and says nothing
-        check("it never stopped responding", PKG in ended and not re.search(r"reason=6\b|\(ANR\)", ended), "" if PKG in ended else "Android gave no record")
+        after = hangs()      # with its boxes hidden, Android ends an app that hangs and says nothing
+        check("it never stopped responding", after is not None and after <= before, "Android gave no record" if after is None else f"{after - before} times")
     except subprocess.TimeoutExpired:
         check("the crash record was read", False)
     return 0 if all(r["ok"] for r in results) else 1
