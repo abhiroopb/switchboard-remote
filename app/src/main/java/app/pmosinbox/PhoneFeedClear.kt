@@ -117,6 +117,8 @@ class Followed(private val cap: Int = 300) {
     private val unsure = HashSet<String>()
 
     @Synchronized fun posted(key: String, mark: String) { marks[key] = mark }
+    /** Still the very one: nothing came in between the check and the clear. */
+    @Synchronized fun shows(key: String, mark: String): Boolean = marks[key] == mark
 
     /** One row goes to the laptop. Returns the mark of the row before it on this notification, "" for the first. */
     @Synchronized fun hand(key: String, mark: String): String = (handed[key] ?: "").also { handed[key] = mark }

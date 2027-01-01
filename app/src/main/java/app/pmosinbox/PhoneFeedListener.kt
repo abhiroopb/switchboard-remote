@@ -198,7 +198,9 @@ class PhoneFeedListener : NotificationListenerService() {
         val n = sbn.notification
         if (n != null && skipped(n)) return
         val mine = ours.remove(key)?.takeIf { byReader && System.currentTimeMillis() - it.first < 60_000L }
-        PhoneFeed.followed.removed(key, settled = mine != null || how != "other")
+        // An app that takes its own group summary down gives the same reason as his swipe, so that one is never taken as his.
+        val his = how != "other" && reason != REASON_GROUP_SUMMARY_CANCELED
+        PhoneFeed.followed.removed(key, settled = his || (mine != null && PhoneFeed.followed.shows(key, mine.second)))
         PhoneFeed.enqueue(this, JSONObject()
             .put("kind", "removed")
             .put("key", key)

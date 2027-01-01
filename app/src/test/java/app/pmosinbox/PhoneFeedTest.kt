@@ -338,6 +338,7 @@ class PhoneFeedSourceTest {
         // 2.0.1 added the last four: what kind of notification it is, never what it says.
         assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION", "EXTRA_TEMPLATE",
             "EXTRA_MEDIA_SESSION", "EXTRA_SHOW_CHRONOMETER", "EXTRA_TEXT_LINES"), read)
+        assertTrue("an app's own summary cancel is not his", listener.contains("reason != REASON_GROUP_SUMMARY_CANCELED"))
         // The lines are counted, never read, and the message list gives its times and nothing else.
         assertTrue(listener.contains("getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size"))
         val messages = feedFiles().first { it.name == "PhoneFeedMessages.kt" }.readText()

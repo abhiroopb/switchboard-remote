@@ -75,6 +75,8 @@ class PhoneFeedClearTest {
     @Test fun whatWasUpBeforeTheReaderIsNeverSure() {
         val f = Followed()
         f.posted("known", "m1"); f.hand("known", "m1")
+        assertTrue(f.shows("known", "m1"))
+        assertFalse(f.shows("known", "m2"))
         f.look(mapOf("known" to "m1", "old" to "m2"))
         assertFalse(f.isUnsure("known"))
         assertTrue(f.isUnsure("old"))
