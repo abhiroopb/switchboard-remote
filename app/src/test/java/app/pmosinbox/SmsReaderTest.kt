@@ -28,9 +28,10 @@ class SmsReaderTest {
             "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
             "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             "android.permission.USE_BIOMETRIC", "android.permission.HIDE_OVERLAY_WINDOWS", "android.permission.RECORD_AUDIO", "android.permission.READ_SMS",
+            "android.permission.READ_CONTACTS",
             "app.pmosinbox.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), listIn(script, "allowed_permissions"))
         val never = listIn(script, "never_permissions")
-        for (p in listOf("SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "WRITE_SMS", "READ_CONTACTS")) {
+        for (p in listOf("SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "WRITE_SMS", "WRITE_CONTACTS", "GET_ACCOUNTS", "READ_CALL_LOG")) {
             assertTrue(p, "android.permission.$p" in never)
         }
         assertTrue(listIn(script, "allowed_permissions").none { it in never })
@@ -43,6 +44,8 @@ class SmsReaderTest {
         val allowed = listIn(File(root(), "scripts/release-check.sh").readText(), "allowed_permissions")
         assertTrue(asked.toString(), asked.all { it in allowed })
         assertTrue("android.permission.READ_SMS" in asked)
+        assertTrue("android.permission.READ_CONTACTS" in asked)   // rt-5822c93ad981: read, never written
+        assertTrue(asked.none { it.endsWith("WRITE_CONTACTS") || it.endsWith("GET_ACCOUNTS") })
         assertTrue(asked.none { it.endsWith("SEND_SMS") || it.endsWith("RECEIVE_SMS") || it.endsWith("WRITE_SMS") })
     }
 

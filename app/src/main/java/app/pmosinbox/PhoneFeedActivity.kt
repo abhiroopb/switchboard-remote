@@ -1,5 +1,6 @@
 package app.pmosinbox
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import java.time.LocalDate
 
@@ -24,6 +26,11 @@ class PhoneFeedActivity : LockedActivity() {
     private lateinit var pal: Palette
     private lateinit var access: TextView
     private lateinit var queue: TextView
+    private lateinit var contacts: TextView
+    private lateinit var askContacts: View
+    private var contactsRationaleBefore = false
+    private companion object { const val REQ_CONTACTS = 11 }
+
     private val switches = mutableListOf<Pair<FeedRules.Offer, MaterialSwitch>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,8 +85,9 @@ class PhoneFeedActivity : LockedActivity() {
 
         box.addView(label("What is read"))
         box.addView(Ui.text(this, "For the apps you switch on: the app, the notification channel, the title, the text " +
-            "(up to 500 characters), the time, whether it's a group chat, and whether you opened it or swiped it " +
-            "away. A sender shown only as a phone number goes as \"Unknown number\". Never pictures, replies " +
+            "(up to 500 characters), the time, whether it's a group chat, whether you opened it or swiped it " +
+            "away, and whether a WhatsApp or Messages sender is in your contacts, if you allow that below. A sender " +
+            "shown only as a phone number goes as \"Unknown number\". Never pictures, replies " +
             "or other apps. Codes, short-code senders and bank messages are dropped on the phone.\n\n" +
             "It goes only to your laptop, over Tailscale, through the same pairing as the inbox. The laptop keeps it " +
             "14 days in its private folder, then keeps only daily counts.", 15f, pal.ink).apply {
@@ -94,11 +102,15 @@ class PhoneFeedActivity : LockedActivity() {
         }.apply { layoutParams = wrap(top = 8) })
         box.addView(muted("Switchboard is sideloaded, so Android may say the setting is restricted. Then open App " +
             "info, tap the three-dot menu, tap Allow restricted settings, and allow Switchboard again."))
-        box.addView(Ui.button(this, "Open App info", "outlined") {
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            } catch (e: Exception) { }
-        }.apply { layoutParams = wrap(top = 8) })
+        box.addView(Ui.button(this, "Open App info", "outlined") { openAppInfo() }.apply { layoutParams = wrap(top = 8) })
+
+        box.addView(label("Contacts"))
+        box.addView(Ui.text(this, FeedRules.CONTACTS_WHY, 15f, pal.ink).apply { setLineSpacing(0f, 1.2f) })
+        box.addView(muted(FeedRules.CONTACTS_HOW))
+        contacts = Ui.text(this, "", 15f, pal.ink)
+        box.addView(contacts)
+        askContacts = Ui.button(this, "Allow contacts", "tonal") { askContacts() }.apply { layoutParams = wrap(top = 8) }
+        box.addView(askContacts)
 
         box.addView(label("Sending"))
         queue = Ui.text(this, "", 15f, pal.ink)
@@ -123,6 +135,37 @@ class PhoneFeedActivity : LockedActivity() {
         refresh()   // back from Android's notification access page
     }
 
+    /** READ_CONTACTS, asked only here, on his tap. Android may refuse without asking once he said no twice: then only App
+     *  info can change it. */
+    private fun askContacts() {
+        contactsRationaleBefore = shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+        boxNext()
+        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_CONTACTS) return
+        boxNext(false)
+        refresh()
+        if (grantResults.isEmpty()) return   // cancelled, as on a double tap: not a no
+        val after = shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+        if (SmsRules.settingsNext(PhoneFeedContact.allowed(this), contactsRationaleBefore, after) && canShowDialog()) {
+            track(MaterialAlertDialogBuilder(this)
+                .setTitle("Allow contacts")
+                .setMessage(FeedRules.CONTACTS_SETTINGS)
+                .setPositiveButton("Open App info") { _, _ -> openAppInfo() }
+                .setNegativeButton("Cancel", null)
+                .show())
+        }
+    }
+
+    private fun openAppInfo() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) { }
+    }
+
     private fun refresh() {
         if (!::access.isInitialized) return
         val granted = try {
@@ -136,6 +179,13 @@ class PhoneFeedActivity : LockedActivity() {
             !on -> "Allowed. No app is switched on, so nothing is read."
             else -> "Allowed and reading the apps switched on above."
         }
+        val contactsOn = PhoneFeedContact.allowed(this)
+        contacts.text = if (!contactsOn) FeedRules.CONTACTS_OFF else
+            "Allowed. Since Switchboard last started:\n" + listOf("WhatsApp" to PhoneFeedContact.whatsApp, "Messages" to PhoneFeedContact.messages)
+                .joinToString("\n") { (app, t) ->
+                    FeedRules.contactsLine(app, t.yesByLink.get(), t.yesByNumber.get(), t.no.get(), t.unlinked.get(), t.failed.get())
+                }
+        askContacts.visibility = if (contactsOn) View.GONE else View.VISIBLE
         switches.forEach { (_, sw) -> sw.alpha = if (prefs.feedPaused) 0.6f else 1f }
         val n = PhoneFeed.queued(this)
         val last = prefs.feedLastSent

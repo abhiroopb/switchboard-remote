@@ -14,7 +14,8 @@ import java.time.LocalDate
  * For every notification, the first check is the package name against the owner's list, then the device's own
  * user (nothing from a work profile), before any other field is read. For a listed app it reads the title, the
  * text (at most 500 characters), the channel, the post time, the key, whether Android marks it a group conversation
- * (1.7.1), and later how the notification went away.
+ * (1.7.1), and later how the notification went away. For a one-to-one WhatsApp or Messages chat, and only once he
+ * allowed Contacts, PhoneFeedContact also reads who sent it, to say whether that person is saved.
  * Never pictures or any other extra. It never replies, dismisses, snoozes or taps anything: those calls are not in
  * this code, and PhoneFeedSourceTest fails if they appear.
  *
@@ -104,7 +105,7 @@ class PhoneFeedListener : NotificationListenerService() {
         if (extras?.containsKey(Notification.EXTRA_IS_GROUP_CONVERSATION) == true) {
             item.put("group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false))
         }
-        PhoneFeed.enqueue(this, item)
+        PhoneFeed.enqueue(this, item, PhoneFeedContact.clues(this, pkg, title, extras))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {

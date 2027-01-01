@@ -127,10 +127,12 @@ object PhoneFeed {
         }
     }
 
-    /** From the listener: one item, queued off the main thread. A full queue sends at once. */
-    fun enqueue(ctx: Context, item: JSONObject) {
+    /** From the listener: one item, queued off the main thread. A full queue sends at once. With `who`, the sender is
+     *  looked up in Contacts first, on this thread, and only true or false joins the item (rt-5822c93ad981). */
+    fun enqueue(ctx: Context, item: JSONObject, who: PhoneFeedContact.Clues? = null) {
         val app = ctx.applicationContext
         exec.execute {
+            who?.let { PhoneFeedContact.saved(app, it) }?.let { item.put("saved", it) }
             val size = synchronized(lock) {
                 val q = items(app) ?: return@execute
                 q.add(item.toString())

@@ -5,7 +5,7 @@
 #   - one signer, APK Signature Scheme v2 or v3, not debuggable, not test-only, no cleartext traffic;
 #   - targetSdk 35 or higher (Play Protect warns about apps built for an older Android);
 #   - no permission outside the list below, so a new one is a reviewed choice, never a library's side effect, and
-#     none on the never list (SMS sends, receives and writes, contacts, calls), whatever the list says;
+#     none on the never list (SMS sends, receives and writes, changes to contacts, calls), whatever the list says;
 #   - a version name newer than every published one, read from the GitHub project's tags: the phone compares names, so a
 #     second build with the same one never reaches it (builds 37 and 40 both said 2.0.0). Run this before the tag is made.
 #   scripts/release-check.sh [apk]   default app/build/outputs/apk/release/app-release.apk
@@ -37,9 +37,11 @@ android.permission.USE_BIOMETRIC
 android.permission.HIDE_OVERLAY_WINDOWS
 android.permission.RECORD_AUDIO
 android.permission.READ_SMS
+android.permission.READ_CONTACTS
 app.pmosinbox.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 "
-# READ_SMS (rt-28475dbb799d): text reading for Nudges, read only, added on purpose. These never ship, even if a
+# READ_SMS (rt-28475dbb799d): text reading for Nudges, read only, added on purpose. READ_CONTACTS (rt-5822c93ad981): whether
+# a chat's sender is saved, looked up on the phone, read only, added on purpose. These never ship, even if a
 # later edit adds them to the list above: Switchboard never sends, receives as the SMS app, or writes texts.
 never_permissions="
 android.permission.SEND_SMS
@@ -48,7 +50,8 @@ android.permission.RECEIVE_MMS
 android.permission.RECEIVE_WAP_PUSH
 android.permission.WRITE_SMS
 android.permission.BROADCAST_SMS
-android.permission.READ_CONTACTS
+android.permission.WRITE_CONTACTS
+android.permission.GET_ACCOUNTS
 android.permission.READ_CALL_LOG
 android.permission.CALL_PHONE
 "
