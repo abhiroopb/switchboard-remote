@@ -40,16 +40,19 @@ class PhoneFeedListener : NotificationListenerService() {
         /** An app was switched on: what it has up already was never recorded from its start. */
         fun look() { live?.look() }
 
-        /** Clears what ClearRules allows of these, one by one, and says what happened to each. Null: not connected. */
-        fun clear(asks: List<ClearRules.Ask>): List<Pair<ClearRules.Ask, String>>? {
+        /** Clears what ClearRules allows of these, one by one, and says why each of the others stays. No word means Android
+         *  was asked, and onNotificationRemoved says when it has gone. Null: not connected. */
+        fun clear(asks: List<ClearRules.Ask>): List<Pair<ClearRules.Ask, String?>>? {
             val reader = live ?: return null
             return asks.map { ask -> ask to try { reader.clearOne(ask) } catch (e: Exception) { "failed" } }
         }
     }
 
     private lateinit var prefs: Prefs
-    /** Hashed keys this reader cleared itself, until Android says they are gone. */
-    private val ours: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Hashed keys this reader cleared itself, with when and the mark, until Android says they are gone. */
+    private val ours = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    /** When each of the last clears happened, for the cap on an hour. Used on the phone feed's own thread only. */
+    private val cleared = ArrayDeque<Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -101,7 +104,7 @@ class PhoneFeedListener : NotificationListenerService() {
     private fun ownCheck(sbn: StatusBarNotification): Boolean =
         sbn.packageName == packageName && sbn.notification?.channelId == ClearRules.CHECK_CHANNEL
 
-    private class Read(val facts: ClearRules.Facts, val withheld: Boolean, val mark: String)
+    private class Read(val facts: ClearRules.Facts, val withheld: Boolean, val mark: String, val times: List<Long>?)
 
     /** What a listed app's notification says, for the record and for clearing alike, so the two can never differ. */
     private fun read(sbn: StatusBarNotification, n: Notification): Read {
@@ -111,15 +114,20 @@ class PhoneFeedListener : NotificationListenerService() {
         val rawText = if (!big.isNullOrBlank()) big else extras?.getCharSequence(Notification.EXTRA_TEXT)
         val title = FeedRules.clean(rawTitle, FeedRules.TITLE_MAX)
         val text = FeedRules.clean(rawText, FeedRules.TEXT_MAX)
+        // A chat that lists no messages can't show whether one was missed, and a list of lines holds more than was read.
+        val times = if (ClearRules.chat(sbn.packageName)) PhoneFeedMessages.times(extras) else null
+        val lines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0
+        val more = lines > 1 || (ClearRules.chat(sbn.packageName) && times == null)
         val facts = ClearRules.Facts(
             pkg = sbn.packageName, clearable = sbn.isClearable, flags = n.flags, category = n.category,
             fullScreen = n.fullScreenIntent != null, template = extras?.getString(Notification.EXTRA_TEMPLATE) ?: "",
             media = extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true,
             clock = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true,
             buttons = n.actions?.size ?: 0, title = title, text = text,
-            cut = (rawTitle?.length ?: 0) > FeedRules.TITLE_MAX || (rawText?.length ?: 0) > FeedRules.TEXT_MAX)
+            cut = more || (rawTitle?.length ?: 0) > FeedRules.TITLE_MAX || (rawText?.length ?: 0) > FeedRules.TEXT_MAX)
         val withheld = FeedRules.dropReason(sbn.packageName, title, text) != null
-        return Read(facts, withheld, PhoneFeed.mark(this, sbn.key, sbn.postTime, if (withheld) null else title to text))
+        val mark = PhoneFeed.mark(this, sbn.key, times?.max() ?: n.`when`.takeIf { it > 0 } ?: sbn.postTime, if (withheld) null else title to text)
+        return Read(facts, withheld, mark, times)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -131,6 +139,7 @@ class PhoneFeedListener : NotificationListenerService() {
         PhoneFeed.posted.incrementAndGet()
         val n = sbn.notification ?: return
         if (skipped(n)) return
+        PhoneFeed.arrived(this, sbn)
         val key = PhoneFeed.keyHash(this, sbn.key)
         val got = read(sbn, n)
         val item = JSONObject().put("key", key).put("pkg", pkg).put("at", sbn.postTime).put("mark", got.mark)
@@ -142,15 +151,23 @@ class PhoneFeedListener : NotificationListenerService() {
             PhoneFeed.read(this, sbn, sent = !again)
             if (again) return
             PhoneFeed.dropped.incrementAndGet()
-            return PhoneFeed.enqueue(this, item.put("kind", "held"))
+            return PhoneFeed.enqueue(this, item.put("kind", "held").put("prev", PhoneFeed.followed.hand(key, got.mark)))
         }
         val title = got.facts.title
         val text = got.facts.text
-        val verdict = PhoneFeed.repeats.posted(key, (title + "\u0000" + text).hashCode())
+        // In a chat the newest message's time counts too, so the same words sent again are a new message.
+        val verdict = PhoneFeed.repeats.posted(key, (title + "\u0000" + text + "\u0000" + (got.times?.max() ?: 0L)).hashCode())
         // Why it could never be cleared, in one fixed word (2.0.1). The phone checks again before it clears anything.
-        val hold = if (PhoneFeed.followed.isUnsure(key)) "before" else ClearRules.hold(got.facts)
-        PhoneFeed.followed.posted(key, got.mark)
-        if (hold != null) PhoneFeed.followed.doubt(key)
+        val followed = PhoneFeed.followed
+        val hold = when {
+            followed.isUnsure(key) -> "before"
+            got.times != null && !followed.whole(key, got.times) -> "unread"   // more came than this one row can say
+            // The same words went up again with no row of their own, so the laptop has no record of this one.
+            got.times == null && verdict == FeedRules.Seen.Verdict.SAME && !followed.started(key) -> "unread"
+            else -> ClearRules.hold(got.facts)
+        }
+        followed.posted(key, got.mark)
+        if (hold != null) followed.doubt(key) else got.times?.let { followed.learn(key, it) }
         PhoneFeed.read(this, sbn, sent = verdict != FeedRules.Seen.Verdict.SAME)
         if (verdict == FeedRules.Seen.Verdict.SAME) return
         PhoneFeed.kept.incrementAndGet()
@@ -160,6 +177,7 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("text", text)
             .put("update", verdict == FeedRules.Seen.Verdict.UPDATE)
         hold?.let { item.put("hold", it) }
+        item.put("prev", followed.hand(key, got.mark))
         // Android's own flag for a group conversation (1.7.1), sent only when the notification sets it: a missing flag
         // stays unknown, and the laptop never turns group chatter, or an unknown chat, into a nudge.
         val extras = n.extras
@@ -171,12 +189,15 @@ class PhoneFeedListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         val how = FeedRules.removal(reason, REASON_CLICK, REASON_CANCEL, REASON_CANCEL_ALL, REASON_GROUP_SUMMARY_CANCELED)
-        if (sbn != null && counted(sbn)) PhoneFeed.gone(this, sbn, his = how != "other")
+        val byReader = reason == REASON_LISTENER_CANCEL
+        if (sbn != null && ownCheck(sbn)) return PhoneFeed.checkGone(this, sbn, ours = byReader)
+        if (sbn != null && counted(sbn)) PhoneFeed.gone(this, sbn, his = if (byReader) null else how != "other")
         val pkg = listed(sbn) ?: return
         val key = PhoneFeed.keyHash(this, sbn!!.key)
         val n = sbn.notification
         if (n != null && skipped(n)) return
         PhoneFeed.followed.removed(key)
+        val mine = ours.remove(key)?.takeIf { byReader && System.currentTimeMillis() - it.first < 60_000L }
         PhoneFeed.enqueue(this, JSONObject()
             .put("kind", "removed")
             .put("key", key)
@@ -184,7 +205,8 @@ class PhoneFeedListener : NotificationListenerService() {
             .put("channel", FeedRules.safeChannel(FeedRules.clean(n?.channelId, FeedRules.CHANNEL_MAX)))
             .put("at", System.currentTimeMillis())
             // Its own word, so the laptop never takes a clear of ours for him opening or dismissing it.
-            .put("reason", if (reason == REASON_LISTENER_CANCEL && ours.remove(key)) "nudges" else how))
+            .put("reason", if (mine != null) "nudges" else how))
+        if (mine != null) PhoneFeed.cleared(this, pkg, key, mine.second)
     }
 
     // --- clearing (2.0.1) -------------------------------------------------------------------------------------------
@@ -205,8 +227,8 @@ class PhoneFeedListener : NotificationListenerService() {
         PhoneFeed.followed.look(found)
     }
 
-    /** One notification, or one fixed word on why it stays. */
-    private fun clearOne(ask: ClearRules.Ask): String {
+    /** Asks Android to clear one notification, or says in one fixed word why it stays. */
+    private fun clearOne(ask: ClearRules.Ask): String? {
         if (prefs.feedPaused || prefs.feedClearStopped) return "stopped"
         val sbn = (up() ?: return "failed").firstOrNull { it.packageName == ask.pkg && PhoneFeed.keyHash(this, it.key) == ask.key } ?: return "gone"
         if (ownCheck(sbn)) {
@@ -219,8 +241,12 @@ class PhoneFeedListener : NotificationListenerService() {
             if (PhoneFeed.followed.isUnsure(ask.key)) return "before"
             if (got.mark != ask.mark) return "changed"
         }
-        ours.add(ask.key)
+        val now = System.currentTimeMillis()
+        while (cleared.isNotEmpty() && now - cleared.first() > 60 * 60_000L) cleared.removeFirst()
+        if (cleared.size >= ClearRules.HOUR_MAX) return "stopped"
+        cleared.addLast(now)
+        ours[ask.key] = now to ask.mark
         cancelNotification(sbn.key)
-        return "cleared"
+        return null
     }
 }

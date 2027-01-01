@@ -105,7 +105,7 @@ class PhoneFeedTest {
 
     @Test fun healthTextIsWithheld() {
         for (text in listOf("Your lab results are ready", "Your prescription is ready for pickup", "Refill due for your medication",
-                "Appointment with Dr. Invented on Monday")) {
+                "Appointment with Dr. Invented on Monday", "Your HIV test came back positive")) {
             assertEquals(text, "health", FeedRules.dropReason(FeedRules.MESSAGES, "Invented Sender", text))
         }
         assertEquals("private", FeedRules.dropReason("com.inventedhealth.app", "Anything", "Anything"))
@@ -218,12 +218,15 @@ class PhoneFeedTest {
             assertFalse(FeedRules.shouldAsk(m, clearing = false, up = 3, now = 10 * gap, lastTry = 0))
             assertFalse(FeedRules.shouldAsk(m, clearing = true, up = 0, now = 10 * gap, lastTry = 0))
         }
-        assertTrue(FeedRules.shouldAsk(FeedRules.Moment.ANSWER, true, 1, 10 * gap, 10 * gap))
+        val minute = FeedRules.ANSWER_GAP_MS
+        assertFalse(FeedRules.shouldAsk(FeedRules.Moment.ANSWER, true, 1, 10 * gap, 10 * gap - minute + 1))
+        assertTrue(FeedRules.shouldAsk(FeedRules.Moment.ANSWER, true, 1, 10 * gap, 10 * gap - minute))
         assertFalse(FeedRules.shouldAsk(FeedRules.Moment.WATCH, true, 1, 10 * gap, 10 * gap - 1))
         assertTrue(FeedRules.shouldAsk(FeedRules.Moment.WATCH, true, 1, 10 * gap, 9 * gap))
         assertFalse(FeedRules.shouldAsk(FeedRules.Moment.FULL, true, 1, 10 * gap, 0))
-        assertTrue(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap, false))
-        assertFalse(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap, true))
+        assertFalse(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap - minute + 1, false))
+        assertTrue(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 10 * gap - minute, false))
+        assertFalse(FeedRules.shouldSend(1, FeedRules.Moment.ANSWER, 10 * gap, 0, true))
     }
 
     @Test fun healthOnlyPostsAtMostOncePerOpenAndHalfHour() {
@@ -280,8 +283,9 @@ class PhoneFeedSourceTest {
     @Test fun oneClearCallBehindEveryCheck() {
         val dir = feedFiles().first().parentFile!!
         val all = dir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.associate { it.name to it.readText() }
-        for (word in listOf("cancelNotification", "activeNotifications")) {
-            val at = all.filterValues { it.contains(word) }
+        // The inbox watch lists Switchboard's own alerts, through the notification manager, which shows an app no others.
+        for ((word, where) in listOf("cancelNotification" to all, "activeNotifications" to all.filterKeys { it.startsWith("PhoneFeed") })) {
+            val at = where.filterValues { it.contains(word) }
             assertEquals(word, setOf("PhoneFeedListener.kt"), at.keys)
             assertEquals(word, 1, Regex(word).findAll(at.values.single()).count())
         }
@@ -331,9 +335,14 @@ class PhoneFeedSourceTest {
     @Test fun theListenerReadsOnlyTheseExtras() {
         val listener = feedFiles().first { it.name == "PhoneFeedListener.kt" }.readText()
         val read = Regex("Notification\\.(EXTRA_[A-Z_]+)").findAll(listener).map { it.groupValues[1] }.toSet()
-        // 2.0.1 added the last three: what kind of notification it is, never what it says.
+        // 2.0.1 added the last four: what kind of notification it is, never what it says.
         assertEquals(setOf("EXTRA_TITLE", "EXTRA_BIG_TEXT", "EXTRA_TEXT", "EXTRA_IS_GROUP_CONVERSATION", "EXTRA_TEMPLATE",
-            "EXTRA_MEDIA_SESSION", "EXTRA_SHOW_CHRONOMETER"), read)
+            "EXTRA_MEDIA_SESSION", "EXTRA_SHOW_CHRONOMETER", "EXTRA_TEXT_LINES"), read)
+        // The lines are counted, never read, and the message list gives its times and nothing else.
+        assertTrue(listener.contains("getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size"))
+        val messages = feedFiles().first { it.name == "PhoneFeedMessages.kt" }.readText()
+        assertEquals(listOf("EXTRA_MESSAGES"), Regex("EXTRA_[A-Z_]+").findAll(messages).map { it.value }.toList())
+        assertEquals(listOf("getLong(\"time\")"), Regex("get\\w+\\(\"\\w+\"\\)").findAll(messages).map { it.value }.toList())
         // No extra by its raw name, no walk over every key, no parcel (the message history carries other senders).
         assertTrue(listener.contains(".put(\"group\""))   // the payload carries the flag when Android sets it
         assertFalse(listener.contains("NotificationCompat"))

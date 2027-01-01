@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -143,6 +144,10 @@ object PhoneFeed {
     /** Pausing deletes what waits to go (the owner pauses because something private just came in). */
     fun discard(ctx: Context) {
         val app = ctx.applicationContext
+        loadCounts(app)
+        counts.clear()
+        // At once, so a quick resume can't come first. What came while paused has no record: nothing up now is ever cleared.
+        followed.clear()
         exec.execute {
             synchronized(lock) {
                 // No read first: a file that failed to read is deleted too, and so is a temp copy a failed rename left.
@@ -150,9 +155,6 @@ object PhoneFeed {
                 count.set(0)
                 try { file(app).delete(); File(file(app).path + ".tmp").delete() } catch (e: Exception) { }
             }
-            loadCounts(app)
-            counts.clear()
-            followed.clear()   // what came while paused has no record, so nothing that is up now is ever cleared
             try { countsFile(app).delete(); File(countsFile(app).path + ".tmp").delete() } catch (e: Exception) { }
         }
     }
@@ -190,9 +192,14 @@ object PhoneFeed {
         }
     }
 
+    private val saving = AtomicBoolean()
+
+    /** One save waits at a time, and it takes everything that came before it runs. */
     private fun saveCounts(ctx: Context) {
+        if (!saving.compareAndSet(false, true)) return
         val app = ctx.applicationContext
         exec.execute {
+            saving.set(false)
             try {
                 val f = countsFile(app)
                 val tmp = File(f.path + ".tmp")
@@ -205,14 +212,18 @@ object PhoneFeed {
     /** One notification of any app, by name only. */
     fun count(ctx: Context, sbn: StatusBarNotification) {
         loadCounts(ctx)
-        counts.posted(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key)
-        saveCounts(ctx)
+        if (counts.posted(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key)) saveCounts(ctx)
     }
 
-    fun gone(ctx: Context, sbn: StatusBarNotification, his: Boolean) {
+    fun gone(ctx: Context, sbn: StatusBarNotification, his: Boolean?) {
         loadCounts(ctx)
-        counts.removed(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key, his)
-        saveCounts(ctx)
+        if (counts.removed(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key, his)) saveCounts(ctx)
+    }
+
+    /** One post of a switched-on app, before it is read. */
+    fun arrived(ctx: Context, sbn: StatusBarNotification) {
+        loadCounts(ctx)
+        counts.arrived(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName))
     }
 
     /** One post of a switched-on app: handed to the laptop, or a repeat with nothing new. */
@@ -228,17 +239,20 @@ object PhoneFeed {
         return counts.today(CountRules.day(System.currentTimeMillis()))
     }
 
+    /** The only apps whose names go to the laptop. The phone keeps the other names for the Phone feed page. */
+    private val NAMED = FeedRules.OFFERED.map { it.pkg }.toSet()
+
     /** Sends the totals of each day that changed. Executor thread only. */
     private fun sendCounts(app: Context, prefs: Prefs) {
         for (day in counts.changedDays()) {
             val now = Prefs(app)
             if (!collecting(now)) return   // paused mid-send
             if (!now.feedCounts) counts.keepOnly(now.feedApps)   // switched off: nothing of any other app goes, from now
-            val body = counts.body(day)
+            val body = counts.body(day, NAMED)
+            lastCounts = SystemClock.elapsedRealtime()   // a failed one waits its turn too
             val (code, answer) = post(app, JSONArray(), body)
             if (code !in 200..299) { hold(code); return }
-            lastCounts = SystemClock.elapsedRealtime()
-            counts.sent(day, body)
+            counts.sent(day, body, NAMED)
             obey(app, prefs, answer)
         }
     }
@@ -253,32 +267,38 @@ object PhoneFeed {
         if (path in ANSWERS) app?.let { moment(it, FeedRules.Moment.ANSWER) }
     }
 
-    /** Clears what the laptop's answer names, one at a time, and queues one fixed word on what happened to each. */
+    /** Clears what the laptop's answer names, one at a time, and queues one fixed word on each that stays. The word
+     *  "cleared" comes from Android itself, once the notification has gone (cleared()). */
     private fun obey(app: Context, prefs: Prefs, answer: JSONObject) {
-        prefs.feedClearing = answer.optBoolean("clearing", false)
-        val asks = ClearRules.asks(answer)
+        val on = answer.optBoolean("clearing", false)
+        prefs.feedClearing = on
+        // While clearing is off, Switchboard's own daily check is the only thing it may name.
+        val asks = ClearRules.asks(answer).filter { on || it.pkg == app.packageName }
         if (asks.isEmpty()) return
         val done = PhoneFeedListener.clear(asks) ?: return   // the reader is not connected: the laptop asks again
-        synchronized(lock) {
-            val q = items(app) ?: return
-            for ((ask, result) in done) {
-                q.add(JSONObject().put("kind", "clear").put("key", ask.key).put("pkg", ask.pkg).put("mark", ask.mark)
-                    .put("at", System.currentTimeMillis()).put("result", result).toString())
-            }
-            if (q.size > FeedRules.QUEUE_MAX) q.subList(0, q.size - FeedRules.QUEUE_MAX).clear()
-            save(app, q)
-        }
+        for ((ask, result) in done) if (result != null) report(app, ask.pkg, ask.key, ask.mark, result)
     }
+
+    private fun report(ctx: Context, pkg: String, key: String, mark: String, result: String) =
+        enqueue(ctx, JSONObject().put("kind", "clear").put("key", key).put("pkg", pkg).put("mark", mark)
+            .put("at", System.currentTimeMillis()).put("result", result))
+
+    /** Android says one that Nudges cleared has gone. */
+    fun cleared(ctx: Context, pkg: String, key: String, mark: String) = report(ctx, pkg, key, mark, "cleared")
 
     private const val CHECK_ID = 7301
     private const val CHECK_HOUR = 9
+    private const val CHECK_LASTS_MS = 2 * 60 * 60_000L
+    @Volatile private var lastCheck = 0L
 
     /** Once a day, a silent notification of Switchboard's own, so a reader that has gone deaf shows. The laptop records it
-     *  and names it, and the reader clears it: the whole route, on nothing of his. It goes by itself after two hours. */
+     *  and names it, and the reader clears it: the whole route, on nothing of his. It goes by itself after two hours, and
+     *  one that was never cleared is tried again. Posted only when the laptop has just answered. */
     private fun dailyCheck(app: Context, prefs: Prefs) {
         val now = java.time.LocalDateTime.now()
         val today = now.toLocalDate().toString()
         if (!connected || now.hour < CHECK_HOUR || prefs.feedCheckDay == today) return
+        if (lastCheck != 0L && SystemClock.elapsedRealtime() - lastCheck < CHECK_LASTS_MS) return
         try {
             val nm = app.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(ClearRules.CHECK_CHANNEL, "Daily check", NotificationManager.IMPORTANCE_MIN).apply {
@@ -287,14 +307,21 @@ object PhoneFeed {
             })
             nm.notify(CHECK_ID, Notification.Builder(app, ClearRules.CHECK_CHANNEL).setSmallIcon(R.drawable.ic_stat_switchboard)
                 .setContentTitle("Daily check of the phone feed").setContentText("It clears itself in a few minutes.")
-                .setTimeoutAfter(2 * 60 * 60_000L).build())
-            prefs.feedCheckDay = today
+                .setTimeoutAfter(CHECK_LASTS_MS).build())
+            lastCheck = SystemClock.elapsedRealtime()
         } catch (e: Exception) { }
     }
 
     fun checkArrived(ctx: Context, sbn: StatusBarNotification) {
         enqueue(ctx, JSONObject().put("kind", "check").put("key", keyHash(ctx, sbn.key)).put("pkg", sbn.packageName)
             .put("at", sbn.postTime).put("mark", mark(ctx, sbn.key, sbn.postTime, null)))
+    }
+
+    /** The check has gone. Only a clear of ours makes today's check done. */
+    fun checkGone(ctx: Context, sbn: StatusBarNotification, ours: Boolean) {
+        if (!ours) return
+        Prefs(ctx).feedCheckDay = java.time.LocalDate.now().toString()
+        cleared(ctx, sbn.packageName, keyHash(ctx, sbn.key), mark(ctx, sbn.key, sbn.postTime, null))
     }
 
     // --- sends -----------------------------------------------------------------------------------------------------
@@ -314,7 +341,7 @@ object PhoneFeed {
             prune(app, prefs)
             if (collecting(prefs) && moment != FeedRules.Moment.ANSWER) {
                 loadCounts(app)
-                dailyCheck(app, prefs)
+                if (moment == FeedRules.Moment.WATCH) dailyCheck(app, prefs)
                 if (connected && counts.changedDays().isNotEmpty() && (lastCounts == 0L || now - lastCounts >= CountRules.GAP_MS)) {
                     sendCounts(app, prefs)
                 }
@@ -423,16 +450,15 @@ object PhoneFeed {
     /** After the pause switch or an app switch changed: bind the reader again, or let it go at once. */
     fun apply(ctx: Context) {
         val prefs = Prefs(ctx)
+        val app = ctx.applicationContext
+        loadCounts(app)
+        if (!prefs.feedCounts) { counts.keepOnly(prefs.feedApps); saveCounts(app) }
         if (collecting(prefs)) {
             try {
                 NotificationListenerService.requestRebind(ComponentName(ctx, PhoneFeedListener::class.java))
             } catch (e: Exception) { }
-            val app = ctx.applicationContext
-            exec.execute {
-                loadCounts(app)
-                Prefs(app).let { if (!it.feedCounts) { counts.keepOnly(it.feedApps); saveCounts(app) } }
-                PhoneFeedListener.look()   // an app just switched on may have older ones up
-            }
+            // At once, before the next notification is handed over: an app just switched on may have older ones up.
+            PhoneFeedListener.look()
         } else {
             PhoneFeedListener.unbind()
         }

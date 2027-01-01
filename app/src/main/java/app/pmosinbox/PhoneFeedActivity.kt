@@ -98,8 +98,8 @@ class PhoneFeedActivity : LockedActivity() {
                 refresh()
             }
         })
-        box.addView(muted("The app's name, how many came, and whether you dealt with them. Never what they say. Bank, health " +
-            "and sign-in apps are counted together, with no names."))
+        box.addView(muted("How many came and whether you dealt with them. Never what they say. The laptop gets the names of the " +
+            "apps above, and one number for all the others. Bank, health and sign-in apps have no names here either."))
         counted = Ui.text(this, "", 15f, pal.ink).apply { setLineSpacing(0f, 1.2f) }
         box.addView(counted)
 
@@ -123,8 +123,8 @@ class PhoneFeedActivity : LockedActivity() {
             "(up to 500 characters), the time, whether it's a group chat, what kind of notification it is, whether " +
             "you opened it or swiped it away, and whether a WhatsApp or Messages sender is in your contacts, if you " +
             "allow that below. A sender shown only as a phone number goes as \"Unknown number\". Never " +
-            "pictures or replies. The words of codes, short-code senders, bank messages and health messages never leave " +
-            "the phone. The laptop is told only that one came.\n\n" +
+            "pictures or replies. What looks like a code, a short-code sender, a bank message or a health message stays " +
+            "on the phone. The laptop is told only that one came.\n\n" +
             "It goes only to your laptop, over Tailscale, through the same pairing as the inbox. The laptop keeps it " +
             "14 days in its private folder, then keeps only daily counts.", 15f, pal.ink).apply {
             setLineSpacing(0f, 1.2f)

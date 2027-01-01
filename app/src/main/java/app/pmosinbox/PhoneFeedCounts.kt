@@ -8,7 +8,7 @@ import org.json.JSONObject
  *
  * For an app he has not switched on, a count is all there is: the listener hands this file an app's name and a key that
  * is never stored or sent, and no title, text or channel is read. Bank, health and sign-in apps are counted together
- * under one name, so the laptop never learns which of them he has.
+ * under one name, here too. The laptop gets the names of the apps he can switch on, and one number for all the rest.
  */
 object CountRules {
     /** Bank, health and sign-in apps, together. */
@@ -82,21 +82,24 @@ class DayCounts {
         return apps.getOrPut(name) { IntArray(FIELDS.size) }
     }
 
-    @Synchronized fun posted(day: String, app: String, key: String) {
+    /** False when it is only a change of one already counted, so there is nothing to save. */
+    @Synchronized fun posted(day: String, app: String, key: String): Boolean {
         val new = up.put(key, true) == null
         if (new) cell(day, app)[0]++
+        return new
     }
 
-    /** One post of an app he switched on: handed to the laptop, or a repeat with nothing new. */
-    @Synchronized fun read(day: String, app: String, sent: Boolean) {
-        val c = cell(day, app)
-        c[1]++
-        c[if (sent) 3 else 2]++
-    }
+    /** One post of an app he switched on, before anything in it is read: what read() never accounts for shows as lost. */
+    @Synchronized fun arrived(day: String, app: String) { cell(day, app)[1]++ }
 
-    @Synchronized fun removed(day: String, app: String, key: String, his: Boolean) {
-        if (up.remove(key) == null) return
+    /** What came of that post: handed to the laptop, or a repeat with nothing new. */
+    @Synchronized fun read(day: String, app: String, sent: Boolean) { cell(day, app)[if (sent) 3 else 2]++ }
+
+    /** `his` is null when Nudges cleared it, which is neither. False when nothing was counted. */
+    @Synchronized fun removed(day: String, app: String, key: String, his: Boolean?): Boolean {
+        if (up.remove(key) == null || his == null) return false
         cell(day, app)[if (his) 5 else 4]++
+        return true
     }
 
     /** Counting every app was switched off: only these apps' counts stay, here and in the file. */
@@ -104,12 +107,20 @@ class DayCounts {
 
     @Synchronized fun changedDays(): List<String> = changed.filter { it in days }
     /** The laptop took this body. A count that came while it was on its way keeps the day changed. */
-    @Synchronized fun sent(day: String, body: JSONObject) { if (body(day).toString() == body.toString()) changed.remove(day) }
+    @Synchronized fun sent(day: String, body: JSONObject, names: Set<String>? = null) {
+        if (body(day, names).toString() == body.toString()) changed.remove(day)
+    }
 
-    /** {"day", "apps": {name: {field: count}}}, zeros left out. Totals for the day so far, so one sent twice is the same. */
-    @Synchronized fun body(day: String): JSONObject {
+    /** {"day", "apps": {name: {field: count}}}, zeros left out. Totals for the day so far, so one sent twice is the same.
+     *  With `names`, every other app goes together under OTHER: what leaves the phone names only the apps he can switch on. */
+    @Synchronized fun body(day: String, names: Set<String>? = null): JSONObject {
         val apps = JSONObject()
+        val all = java.util.TreeMap<String, IntArray>()
         days[day]?.forEach { (app, c) ->
+            val to = all.getOrPut(if (names == null || app in names) app else CountRules.OTHER) { IntArray(FIELDS.size) }
+            c.forEachIndexed { i, n -> to[i] += n }
+        }
+        all.forEach { (app, c) ->
             apps.put(app, JSONObject().apply { FIELDS.forEachIndexed { i, f -> if (c[i] > 0) put(f, c[i]) } })
         }
         return JSONObject().put("day", day).put("apps", apps)

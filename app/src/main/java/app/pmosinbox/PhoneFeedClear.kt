@@ -1,6 +1,7 @@
 package app.pmosinbox
 
 import android.app.Notification
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -23,8 +24,11 @@ object ClearRules {
     const val CHECK_CHANNEL = "feed_check"
     /** At most this many in one answer. */
     const val ASKS_MAX = 20
+    /** At most this many in an hour, whatever the laptop asks. */
+    const val HOUR_MAX = 60
 
     fun clearable(pkg: String): Boolean = pkg in CHAT || pkg in PLAIN
+    fun chat(pkg: String): Boolean = pkg in CHAT
 
     /** The facts a decision needs, read from the notification once. */
     data class Facts(
@@ -42,8 +46,8 @@ object ClearRules {
     )
     private const val RUNNING = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or Notification.FLAG_FOREGROUND_SERVICE
     private val CALL_TEXT = Regex("(?i)\\b(?:missed|incoming|ongoing|declined)\\s+(?:group\\s+)?(?:voice\\s+|video\\s+)?calls?\\b")
-    private val ALARM_TEXT = Regex("(?i)\\b(?:smoke|carbon monoxide|fire|heat alarm|alarm|siren|leak|flood|glass break|break-in|intruder|" +
-        "intrusion|emergency|evacuate|security (?:alert|event|system)|unlocked|left open|freez\\w*)\\b|\\bCO\\b")
+    private val ALARM_TEXT = Regex("(?i)\\b(?:smoke|carbon monoxide|fire|gas|alarms?|sirens?|leak\\w*|flood\\w*|glass|break\\w*|break-in|intruder|" +
+        "intrusion|emergency|evacuate|security (?:alert|event|system)|unlocked|open|jammed|freez\\w*)\\b|\\bCO\\b")
     private val SIGN_IN_TEXT = Regex("(?i)\\b(?:sign(?:ing)?[- ]?in|log(?:ging)?[- ]?in|is it you|was this you|is this you|approve|deny|" +
         "new device|linked device|trying to)\\b")
 
@@ -59,9 +63,11 @@ object ClearRules {
         f.clock -> "timer"
         CALL_TEXT.containsMatchIn(f.title) || CALL_TEXT.containsMatchIn(f.text) -> "call"
         f.pkg in PLAIN && (ALARM_TEXT.containsMatchIn(f.title) || ALARM_TEXT.containsMatchIn(f.text)) -> "alarm"
-        f.pkg in PLAIN && SIGN_IN_TEXT.containsMatchIn(f.title + "\n" + f.text) -> "sign-in"
-        // A prompt is a notification with buttons. A chat app's are Reply and Mark as read, on a notification it calls a message.
-        f.buttons > 0 && !(f.pkg in CHAT && f.category == Notification.CATEGORY_MESSAGE) -> "buttons"
+        SIGN_IN_TEXT.containsMatchIn(f.title + "\n" + f.text) -> "sign-in"
+        // A chat app's notice that it doesn't call a message is about the account or the app.
+        f.pkg in CHAT && f.category != Notification.CATEGORY_MESSAGE -> "system"
+        // A prompt is a notification with buttons. A chat message's are Reply and Mark as read.
+        f.buttons > 0 && f.pkg !in CHAT -> "buttons"
         FeedRules.dropReason(f.pkg, f.title, f.text) != null -> "private"
         f.cut || f.text.isBlank() -> "unread"                                // Nudges did not read all of it
         else -> null
@@ -82,7 +88,9 @@ object ClearRules {
         }.distinctBy { it.key }
     }
 
-    /** The words and the post time of one notification as a mark under this install's own salt. It changes when either does. */
+    /** The words and the time of one notification as a mark under this install's own salt. It changes when either does. The
+     *  time is the newest message's in a chat, since a chat app posts the same message again and again, and else the
+     *  one the app gave it, or the post's. */
     fun mark(key: String, postTime: Long, title: String, text: String, salt: ByteArray): String =
         FeedRules.keyHash("mark\u0000$key\u0000$postTime\u0000$title\u0000$text", salt)
 
@@ -97,13 +105,31 @@ object ClearRules {
  * it later. Keys here are the hashed ones.
  */
 class Followed(private val cap: Int = 300) {
-    private val marks = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > cap
+    private fun <T> recent() = object : LinkedHashMap<String, T>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?): Boolean = size > cap
     }
+    /** What is up, by key: its mark as it is now. */
+    private val marks = recent<String>()
+    /** The mark of the last row handed to the laptop for what is up. The next row names it, so a lost row shows. */
+    private val handed = recent<String>()
+    /** The message times already handed over. Kept after a chat goes away, since the app may put the same ones up again. */
+    private val times = recent<List<Long>>()
     private val unsure = HashSet<String>()
 
     @Synchronized fun posted(key: String, mark: String) { marks[key] = mark }
-    @Synchronized fun removed(key: String) { marks.remove(key); unsure.remove(key) }
+
+    /** One row goes to the laptop. Returns the mark of the row before it on this notification, "" for the first. */
+    @Synchronized fun hand(key: String, mark: String): String = (handed[key] ?: "").also { handed[key] = mark }
+    @Synchronized fun started(key: String): Boolean = key in handed
+
+    /** True when everything on this chat is either recorded or the one message being recorded now. */
+    @Synchronized fun whole(key: String, now: List<Long>): Boolean {
+        val fresh = now - times[key].orEmpty().toSet()
+        return fresh.isEmpty() || (fresh.size == 1 && fresh.single() == now.max())
+    }
+    @Synchronized fun learn(key: String, now: List<Long>) { times[key] = now.takeLast(TIMES) }
+
+    @Synchronized fun removed(key: String) { marks.remove(key); handed.remove(key); unsure.remove(key) }
     /** Not to be cleared from here on, until it has gone away. */
     @Synchronized fun doubt(key: String) { unsure.add(key) }
     @Synchronized fun isUnsure(key: String): Boolean = key in unsure
@@ -114,11 +140,25 @@ class Followed(private val cap: Int = 300) {
     @Synchronized fun look(up: Map<String, String>) {
         // Gone while the reader was away: what it knew goes too, so the same key later starts with nothing known.
         marks.keys.retainAll(up.keys)
+        handed.keys.retainAll(up.keys)
         unsure.retainAll(up.keys)
         up.forEach { (key, mark) -> if (marks[key] != mark) unsure.add(key) }
     }
 
-    @Synchronized fun save(): JSONObject = JSONObject().apply { marks.forEach { (k, v) -> if (k !in unsure) put(k, v) } }
-    @Synchronized fun load(saved: JSONObject?) { saved?.keys()?.forEach { if (it !in marks) marks[it] = saved.optString(it) } }
-    @Synchronized fun clear() { marks.clear() }
+    /** Everything but what is unsure, which comes back unsure. */
+    @Synchronized fun save(): JSONObject = JSONObject().apply {
+        put("marks", JSONObject().apply { marks.forEach { (k, v) -> if (k !in unsure) put(k, v) } })
+        put("handed", JSONObject().apply { handed.forEach { (k, v) -> if (k !in unsure) put(k, v) } })
+        put("times", JSONObject().apply { times.forEach { (k, v) -> put(k, JSONArray(v)) } })
+    }
+    @Synchronized fun load(saved: JSONObject?) {
+        saved?.optJSONObject("marks")?.let { o -> o.keys().forEach { if (it !in marks) marks[it] = o.optString(it) } }
+        saved?.optJSONObject("handed")?.let { o -> o.keys().forEach { if (it !in handed) handed[it] = o.optString(it) } }
+        saved?.optJSONObject("times")?.let { o ->
+            o.keys().forEach { k -> if (k !in times) o.optJSONArray(k)?.let { a -> times[k] = (0 until a.length()).map(a::optLong) } }
+        }
+    }
+    @Synchronized fun clear() { marks.clear(); handed.clear(); times.clear(); unsure.clear() }
+
+    private companion object { const val TIMES = 50 }
 }

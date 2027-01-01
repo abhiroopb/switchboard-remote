@@ -69,6 +69,9 @@ object FeedRules {
     /** A health-only post while the feed is paused or off: at most one per app open, and this far apart. */
     const val HEALTH_GAP_MS = 30 * 60_000L
 
+    /** A run of answered cards sends once a minute at most, so the laptop's limit never silences the feed. */
+    const val ANSWER_GAP_MS = 60_000L
+
     fun canEnable(pkg: String, today: LocalDate): Boolean {
         if (CountRules.privatePackage(pkg)) return false
         val offer = OFFERED.firstOrNull { it.pkg == pkg } ?: return false
@@ -163,7 +166,8 @@ object FeedRules {
     private val HEALTH_TEXT = Regex(
         "(?i)\\b(?:lab|test|blood|scan|x-ray|mri|biopsy|screening) results?\\b|\\bprescriptions?\\b|\\brx\\b|\\brefills?\\b|" +
             "\\bdiagnos(?:is|ed|es)\\b|\\bbiopsy\\b|\\bpharmacy\\b|\\bpatient portal\\b|\\bmychart\\b|\\bmedical records?\\b|" +
-            "\\bappointment with (?:dr|doctor)\\b|\\b(?:medication|dosage)\\b"
+            "\\bappointment with (?:dr|doctor)\\b|\\b(?:medication|dosage|chemo\\w*|hiv|sti|std)\\b|"
+            + "\\btest(?:s|ed)? (?:came back|positive|negative)\\b"
     )
 
     /** Why this notification is dropped on the phone, or null to keep it. */
@@ -237,10 +241,10 @@ object FeedRules {
      * The noise signal: opened (a tap), swiped (the owner dismissed this one), cleared (dismissed in bulk: a swiped
      * group, which Google Home makes of camera alerts, or Clear all), or other (the app or the system).
      */
-    fun removal(reason: Int, click: Int, cancel: Int, cancelAll: Int, groupCancel: Int): String = when (reason) {
+    fun removal(reason: Int, click: Int, cancel: Int, all: Int, groupCancel: Int): String = when (reason) {
         click -> "opened"
         cancel -> "swiped"
-        cancelAll, groupCancel -> "cleared"
+        all, groupCancel -> "cleared"
         else -> "other"
     }
 
@@ -273,14 +277,15 @@ object FeedRules {
             Moment.OPEN -> true
             Moment.FULL -> queued >= FLUSH_AT && (!failed || now - lastTry >= WATCH_GAP_MS)
             Moment.WATCH -> (queued >= FLUSH_AT && !failed) || now - lastTry >= WATCH_GAP_MS
-            Moment.ANSWER -> !failed
+            Moment.ANSWER -> !failed && now - lastTry >= ANSWER_GAP_MS
         }
 
     /** With nothing to send, whether to ask the laptop what it has settled: only while clearing is on, with something of
      *  a switched-on app still up. Never on a timer: these are the same moments as above. */
     fun shouldAsk(moment: Moment, clearing: Boolean, up: Int, now: Long, lastTry: Long): Boolean =
         clearing && up > 0 && when (moment) {
-            Moment.OPEN, Moment.ANSWER -> true
+            Moment.OPEN -> true
+            Moment.ANSWER -> now - lastTry >= ANSWER_GAP_MS
             Moment.WATCH -> now - lastTry >= WATCH_GAP_MS
             Moment.FULL -> false
         }

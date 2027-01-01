@@ -40,7 +40,10 @@ class PhoneFeedClearTest {
             "call" to chat.copy(text = "Missed voice call"),
             "alarm" to home.copy(text = "Smoke detected in the invented hall"), "alarm" to home.copy(text = "Front door unlocked"),
             "sign-in" to home.copy(text = "Is it you trying to connect?"),
-            "buttons" to home.copy(buttons = 1), "buttons" to chat.copy(category = null),
+            "buttons" to home.copy(buttons = 1), "system" to chat.copy(category = null),
+            "sign-in" to chat.copy(text = "New login from a device, was this you?"), "alarm" to home.copy(text = "Glass breaking heard"),
+            "alarm" to home.copy(text = "Water leaking under the invented sink"), "alarm" to home.copy(text = "Alarms are sounding"),
+            "alarm" to home.copy(text = "Garage door is open"),
             "private" to chat.copy(text = "Your invented code is 482913"), "private" to chat.copy(text = "Your lab results are ready"),
             "unread" to chat.copy(text = ""), "unread" to chat.copy(cut = true),
         )
@@ -109,7 +112,31 @@ class PhoneFeedClearTest {
         val after = Followed().apply { load(before.save()); look(mapOf("a" to "m1", "b" to "m2")) }
         assertFalse(after.isUnsure("a"))
         assertTrue(after.isUnsure("b"))
-        assertFalse("an unsure one isn't saved as known", after.save().has("b"))
+        assertFalse("an unsure one isn't saved as known", after.save().getJSONObject("marks").has("b"))
+    }
+
+    /** Security review, 2.0.1: one notification can hold messages that no row ever said. */
+    @Test fun severalMessagesAtOnceAreNotWhole() {
+        val f = Followed()
+        assertTrue(f.whole("a", listOf(10L)))
+        f.learn("a", listOf(10L))
+        assertTrue("one more", f.whole("a", listOf(10L, 20L)))
+        assertFalse("two more", f.whole("a", listOf(10L, 20L, 30L)))
+        assertFalse("one that came late, under the newest", f.whole("a", listOf(5L, 10L)))
+        assertFalse("a chat it never saw", f.whole("b", listOf(10L, 20L)))
+        f.removed("a")
+        assertTrue("the app puts the old one up again with a new one", f.whole("a", listOf(10L, 20L)))
+        assertTrue(Followed().apply { load(f.save()) }.whole("a", listOf(10L, 20L)))
+    }
+
+    @Test fun eachRowNamesTheOneBeforeIt() {
+        val f = Followed()
+        assertFalse(f.started("a"))
+        assertEquals("", f.hand("a", "m1"))
+        assertEquals("m1", f.hand("a", "m2"))
+        assertEquals("m2", Followed().apply { load(f.save()) }.hand("a", "m3"))
+        f.removed("a")
+        assertEquals("", f.hand("a", "m4"))
     }
 
     // --- the count of every app ---------------------------------------------------------------------------------------
@@ -129,14 +156,17 @@ class PhoneFeedClearTest {
         c.posted("2027-01-02", "com.invented.music", "k2")
         c.removed("2027-01-02", "com.invented.music", "k1", his = true)
         c.removed("2027-01-02", "com.invented.music", "k2", his = false)
-        c.removed("2027-01-02", "com.invented.music", "never seen", his = true)
+        assertFalse(c.removed("2027-01-02", "com.invented.music", "never seen", his = true))
+        c.posted("2027-01-02", FeedRules.WHATSAPP, "k3")
+        assertFalse("Nudges cleared it, which is neither", c.removed("2027-01-02", FeedRules.WHATSAPP, "k3", his = null))
+        repeat(3) { c.arrived("2027-01-02", FeedRules.WHATSAPP) }
         c.read("2027-01-02", FeedRules.WHATSAPP, sent = true)
         c.read("2027-01-02", FeedRules.WHATSAPP, sent = false)
         val apps = c.body("2027-01-02").getJSONObject("apps")
         val music = apps.getJSONObject("com.invented.music")
         assertEquals(listOf(2, 1, 1), listOf(music.getInt("n"), music.getInt("him"), music.getInt("self")))
         val wa = apps.getJSONObject(FeedRules.WHATSAPP)
-        assertEquals(wa.getInt("all"), wa.getInt("same") + wa.getInt("sent"))
+        assertEquals("one came and was never accounted for", 1, wa.getInt("all") - wa.getInt("same") - wa.getInt("sent"))
         assertEquals(listOf("com.invented.music" to 2), c.today("2027-01-02"))
         assertFalse("no key is saved", c.save().toString().contains("k1"))
     }
@@ -149,6 +179,19 @@ class PhoneFeedClearTest {
         c.sent("2027-01-02", body)
         assertEquals(listOf("2027-01-02"), c.changedDays())
         c.sent("2027-01-02", c.body("2027-01-02"))
+        assertEquals(emptyList<String>(), c.changedDays())
+    }
+
+    @Test fun onlyTheAppsHeCanSwitchOnKeepTheirNames() {
+        val c = DayCounts()
+        c.posted("2027-01-02", "com.invented.music", "k1")
+        c.posted("2027-01-02", "com.inventedbank.app", "k2")
+        c.posted("2027-01-02", FeedRules.WHATSAPP, "k3")
+        val names = setOf(FeedRules.WHATSAPP)
+        val body = c.body("2027-01-02", names)
+        assertEquals("""{"com.whatsapp":{"n":1},"other":{"n":2}}""", body.getJSONObject("apps").let { a ->
+            "{" + a.keys().asSequence().sorted().joinToString(",") { "\"$it\":{\"n\":${a.getJSONObject(it).getInt("n")}}" } + "}" })
+        c.sent("2027-01-02", body, names)
         assertEquals(emptyList<String>(), c.changedDays())
     }
 
