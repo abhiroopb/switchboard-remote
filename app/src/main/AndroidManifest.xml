@@ -30,6 +30,13 @@
         </intent>
         <!-- 1.7 phone feed: the Phone feed screen offers Nest only when it is installed. -->
         <package android:name="com.nest.android" />
+        <!-- 2.0.1 phone feed: each of these is offered only when it is installed. -->
+        <package android:name="com.discord" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.thoughtcrime.securesms" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.linkedin.android" />
         <!-- "Open in Gmail" goes to Gmail's website in Brave by name (GmailSite). -->
         <package android:name="com.brave.browser" />
         <!-- A web link opens in its own app first (AppLinks). -->

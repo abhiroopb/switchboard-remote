@@ -96,7 +96,7 @@ class Api(private val prefs: Prefs) {
             val code = check(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-            if (code in 200..299) reached()
+            if (code in 200..299) { reached(); PhoneFeed.answered(path) }   // 2.0.1: what a card settles may clear on the phone
             return code to (try { JSONObject(text) } catch (e: Exception) { JSONObject() })
         } finally {
             conn.disconnect()

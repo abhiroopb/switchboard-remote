@@ -124,6 +124,21 @@ class Prefs(context: Context) {
     var feedPaused: Boolean
         get() = sp.getBoolean("feed_paused", false)
         set(v) = sp.edit().putBoolean("feed_paused", v).apply()
+    /** 2.0.1: a count of every app's notifications, with no words (on unless he switches it off). */
+    var feedCounts: Boolean
+        get() = sp.getBoolean("feed_counts", true)
+        set(v) = sp.edit().putBoolean("feed_counts", v).apply()
+    /** 2.0.1: his stop switch for clearing. Written at once, since a clear may be on its way. */
+    var feedClearStopped: Boolean
+        get() = sp.getBoolean("feed_clear_stopped", false)
+        set(v) { sp.edit().putBoolean("feed_clear_stopped", v).commit() }
+    /** What the laptop last said: clearing is approved for at least one app. Off until it says so. */
+    var feedClearing: Boolean
+        get() = sp.getBoolean("feed_clearing", false)
+        set(v) { if (v != feedClearing) sp.edit().putBoolean("feed_clearing", v).apply() }
+    var feedCheckDay: String
+        get() = sp.getString("feed_check_day", "") ?: ""
+        set(v) = sp.edit().putString("feed_check_day", v).apply()
     var feedLastSent: Long
         get() = sp.getLong("feed_last_sent", 0L)
         set(v) = sp.edit().putLong("feed_last_sent", v).apply()

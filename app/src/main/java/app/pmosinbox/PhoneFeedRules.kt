@@ -16,6 +16,12 @@ object FeedRules {
     const val NEST = "com.nest.android"
     const val WHATSAPP = "com.whatsapp"
     const val MESSAGES = "com.google.android.apps.messaging"
+    const val DISCORD = "com.discord"
+    const val TELEGRAM = "org.telegram.messenger"
+    const val SIGNAL = "org.thoughtcrime.securesms"
+    const val INSTAGRAM = "com.instagram.android"
+    const val MESSENGER = "com.facebook.orca"
+    const val LINKEDIN = "com.linkedin.android"
     /** The emulator test pass posts with `cmd notification post` as the shell: a sandbox debug build only. */
     const val SHELL = "com.android.shell"
 
@@ -33,7 +39,19 @@ object FeedRules {
         Offer(NEST, "Nest"),
         Offer(WHATSAPP, "WhatsApp"),
         Offer(MESSAGES, "Messages", LATER),
+        // 2.0.1 (rt-13b5e627af48). Each starts off, and the screen shows it only when it is installed.
+        Offer(DISCORD, "Discord"),
+        Offer(TELEGRAM, "Telegram"),
+        Offer(SIGNAL, "Signal"),
+        Offer(INSTAGRAM, "Instagram"),
+        Offer(MESSENGER, "Messenger"),
+        Offer(LINKEDIN, "LinkedIn"),
     )
+
+    /** Offered whether or not Android lets Switchboard see that it is installed. */
+    val ALWAYS = setOf(GOOGLE_HOME, WHATSAPP, MESSAGES)
+    /** Apps where the title is a sender, so a bank's name there is the bank. */
+    private val CHATS = setOf(WHATSAPP, MESSAGES, DISCORD, TELEGRAM, SIGNAL, INSTAGRAM, MESSENGER, LINKEDIN, SHELL)
 
     const val TITLE_MAX = 200
     const val TEXT_MAX = 500
@@ -52,7 +70,7 @@ object FeedRules {
     const val HEALTH_GAP_MS = 30 * 60_000L
 
     fun canEnable(pkg: String, today: LocalDate): Boolean {
-        if (bankPackage(pkg)) return false
+        if (CountRules.privatePackage(pkg)) return false
         val offer = OFFERED.firstOrNull { it.pkg == pkg } ?: return false
         return offer.opens == null || !today.isBefore(offer.opens)
     }
@@ -141,11 +159,20 @@ object FeedRules {
     /** Android 15 and later replace a code notification's text with this before a reader sees it. */
     const val REDACTED = "Sensitive notification content hidden"
 
+    /** Health text a clinic, a pharmacy or a lab sends (2.0.1). Everyday words such as "doctor" alone don't count. */
+    private val HEALTH_TEXT = Regex(
+        "(?i)\\b(?:lab|test|blood|scan|x-ray|mri|biopsy|screening) results?\\b|\\bprescriptions?\\b|\\brx\\b|\\brefills?\\b|" +
+            "\\bdiagnos(?:is|ed|es)\\b|\\bbiopsy\\b|\\bpharmacy\\b|\\bpatient portal\\b|\\bmychart\\b|\\bmedical records?\\b|" +
+            "\\bappointment with (?:dr|doctor)\\b|\\b(?:medication|dosage)\\b"
+    )
+
     /** Why this notification is dropped on the phone, or null to keep it. */
     fun dropReason(pkg: String, title: String, text: String): String? = when {
         bankPackage(pkg) -> "bank"
+        CountRules.privatePackage(pkg) -> "private"
+        HEALTH_TEXT.containsMatchIn(title) || HEALTH_TEXT.containsMatchIn(text) -> "health"
         text.trim().equals(REDACTED, ignoreCase = true) -> "code"
-        bankSender(title, text, chat = pkg == MESSAGES || pkg == WHATSAPP || pkg == SHELL) -> "bank"
+        bankSender(title, text, chat = pkg in CHATS) -> "bank"
         shortCodeSender(title) -> "short code"
         looksLikeCode(title, text) -> "code"
         else -> null
@@ -222,7 +249,8 @@ object FeedRules {
         return n
     }
 
-    enum class Moment { OPEN, WATCH, FULL }
+    /** ANSWER (2.0.1): he just answered a card here, so what it settles on the phone need not wait for the next cycle. */
+    enum class Moment { OPEN, WATCH, FULL, ANSWER }
 
     /**
      * Whether this moment sends what waits. No moment of its own: app open, the watch's cycle, or a full queue. After
@@ -233,6 +261,16 @@ object FeedRules {
             Moment.OPEN -> true
             Moment.FULL -> queued >= FLUSH_AT && (!failed || now - lastTry >= WATCH_GAP_MS)
             Moment.WATCH -> (queued >= FLUSH_AT && !failed) || now - lastTry >= WATCH_GAP_MS
+            Moment.ANSWER -> !failed
+        }
+
+    /** With nothing to send, whether to ask the laptop what it has settled: only while clearing is on, with something of
+     *  a switched-on app still up. Never on a timer: these are the same moments as above. */
+    fun shouldAsk(moment: Moment, clearing: Boolean, up: Int, now: Long, lastTry: Long): Boolean =
+        clearing && up > 0 && when (moment) {
+            Moment.OPEN, Moment.ANSWER -> true
+            Moment.WATCH -> now - lastTry >= WATCH_GAP_MS
+            Moment.FULL -> false
         }
 
     /** A health-only post (the feed paused or off): once per app open, at most every HEALTH_GAP_MS. */

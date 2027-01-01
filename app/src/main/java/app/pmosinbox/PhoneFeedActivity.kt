@@ -24,6 +24,8 @@ class PhoneFeedActivity : LockedActivity() {
     private lateinit var pal: Palette
     private lateinit var access: TextView
     private lateinit var queue: TextView
+    private lateinit var counted: TextView
+    private lateinit var clearing: TextView
     private val switches = mutableListOf<Pair<FeedRules.Offer, MaterialSwitch>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +57,7 @@ class PhoneFeedActivity : LockedActivity() {
 
         box.addView(label("Apps"))
         val today = LocalDate.now()
-        val offers = FeedRules.OFFERED.filter { it.pkg != FeedRules.NEST || installed(it.pkg) } +
+        val offers = FeedRules.OFFERED.filter { it.pkg in FeedRules.ALWAYS || it.pkg in prefs.feedApps || installed(it.pkg) } +
             (if (PhoneFeed.testBuild()) listOf(FeedRules.Offer(FeedRules.SHELL, "Shell (test build only)")) else emptyList())
         for (offer in offers) {
             val open = offer.pkg == FeedRules.SHELL || FeedRules.canEnable(offer.pkg, today)
@@ -74,13 +76,47 @@ class PhoneFeedActivity : LockedActivity() {
             switches.add(offer to sw)
             box.addView(sw)
         }
-        box.addView(muted("All apps start off, and each is read only once you switch it on. Bank apps are never offered."))
+        box.addView(muted("All apps start off, and each is read only once you switch it on. Bank, health and sign-in apps " +
+            "are never offered."))
+
+        box.addView(label("Count every app"))
+        box.addView(MaterialSwitch(this).apply {
+            text = "Count notifications from every app"
+            textSize = 16f
+            isChecked = prefs.feedCounts
+            minHeight = Ui.touch(this@PhoneFeedActivity)
+            setOnCheckedChangeListener { _, on ->
+                prefs.feedCounts = on
+                PhoneFeed.apply(this@PhoneFeedActivity)
+                refresh()
+            }
+        })
+        box.addView(muted("The app's name, how many came, and whether you dealt with them. Never what they say. Bank, health " +
+            "and sign-in apps are counted together, with no names."))
+        counted = Ui.text(this, "", 15f, pal.ink).apply { setLineSpacing(0f, 1.2f) }
+        box.addView(counted)
+
+        box.addView(label("Clearing"))
+        clearing = Ui.text(this, "", 15f, pal.ink)
+        box.addView(clearing)
+        box.addView(MaterialSwitch(this).apply {
+            text = "Stop clearing"
+            textSize = 16f
+            isChecked = prefs.feedClearStopped
+            minHeight = Ui.touch(this@PhoneFeedActivity)
+            setOnCheckedChangeListener { _, on -> prefs.feedClearStopped = on; refresh() }
+        })
+        box.addView(muted("Once you say yes in Switchboard, Nudges clears one notification at a time, after it's recorded " +
+            "and there's nothing left for you to do about it. A question for you clears when you answer its card. Alarms, " +
+            "calls, timers, music, directions, sign-in prompts, bank apps and anything Nudges couldn't read always stay. " +
+            "Clearing never marks a chat as read. A cleared notification can't be put back. Its record stays in Switchboard."))
 
         box.addView(label("What is read"))
         box.addView(Ui.text(this, "For the apps you switch on: the app, the notification channel, the title, the text " +
-            "(up to 500 characters), the time, whether it's a group chat, and whether you opened it or swiped it " +
-            "away. A sender shown only as a phone number goes as \"Unknown number\". Never pictures, replies " +
-            "or other apps. Codes, short-code senders and bank messages are dropped on the phone.\n\n" +
+            "(up to 500 characters), the time, whether it's a group chat, what kind of notification it is, and whether " +
+            "you opened it or swiped it away. A sender shown only as a phone number goes as \"Unknown number\". Never " +
+            "pictures or replies. The words of codes, short-code senders, bank messages and health messages never leave " +
+            "the phone. The laptop is told only that one came.\n\n" +
             "It goes only to your laptop, over Tailscale, through the same pairing as the inbox. The laptop keeps it " +
             "14 days in its private folder, then keeps only daily counts.", 15f, pal.ink).apply {
             setLineSpacing(0f, 1.2f)
@@ -133,10 +169,22 @@ class PhoneFeedActivity : LockedActivity() {
         access.text = when {
             !granted -> "Not allowed yet. Nothing is read."
             prefs.feedPaused -> "Allowed. Paused, so nothing is read."
-            !on -> "Allowed. No app is switched on, so nothing is read."
+            !on -> "Allowed. Nothing is switched on, so nothing is read or counted."
+            prefs.feedApps.isEmpty() -> "Allowed. Counting every app, and reading none."
             else -> "Allowed and reading the apps switched on above."
         }
         switches.forEach { (_, sw) -> sw.alpha = if (prefs.feedPaused) 0.6f else 1f }
+        val today = if (granted && on && prefs.feedCounts) PhoneFeed.today(this) else emptyList()
+        val more = today.drop(12).sumOf { it.second }
+        counted.text = if (today.isEmpty()) "Nothing counted yet today."
+            else today.take(12).joinToString("\n", prefix = "So far today\n") { (app, n) -> "${CountRules.label(app)}: $n" } +
+                (if (more > 0) "\nOther apps: $more" else "")
+        clearing.text = when {
+            prefs.feedClearStopped -> "Stopped here. Nothing is cleared."
+            prefs.feedPaused -> "Off while the phone feed is paused."
+            prefs.feedClearing -> "On, for the apps you said yes to."
+            else -> "Off. Nothing is cleared until you say yes in Switchboard."
+        }
         val n = PhoneFeed.queued(this)
         val last = prefs.feedLastSent
         val sent = if (last == 0L) "Nothing sent yet."

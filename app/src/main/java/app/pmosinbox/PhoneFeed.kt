@@ -1,6 +1,9 @@
 package app.pmosinbox
 
 import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.net.TrafficStats
@@ -8,6 +11,7 @@ import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -26,12 +30,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * - With no network of the phone's own, nothing is sent at all, not even a full queue: items stay in the file (oldest
  *   dropped past 200) and go at the watch's first answer once a network is back (rt-3394c3667ffb).
  * - Each batch carries the app's own health numbers, since the Pixel is not reachable over adb.
+ * - 2.0.1 (rt-13b5e627af48): a count of every app goes at most every 30 minutes, and the laptop's answer to a post may
+ *   name notifications that are settled, which the reader then clears one by one (ClearRules). While clearing is off, the
+ *   only thing it names is the daily check Switchboard posts for itself.
  *
  * Everything runs on one background thread, one send at a time.
  */
 object PhoneFeed {
     /** Since this process started: notifications the listener was handed (any app), from a listed app, queued,
-     *  dropped on the phone, and batches the laptop took. */
+     *  withheld on the phone, and batches the laptop took. */
     val seen = AtomicInteger()
     val posted = AtomicInteger()
     val kept = AtomicInteger()
@@ -39,6 +46,13 @@ object PhoneFeed {
     val batches = AtomicInteger()
     @Volatile var connected = false
     val repeats = FeedRules.Seen()
+    val followed = Followed()
+
+    private val counts = DayCounts()
+    @Volatile private var countsLoaded = false
+    @Volatile private var lastCounts = 0L
+    /** For answered(), which has no context of its own. The application's, so nothing is held. */
+    @Volatile private var app: Context? = null
 
     @Volatile private var lastTry = 0L
     @Volatile private var failed = false
@@ -51,23 +65,31 @@ object PhoneFeed {
     private val count = AtomicInteger(-1)
     @Volatile private var salt: ByteArray? = null
 
+    fun keyHash(ctx: Context, key: String): String = FeedRules.keyHash(key, salt(ctx))
+
+    /** The mark of a notification's time and words, or of its time alone for one whose words are withheld. */
+    fun mark(ctx: Context, key: String, postTime: Long, words: Pair<String, String>?): String {
+        val s = salt(ctx)
+        return if (words == null) ClearRules.heldMark(key, postTime, s) else ClearRules.mark(key, postTime, words.first, words.second, s)
+    }
+
     /** This install's salt for key hashes: 32 random bytes in the app's no-backup folder, made once. */
-    fun keyHash(ctx: Context, key: String): String = FeedRules.keyHash(key, salt ?: synchronized(lock) {
+    private fun salt(ctx: Context): ByteArray = salt ?: synchronized(lock) {
         salt ?: run {
             val f = File(ctx.applicationContext.noBackupFilesDir, "phone-feed-salt")
             val bytes = try { f.readBytes().takeIf { it.size == 32 } } catch (e: Exception) { null }
                 ?: ByteArray(32).also { java.security.SecureRandom().nextBytes(it); try { f.writeBytes(it) } catch (e: Exception) { } }
             bytes.also { salt = it }
         }
-    })
+    }
     private val exec: ExecutorService by lazy {
         Executors.newSingleThreadExecutor { r -> Thread(r, "phone-feed").apply { isDaemon = true } }
     }
 
     fun testBuild(): Boolean = BuildConfig.DEBUG && BuildConfig.SB_SANDBOX
 
-    /** The reader works only when an app is switched on and the pause switch is off. */
-    fun collecting(prefs: Prefs): Boolean = !prefs.feedPaused && prefs.feedApps.isNotEmpty()
+    /** The reader works only when it has something to count or read and the pause switch is off. */
+    fun collecting(prefs: Prefs): Boolean = !prefs.feedPaused && (prefs.feedCounts || prefs.feedApps.isNotEmpty())
 
     private fun file(ctx: Context) = File(ctx.noBackupFilesDir, "phone-feed-queue.jsonl")
 
@@ -107,12 +129,16 @@ object PhoneFeed {
             val keep = q.filter { line ->
                 try {
                     val o = JSONObject(line)
-                    FeedRules.stillWanted(o.optString("pkg"), o.optLong("at"), prefs.feedApps, now, testBuild())
+                    // The daily check and the word on a clear hold nothing an app said, so they go with that app off too.
+                    val apps = if (o.optString("kind") in OWN_KINDS) setOf(o.optString("pkg")) else prefs.feedApps
+                    FeedRules.stillWanted(o.optString("pkg"), o.optLong("at"), apps, now, testBuild())
                 } catch (e: Exception) { false }
             }
             if (keep.size != q.size) { q.clear(); q.addAll(keep); save(app, q) }
         }
     }
+
+    private val OWN_KINDS = setOf("check", "clear")
 
     /** Pausing deletes what waits to go (the owner pauses because something private just came in). */
     fun discard(ctx: Context) {
@@ -124,6 +150,10 @@ object PhoneFeed {
                 count.set(0)
                 try { file(app).delete(); File(file(app).path + ".tmp").delete() } catch (e: Exception) { }
             }
+            loadCounts(app)
+            counts.clear()
+            followed.clear()   // what came while paused has no record, so nothing that is up now is ever cleared
+            try { countsFile(app).delete(); File(countsFile(app).path + ".tmp").delete() } catch (e: Exception) { }
         }
     }
 
@@ -142,9 +172,133 @@ object PhoneFeed {
         }
     }
 
-    /** An existing network moment of the app (it opened, or the inbox watch reached the laptop). */
+    // --- the count of every app, and what the reader has followed (2.0.1) ---------------------------------------------
+
+    private fun countsFile(ctx: Context) = File(ctx.noBackupFilesDir, "phone-feed-counts.json")
+
+    /** Loaded once, before the first count. Keys in it are hashed, and it holds no words. */
+    private fun loadCounts(ctx: Context) {
+        if (countsLoaded) return
+        synchronized(counts) {
+            if (countsLoaded) return
+            val saved = try { JSONObject(countsFile(ctx).readText(Charsets.UTF_8)) } catch (e: Exception) { null }
+            counts.load(saved?.optJSONObject("days"))
+            followed.load(saved?.optJSONObject("marks"))
+            countsLoaded = true
+        }
+    }
+
+    private fun saveCounts(ctx: Context) {
+        val app = ctx.applicationContext
+        exec.execute {
+            try {
+                val f = countsFile(app)
+                val tmp = File(f.path + ".tmp")
+                tmp.writeText(JSONObject().put("days", counts.save()).put("marks", followed.save()).toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** One notification of any app, by name only. */
+    fun count(ctx: Context, sbn: StatusBarNotification) {
+        loadCounts(ctx)
+        counts.posted(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key)
+        saveCounts(ctx)
+    }
+
+    fun gone(ctx: Context, sbn: StatusBarNotification, his: Boolean) {
+        loadCounts(ctx)
+        counts.removed(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sbn.key, his)
+        saveCounts(ctx)
+    }
+
+    /** One post of a switched-on app: handed to the laptop, or a repeat with nothing new. */
+    fun read(ctx: Context, sbn: StatusBarNotification, sent: Boolean) {
+        loadCounts(ctx)
+        counts.read(CountRules.day(sbn.postTime), CountRules.bucket(sbn.packageName), sent)
+        saveCounts(ctx)
+    }
+
+    /** Today's counts for the screen, the most first. */
+    fun today(ctx: Context): List<Pair<String, Int>> {
+        loadCounts(ctx)
+        return counts.today(CountRules.day(System.currentTimeMillis()))
+    }
+
+    /** Sends the totals of each day that changed. Executor thread only. */
+    private fun sendCounts(app: Context, prefs: Prefs) {
+        for (day in counts.changedDays()) {
+            if (!collecting(Prefs(app))) return   // paused mid-send
+            val body = counts.body(day)
+            val (code, answer) = post(app, JSONArray(), body)
+            if (code !in 200..299) { hold(code); return }
+            lastCounts = SystemClock.elapsedRealtime()
+            counts.sent(day, body)
+            obey(app, prefs, answer)
+        }
+    }
+
+    // --- clearing (2.0.1) -------------------------------------------------------------------------------------------
+
+    private val ANSWERS = setOf("/api/today/action", "/api/today/clear", "/api/today/drop", "/api/inbox/answer",
+        "/api/inbox/act", "/api/inbox/swipe", "/api/inbox/dismiss", "/api/inbox/todo")
+
+    /** He answered a card in the app, so the laptop may have settled something that is still up on the phone. */
+    fun answered(path: String) {
+        if (path in ANSWERS) app?.let { moment(it, FeedRules.Moment.ANSWER) }
+    }
+
+    /** Clears what the laptop's answer names, one at a time, and queues one fixed word on what happened to each. */
+    private fun obey(app: Context, prefs: Prefs, answer: JSONObject) {
+        prefs.feedClearing = answer.optBoolean("clearing", false)
+        val asks = ClearRules.asks(answer)
+        if (asks.isEmpty()) return
+        val done = PhoneFeedListener.clear(asks) ?: return   // the reader is not connected: the laptop asks again
+        synchronized(lock) {
+            val q = items(app) ?: return
+            for ((ask, result) in done) {
+                q.add(JSONObject().put("kind", "clear").put("key", ask.key).put("pkg", ask.pkg).put("mark", ask.mark)
+                    .put("at", System.currentTimeMillis()).put("result", result).toString())
+            }
+            if (q.size > FeedRules.QUEUE_MAX) q.subList(0, q.size - FeedRules.QUEUE_MAX).clear()
+            save(app, q)
+        }
+    }
+
+    private const val CHECK_ID = 7301
+    private const val CHECK_HOUR = 9
+
+    /** Once a day, a silent notification of Switchboard's own, so a reader that has gone deaf shows. The laptop records it
+     *  and names it, and the reader clears it: the whole route, on nothing of his. It goes by itself after two hours. */
+    private fun dailyCheck(app: Context, prefs: Prefs) {
+        val now = java.time.LocalDateTime.now()
+        val today = now.toLocalDate().toString()
+        if (!connected || now.hour < CHECK_HOUR || prefs.feedCheckDay == today) return
+        try {
+            val nm = app.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(ClearRules.CHECK_CHANNEL, "Daily check", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "One silent notification a day that tests the phone feed. It clears itself."
+                setShowBadge(false)
+            })
+            nm.notify(CHECK_ID, Notification.Builder(app, ClearRules.CHECK_CHANNEL).setSmallIcon(R.drawable.ic_stat_switchboard)
+                .setContentTitle("Daily check of the phone feed").setContentText("It clears itself in a few minutes.")
+                .setTimeoutAfter(2 * 60 * 60_000L).build())
+            prefs.feedCheckDay = today
+        } catch (e: Exception) { }
+    }
+
+    fun checkArrived(ctx: Context, sbn: StatusBarNotification) {
+        enqueue(ctx, JSONObject().put("kind", "check").put("key", keyHash(ctx, sbn.key)).put("pkg", sbn.packageName)
+            .put("at", sbn.postTime).put("mark", mark(ctx, sbn.key, sbn.postTime, null)))
+    }
+
+    // --- sends -----------------------------------------------------------------------------------------------------
+
+    /** An existing network moment of the app (it opened, he answered a card, or the inbox watch reached the laptop). */
     fun moment(ctx: Context, moment: FeedRules.Moment) {
         val app = ctx.applicationContext
+        this.app = app
         exec.execute {
             val prefs = Prefs(app)
             // After a force stop Android does not bind the reader again on its own: the app open asks once.
@@ -154,15 +308,32 @@ object PhoneFeed {
             val now = SystemClock.elapsedRealtime()
             if (now < holdUntil) return@execute
             prune(app, prefs)
+            if (collecting(prefs) && moment != FeedRules.Moment.ANSWER) {
+                loadCounts(app)
+                dailyCheck(app, prefs)
+                if (connected && counts.changedDays().isNotEmpty() && (lastCounts == 0L || now - lastCounts >= CountRules.GAP_MS)) {
+                    sendCounts(app, prefs)
+                }
+            }
             val size = synchronized(lock) { items(app)?.size ?: 0 }
             if (FeedRules.shouldSend(size, moment, now, lastTry, failed)) {
                 send(app)
+            } else if (size == 0 && collecting(prefs) && !prefs.feedClearStopped &&
+                FeedRules.shouldAsk(moment, prefs.feedClearing, followed.size(), now, lastTry)) {
+                lastTry = now
+                val (code, answer) = post(app, JSONArray())
+                failed = code !in 200..299
+                hold(code)
+                if (!failed) { obey(app, prefs, answer); send(app) }   // the send carries only the words on what was cleared
             } else if (size == 0 && !collecting(prefs) && FeedRules.shouldSendHealth(moment, now, lastHealth)) {
                 lastHealth = now
-                val code = post(app, JSONArray())   // numbers with the reader off, to compare with it on
-                if (code == 403 || code == 429) holdUntil = now + FeedRules.HOLD_MS
+                hold(post(app, JSONArray()).first)   // numbers with the reader off, to compare with it on
             }
         }
+    }
+
+    private fun hold(code: Int) {
+        if (code == 403 || code == 429) holdUntil = SystemClock.elapsedRealtime() + FeedRules.HOLD_MS
     }
 
     /** Sends what waits, a few batches at most. Executor thread only. */
@@ -188,9 +359,9 @@ object PhoneFeed {
             if (batch.isEmpty()) return
             val arr = JSONArray()
             batch.forEach { line -> try { arr.put(JSONObject(line)) } catch (e: Exception) { } }
-            val code = post(app, arr)
+            val (code, answer) = post(app, arr)
             failed = code !in 200..299 && code != 400
-            if (code == 403 || code == 429) holdUntil = SystemClock.elapsedRealtime() + FeedRules.HOLD_MS
+            hold(code)
             // 400: the laptop will never take this batch (a bad item). Anything else but 2xx: wait for the next moment.
             if (code in 200..299 || code == 400) {
                 synchronized(lock) {
@@ -201,6 +372,7 @@ object PhoneFeed {
                 if (code != 400) {
                     batches.incrementAndGet()
                     prefs.feedLastSent = System.currentTimeMillis()
+                    obey(app, now, answer)   // the next round of this loop carries what came of it
                 }
             } else {
                 return
@@ -208,11 +380,12 @@ object PhoneFeed {
         }
     }
 
-    /** One POST /api/feed. Returns the HTTP status, or 0 when the laptop was not reached. */
-    private fun post(app: Context, items: JSONArray): Int {
+    /** One POST /api/feed. Returns the HTTP status, or 0 when the laptop was not reached, and its answer. */
+    private fun post(app: Context, items: JSONArray, counts: JSONObject? = null): Pair<Int, JSONObject> {
         val prefs = Prefs(app)
         val body = JSONObject().put("items", items).put("health", health(app, prefs))
-        return try { Api(prefs).postJson("/api/feed", body, 20).first } catch (e: Exception) { 0 }
+        if (counts != null) body.put("counts", counts)
+        return try { Api(prefs).postJson("/api/feed", body, 20) } catch (e: Exception) { 0 to JSONObject() }
     }
 
     /** The app's own numbers (the Pixel is not reachable over adb). */
@@ -239,6 +412,7 @@ object PhoneFeed {
             // names only). Without it the laptop takes WhatsApp as the only app on and says Messages is not read.
             .put("apps", org.json.JSONArray(prefs.feedApps.sorted()))
             .put("connected", connected)
+            .put("stopped", prefs.feedClearStopped)   // 2.0.1: his stop switch, so the laptop names nothing
             .put("version", BuildConfig.VERSION_NAME)
     }
 
@@ -249,6 +423,8 @@ object PhoneFeed {
             try {
                 NotificationListenerService.requestRebind(ComponentName(ctx, PhoneFeedListener::class.java))
             } catch (e: Exception) { }
+            val app = ctx.applicationContext
+            exec.execute { loadCounts(app); PhoneFeedListener.look() }   // an app just switched on may have older ones up
         } else {
             PhoneFeedListener.unbind()
         }
