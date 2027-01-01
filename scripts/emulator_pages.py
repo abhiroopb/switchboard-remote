@@ -416,9 +416,11 @@ def got_it(shot, check) -> bool:
 
 def calm() -> None:
     """Their start-up is most of the load on a small machine, and it made every app stop responding."""
-    for name in NOT_USED:
-        adb("shell", "pm", "disable-user", "--user", "0", "com.google.android." + name)
-    adb("shell", "am", "force-stop", "com.android.chrome")
+    for cmd in [["pm", "disable-user", "--user", "0", "com.google.android." + name] for name in NOT_USED] + [["am", "force-stop", "com.android.chrome"]]:
+        try:
+            adb("shell", *cmd, timeout=20)
+        except subprocess.TimeoutExpired:
+            print("no answer in time:", cmd[-1], flush=True)
 
 
 def hangs() -> int | None:
