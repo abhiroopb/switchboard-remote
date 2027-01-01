@@ -87,6 +87,19 @@ def swipe(up: bool = True) -> None:
     time.sleep(0.6)
 
 
+def drag_on(words: str) -> bool:
+    """A finger put down on these words and moved up, as he scrolls: words that keep the touch for themselves hold the page still."""
+    n = Screen().find(words)
+    if n is None:
+        return False
+    x1, y1, x2, y2 = box(n)
+    x, y = (x1 + x2) // 2, (y1 + y2) // 2
+    adb("shell", "input", "swipe", str(x), str(y), str(x), str(max(150, y - 700)), "500")
+    time.sleep(0.8)
+    now = Screen().find(words)
+    return now is None or box(now)[1] < y1 - 60
+
+
 def scroll_to(words: str, most: int = 14) -> bool:
     for _ in range(most):
         n = Screen().find(words)
@@ -250,7 +263,7 @@ def cards(shot, check) -> None:
     shot("messy-top")
     s = Screen()
     check("its table is a table", says(s, "Water a week") and not says(s, "--- |") and not says(s, "| Best for"))
-    swipe()
+    check("a drag that starts on its words scrolls it", drag_on("Water a week"))
     shot("messy-middle")
     check("its main choice is the main button", scroll_to("Pick Soak twice a week") or scroll_to("Soak twice a week"))
     shot("messy-end")

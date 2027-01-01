@@ -139,8 +139,9 @@ object CardRules {
         }
     }
 
-    /** What to ask the laptop for in one go after a new list: every card with the version already here. Never one with a code. */
-    fun known(items: List<TodayItem>, have: (String) -> String?): String = items.filter { it.keeps }.take(MOST_KNOWN)
+    /** What to ask the laptop for in one go after a new list: every card with the version already here. Never one with a code. The ones
+     *  that aren't here as they are now come first, so a long list is all here after a few rounds. */
+    fun known(items: List<TodayItem>, have: (String) -> String?): String = items.filter { it.keeps }.sortedBy { have(it.key) == it.version }.take(MOST_KNOWN)
         .joinToString(",") { "${it.key}:${have(it.key).orEmpty()}" }
     const val MOST_KNOWN = 100
 }

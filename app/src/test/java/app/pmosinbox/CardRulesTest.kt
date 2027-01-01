@@ -178,6 +178,10 @@ class CardRulesTest {
         assertTrue(plain.keeps)
         assertEquals("t:1:v1", CardRules.known(listOf(plain, code)) { "v1" })
         assertEquals("one that isn't here is asked for without a version", "t:1:", CardRules.known(listOf(plain)) { null })
+        val long = (1..130).map { TodayItem(card("key" to "t:$it", "version" to "v2")) }
+        val asked = CardRules.known(long) { k -> if (k.removePrefix("t:").toInt() <= 110) "v2" else null }.split(",")
+        assertEquals("a long list asks first for what isn't here", (111..130).map { "t:$it:" }, asked.take(20))
+        assertEquals(CardRules.MOST_KNOWN, asked.size)
         assertTrue(File("src/main/java/app/pmosinbox/CardKeeper.kt").readText().contains("if (!i.keeps || CardRules.coded(card)) return"))
     }
 
@@ -268,7 +272,10 @@ class CardRulesTest {
         assertEquals("k2", OutboxLogic.answers(held(TodayApi.ACTION, "", JSONObject().put("key", "k2").put("id", "k2"))))
         assertEquals("a message to CoS answers no card", "", OutboxLogic.answers(held("/api/cos/send", "", JSONObject().put("id", "x"))))
         for (f in listOf("DraftsActivity.kt", "TodayTab.kt")) File("src/main/java/app/pmosinbox/$f").readText().let {
-            assertTrue(f, it.contains("outbox.retryLive(")); assertFalse(f, it.contains("outbox.retry(")) }
+            assertTrue(f, it.contains("outbox.sendAgain(")); assertFalse(f, it.contains("outbox.retry(")) }
+        // Send again asks about the message, and then goes the way that reads the card again first.
+        val again = File("src/main/java/app/pmosinbox/Outbox.kt").readText().substringAfter("fun sendAgain(").substringBefore("/** Try again by his tap")
+        assertTrue(again.contains("else retryLive(api, id, say)")); assertFalse("never straight out", again.contains(" retry(id)"))
     }
 
     @Test fun aPasswordHeTypesNeverWaitsOnThePhone() {

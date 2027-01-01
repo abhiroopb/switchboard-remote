@@ -36,11 +36,60 @@ class UnsentTest {
             assertEquals(OutboxLogic.Known.Unsaid, k)
     }
 
+    /** Build 40 asked by id alone: his first words had arrived, he edited the held message, and a yes dropped the edit. */
+    @Test fun anEditIsNeverLostWhenItsFirstWordsHadArrived() {
+        assertEquals(OutboxLogic.Known.Other, OutboxLogic.known(200, false, "", 0, other = true))
+        assertTrue("a yes is for these very words", OutboxLogic.known(200, true, "ob1", 0) is OutboxLogic.Known.Yes)
+        assertEquals("a laptop that goes by the id alone has said nothing about his edit", OutboxLogic.Known.Unsaid, OutboxLogic.known(200, true, "ob1", 0, same = false))
+        assertEquals("its no still counts", OutboxLogic.Known.No, OutboxLogic.known(200, false, "", 0, same = false))
+        assertEquals("too old for Send again, so the line never offers it", OutboxLogic.EDITED_STUCK, OutboxLogic.editNote("/api/cos/send", old = true))
+        assertEquals(OutboxLogic.EDITED, OutboxLogic.editNote("/api/cos/send"))
+        // The same hashes as inbox_server._words_hash (test_phone_console.py pins the first).
+        fun hash(field: String, words: String) = OutboxLogic.wordsHash(JSONObject().put(field, words))
+        assertEquals("56ff715f6727c9e1", hash("text", " Book  the\ntable "))
+        assertEquals("56ff715f6727c9e1", hash("brief", "Book\u00a0the\u0085table"))
+        assertEquals("bbae4fd722b924e9", hash("text", "Caf\u00e9 \u2026 done"))
+        assertEquals("a button has no words", "e3b0c44298fc1c14", OutboxLogic.wordsHash(JSONObject().put("action", "x")))
+        val box = src("Outbox.kt")
+        assertTrue(box.substringAfter("private fun ask(").substringBefore("private fun enc(").let { it.contains("val words = OutboxLogic.wordsHash(item.body)") && it.contains("j.optString(\"words\") == words") })
+        assertTrue("an edit made since the question stays", box.contains("if (words != null && item.text != words) return false"))
+        // His tap sends it as a message of its own, with its pictures. Only a plain message: an answer or a new worker would act twice.
+        val old = item(note = OutboxLogic.EDITED).copy(images = listOf("abcdef0123456789-0.jpg"), tries = 4)
+        val new = OutboxLogic.fresh(old, "0011223344556677", now)
+        assertEquals(listOf("0011223344556677", "0011223344556677", old.text, OutboxLogic.QUEUED, "", now), listOf(new.id, new.body.optString("client_id"), new.text, new.state, new.note, new.createdAt))
+        assertEquals(old.images to 0, new.images to new.tries)
+        assertEquals("the old one is untouched", "abcdef0123456789", old.body.optString("client_id"))
+        assertTrue(OutboxLogic.asNew("/api/cos/send") && OutboxLogic.asNew("/api/session/send"))
+        for (p in listOf("/api/inbox/answer", "/api/workers/new", TodayApi.ACTION)) { assertFalse(p, OutboxLogic.asNew(p)); assertEquals(OutboxLogic.EDITED_STUCK, OutboxLogic.editNote(p)) }
+        for (f in listOf("DraftsActivity.kt", "TodayTab.kt")) assertFalse("$f asks first too", src(f).contains("outbox.retryLive("))
+    }
+
+    @Test fun oneMessageWithNoAnswerDoesNotEndTheRound() {
+        val yes = OutboxLogic.Known.Yes("ob", now)
+        fun round(vararg said: OutboxLogic.Known): List<Int> {
+            val asked = mutableListOf<Int>()
+            OutboxLogic.round(said.indices.toList(), { asked.add(it); said[it] }) { _, _ -> }
+            return asked
+        }
+        val silent = OutboxLogic.Known.Silent
+        assertEquals("one with no answer, or one the laptop can't tell, costs only itself", listOf(0, 1, 2, 3), round(silent, yes, OutboxLogic.Known.Unsaid, yes))
+        assertEquals("a laptop that is gone is left alone", listOf(0, 1, 2), round(silent, silent, silent, yes, yes))
+        assertEquals("busy is no silence", 5, round(*Array(5) { OutboxLogic.Known.Unsaid }).size)
+        assertEquals("only in a row", 6, round(silent, silent, yes, silent, silent, yes).size)
+        val taken = mutableListOf<OutboxLogic.Known>()
+        OutboxLogic.round(listOf(silent, yes), { it }) { _, k -> taken.add(k) }
+        assertEquals("each answer is acted on", listOf(silent, yes), taken)
+        assertTrue(src("Outbox.kt").substringAfter("private fun askUnsent(").substringBefore("/** \"Send again\"").contains("OutboxLogic.round("))
+    }
+
     @Test fun oneTheLaptopHasNeverGoesAgain() {
         val box = src("Outbox.kt")
         val again = box.substringAfter("fun sendAgain(").substringBefore("/** Try again by his tap")
-        assertTrue("asked before it is sent", again.indexOf("ask(item)") in 0 until again.indexOf("retryLive("))
-        assertTrue(again.contains("if (k is OutboxLogic.Known.Yes) { arrived(id, k.id, k.at); say(OutboxLogic.ALREADY) }\n                else retryLive("))
+        assertTrue("one that never went has nothing to ask about", again.contains("if (item.state != OutboxLogic.NOT_SENT) return retryLive(api, id, say)"))
+        val lost = again.substringAfter("return retryLive(api, id, say)")
+        assertTrue("asked before it is sent", lost.indexOf("ask(item)") in 0 until minOf(lost.indexOf("retryLive("), lost.indexOf("sendAsNew(")))
+        assertTrue("a second quick tap never says that it wasn't sent", lost.contains("say(if (sendAsNew(id)) \"\" else \"It has gone already.\")"))
+        assertTrue(again.contains("if (k is OutboxLogic.Known.Yes) { arrived(id, k.id, k.at); say(OutboxLogic.ALREADY) }\n"))
         // The question itself posts nothing, and a retry keeps its client id.
         assertFalse(box.substringAfter("private fun ask(").substringBefore("private fun enc(").contains("post"))
         val retry = box.substringAfter("fun retry(").substringBefore("return true")

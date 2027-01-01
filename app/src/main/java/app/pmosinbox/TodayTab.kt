@@ -766,7 +766,7 @@ class TodayTab(private val host: MainActivity) : Tab {
     private fun retry(f: CardRules.Fault) {
         if (f.held.isEmpty()) { postError(f, "retry"); return }
         say(f, "Trying the laptop…")
-        host.outbox.retryLive(host.api, f.held) { why -> if (!host.isDestroyed) { if (why.isNotEmpty()) say(f, why) else { errorSays.remove(f.key); if (errorsOpen) drawErrors() } } }
+        host.outbox.sendAgain(host.api, f.held) { why -> if (!host.isDestroyed) { if (why.isNotEmpty()) say(f, why) else { errorSays.remove(f.key); if (errorsOpen) drawErrors() } } }
     }
 
     private fun dropError(f: CardRules.Fault) {

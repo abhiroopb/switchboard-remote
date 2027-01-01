@@ -181,20 +181,66 @@ object OutboxLogic {
     const val ALREADY = "The laptop already has this one, so nothing was sent again."
     const val OUT_OF_DATE = "This is more than 6 days old, so it can't go by itself. Copy it and send it as a new message."
 
-    /** What the laptop says about a client id: it has it (since `at`), it doesn't, or it can't say (no answer, or an older server). */
+    // An edit he made after his first words arrived (2.0.1, rt-16a71f85f984).
+    const val EDITED = "Your first words reached the laptop, and this edit didn't. Send again sends it as a new message."
+    const val EDITED_STUCK = "Your first words reached the laptop, so this edit wasn't sent. Copy it and send it on its own."
+    /** Plain messages. Anything else (an answer to a card, a new worker) would act a second time. */
+    private val AS_NEW = setOf("/api/cos/send", "/api/session/send")
+    fun asNew(path: String): Boolean = path in AS_NEW
+    /** `old`: Send again refuses it by then. */
+    fun editNote(path: String, old: Boolean = false): String = if (asNew(path) && !old) EDITED else EDITED_STUCK
+
+    /** What the laptop says about a client id: it has it with these words (since `at`), it has it with other words, it doesn't have it,
+     *  it can't say (busy, or an older server), or nothing came back. */
     sealed class Known {
         class Yes(val id: String, val at: Long) : Known()
         object No : Known()
+        object Other : Known()
         object Unsaid : Known()
+        object Silent : Known()
     }
 
-    /** `GET /api/sent?path=&client_id=`: a question only, nothing is sent. A 404 is a laptop without it. */
+    /** `GET /api/sent?path=&client_id=&words=`: a question only, nothing is sent. A 404 is a laptop without it. */
     const val SENT_ROUTE = "/api/sent"
-    fun known(code: Int, has: Any?, id: String, at: Long): Known = when {
-        code != 200 || has !is Boolean -> Known.Unsaid
+    /** `same`: the yes names the words it was asked about. A laptop from before 2.0.1 goes by the id alone, and its yes may be for his
+     *  first words, so it says nothing: Send again is safe there, since the same id never goes in twice. */
+    fun known(code: Int, has: Any?, id: String, at: Long, other: Boolean = false, same: Boolean = true): Known = when {
+        code != 200 || has !is Boolean || has && !same -> Known.Unsaid
         has -> Known.Yes(id, at)
+        other -> Known.Other
         else -> Known.No
     }
+
+    /** The words of a message as the laptop tells them apart (inbox_server._words_hash): spacing doesn't count, and only this leaves the
+     *  phone with the question. */
+    fun wordsHash(body: JSONObject): String {
+        val words = body.opt("text") as? String ?: body.opt("brief") as? String ?: ""
+        val even = words.split { it.isWhitespace() || it == '\u0085' }.joinToString(" ")
+        return java.security.MessageDigest.getInstance("SHA-256").digest(even.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+    }
+    private inline fun String.split(gap: (Char) -> Boolean): List<String> {
+        val out = mutableListOf<String>()
+        var from = -1
+        for (i in indices) if (gap(this[i])) { if (from >= 0) out.add(substring(from, i)); from = -1 } else if (from < 0) from = i
+        if (from >= 0) out.add(substring(from))
+        return out
+    }
+
+    /** With no answer at all to this many in a row the laptop is gone, and the rest wait for the next round. One never ends it. */
+    const val SILENT_MAX = 3
+    fun <T> round(items: List<T>, ask: (T) -> Known, take: (T, Known) -> Unit) {
+        var silent = 0
+        for (item in items) {
+            val k = ask(item)
+            silent = if (k == Known.Silent) silent + 1 else 0
+            if (silent >= SILENT_MAX) return
+            take(item, k)
+        }
+    }
+
+    /** The same words and pictures as a message of its own: a new id, and written now, when he tapped. */
+    fun fresh(item: Item, id: String, now: Long): Item = Item(id, item.kind, item.path, JSONObject(item.body.toString()).put("client_id", id),
+        item.title, item.textField, now, images = item.images, uploaded = item.uploaded, uploadedAt = item.uploadedAt)
 
     /** Ask about it when the laptop is back: it says it didn't send, and the laptop still keeps its id. */
     fun askAbout(item: Line, now: Long): Boolean = item.state == NOT_SENT && now - item.createdAt < KNOWN_MS

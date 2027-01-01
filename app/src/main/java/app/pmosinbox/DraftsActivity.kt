@@ -216,7 +216,7 @@ class DraftsActivity : LockedActivity() {
             if (u.text.isNotBlank()) addView(MailActivity.plainText(this@DraftsActivity, pal, u.text).apply { setPadding(0, dp(12), 0, 0) })
             val row = TodayLook.Grid(context, dp(8))
             if (u.card.isNotEmpty()) row.addView(second("Open the card") { openCard(u.card) })
-            if (u.again) row.addView(second("Try again") { outbox.retryLive(api, u.held) { why -> if (why.isNotEmpty() && !isDestroyed) say(why) } })
+            if (u.again) row.addView(second("Try again") { outbox.sendAgain(api, u.held) { why -> if (why.isNotEmpty() && !isDestroyed) say(why) } })
             row.addView(second("Drop") {
                 if (u.held.isNotEmpty()) { if (!outbox.cancel(u.held)) say("It is sending right now. Look again in a moment.") }
                 else {

@@ -136,22 +136,50 @@ class Outbox private constructor(private val app: Context) {
 
     // --- does the laptop have it already? (build 40, rt-5400e1978211) -------------------------------------------------
 
-    /** Asks about one client id. Never sends anything. */
+    /** Asks about one client id and the words this phone has under it. Never sends anything. */
     private fun ask(item: OutboxLogic.Item): OutboxLogic.Known = try {
-        val j = Api(prefs).getJson("${OutboxLogic.SENT_ROUTE}?path=${enc(item.path)}&client_id=${enc(item.id)}", timeoutS = 15)
-        OutboxLogic.known(200, j.opt("has"), j.optString("id"), OutboxLogic.millis(j.optString("at")))
-    } catch (e: Exception) { OutboxLogic.Known.Unsaid }
+        val words = OutboxLogic.wordsHash(item.body)
+        val j = Api(prefs).getJson("${OutboxLogic.SENT_ROUTE}?path=${enc(item.path)}&client_id=${enc(item.id)}&words=$words", timeoutS = 15)
+        OutboxLogic.known(200, j.opt("has"), j.optString("id"), OutboxLogic.millis(j.optString("at")), j.optBoolean("other"), j.optString("words") == words)
+    } catch (e: java.io.IOException) { OutboxLogic.Known.Silent } catch (e: Exception) { OutboxLogic.Known.Unsaid }
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    /** The laptop has it: it shows as sent at the time it arrived, and never goes again. */
-    fun arrived(id: String, resultId: String, at: Long): Boolean {
+    /** The laptop has it: it shows as sent at the time it arrived, and never goes again. `words`: the ones it was asked about, so a yes
+     *  never settles an edit made since. */
+    fun arrived(id: String, resultId: String, at: Long, words: String? = null): Boolean {
         synchronized(this) {
             val item = items.firstOrNull { it.id == id && it.state == OutboxLogic.NOT_SENT } ?: return false
+            if (words != null && item.text != words) return false
             took(item, resultId, at)
             save()
         }
         changed()
+        return true
+    }
+
+    /** His first words arrived and this edit didn't: the line under it says so. */
+    private fun noteEdit(id: String) {
+        synchronized(this) {
+            val item = items.firstOrNull { it.id == id && it.state == OutboxLogic.NOT_SENT } ?: return
+            val note = OutboxLogic.editNote(item.path, !OutboxLogic.canRetry(item, System.currentTimeMillis()))
+            if (item.note == note) return
+            item.note = note
+            save()
+        }
+        changed()
+    }
+
+    /** That edit as a message of its own, by his tap. The laptop keeps the first words under the old id. */
+    private fun sendAsNew(id: String): Boolean {
+        synchronized(this) {
+            val at = items.indexOfFirst { it.id == id && it.state == OutboxLogic.NOT_SENT }
+            if (at < 0 || !OutboxLogic.asNew(items[at].path)) return false
+            items[at] = OutboxLogic.fresh(items[at], ChatLogic.newClientId(), System.currentTimeMillis())
+            save()
+        }
+        changed()
+        kick(force = true)
         return true
     }
 
@@ -173,23 +201,30 @@ class Outbox private constructor(private val app: Context) {
         if (all().none { OutboxLogic.askAbout(it, now) }) return
         askedAt = up
         RUNNER.execute {
-            for (item in all().filter { OutboxLogic.askAbout(it, now) }) when (val k = ask(item)) {
-                is OutboxLogic.Known.Yes -> arrived(item.id, k.id, k.at)
-                OutboxLogic.Known.No -> {}
-                OutboxLogic.Known.Unsaid -> return@execute   // an older laptop, or it left again: no more questions for now
+            // One with no answer waits for the next round, and the others are still asked about. The words are read first: an edit
+            // meanwhile changes the same body.
+            OutboxLogic.round(all().filter { OutboxLogic.askAbout(it, now) }.map { it to it.text }, { ask(it.first) }) { (item, words), k ->
+                if (k is OutboxLogic.Known.Yes) arrived(item.id, k.id, k.at, words)
+                if (k == OutboxLogic.Known.Other) noteEdit(item.id)
             }
         }
     }
 
     /** "Send again" under a message that didn't send. The laptop is asked first, and the same client id goes, so a laptop that can't
-     *  be asked still puts it in once. `say` runs on the main thread, with "" when it is on its way. */
+     *  be asked still puts it in once. An edit of words that had arrived goes as a new message. `say` runs on the main thread, with ""
+     *  when it is on its way. */
     fun sendAgain(api: Api, id: String, say: (String) -> Unit) {
-        val item = all().firstOrNull { it.id == id && it.state == OutboxLogic.NOT_SENT } ?: return say("It has gone already.")
+        val item = all().firstOrNull { it.id == id && it.state != OutboxLogic.SENT } ?: return say("It has gone already.")
+        if (item.state != OutboxLogic.NOT_SENT) return retryLive(api, id, say)      // it never went, so there is nothing to ask
         if (!OutboxLogic.canRetry(item, System.currentTimeMillis())) return say(OutboxLogic.OUT_OF_DATE)
         Thread {
             val k = if (Api.preview == null) ask(item) else OutboxLogic.Known.No
             main.post {
                 if (k is OutboxLogic.Known.Yes) { arrived(id, k.id, k.at); say(OutboxLogic.ALREADY) }
+                else if (k == OutboxLogic.Known.Other) {
+                    if (!OutboxLogic.asNew(item.path)) { noteEdit(id); say(OutboxLogic.EDITED_STUCK) }
+                    else say(if (sendAsNew(id)) "" else "It has gone already.")      // the other of two quick taps sent it
+                }
                 else retryLive(api, id, say)
             }
         }.start()
@@ -287,7 +322,11 @@ class Outbox private constructor(private val app: Context) {
                         sent.add(item)
                     }
                     is OutboxLogic.Outcome.NotSent -> {
-                        item.state = OutboxLogic.NOT_SENT; item.doneAt = now; item.note = if (known == OutboxLogic.Known.No) OutboxLogic.NOT_THERE else result.why.take(300)
+                        item.state = OutboxLogic.NOT_SENT; item.doneAt = now; item.note = when (known) {
+                            OutboxLogic.Known.No -> OutboxLogic.NOT_THERE
+                            OutboxLogic.Known.Other -> OutboxLogic.editNote(item.path)
+                            else -> result.why.take(300)
+                        }
                         notSent.add(item)
                     }
                     is OutboxLogic.Outcome.Later -> {

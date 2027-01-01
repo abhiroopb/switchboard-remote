@@ -6,6 +6,8 @@
 #   - targetSdk 35 or higher (Play Protect warns about apps built for an older Android);
 #   - no permission outside the list below, so a new one is a reviewed choice, never a library's side effect, and
 #     none on the never list (SMS sends, receives and writes, contacts, calls), whatever the list says;
+#   - a version name newer than every published one, read from the GitHub project's tags: the phone compares names, so a
+#     second build with the same one never reaches it (builds 37 and 40 both said 2.0.0). Run this before the tag is made.
 #   scripts/release-check.sh [apk]   default app/build/outputs/apk/release/app-release.apk
 # A planned certificate change sets SB_RELEASE_CERT to the new certificate's SHA-256 (colon form) for that build.
 set -euo pipefail
@@ -65,6 +67,8 @@ echo "$line"
 if has "$line" "versionName='[^']+-(test|preview)'"; then refuse "test or preview build"; fi
 if has "$badging" "^application-debuggable"; then refuse "debuggable"; fi
 if has "$badging" "^testOnly="; then refuse "test-only"; fi
+version="$(printf '%s\n' "$line" | sed -nE "s/.* versionName='([^']*)'.*/\1/p")"
+if newer="$(bash "$(dirname "$0")/version-check.sh" "$version")"; then echo "$newer"; else refuse "$newer"; fi
 
 target="$(lines "$badging" "^targetSdkVersion:" | cut -d"'" -f2)"
 if ! has "$target" "^[0-9]+$" || [ "$target" -lt 35 ]; then refuse "targetSdk '$target' is below 35"; fi
@@ -115,4 +119,4 @@ if [ "$cert" != "$want_cert" ]; then
 fi
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
-echo "ok: release build, published certificate, v2/v3 signature, targetSdk $target, permissions on the list"
+echo "ok: new version $version, release build, published certificate, v2/v3 signature, targetSdk $target, permissions on the list"
